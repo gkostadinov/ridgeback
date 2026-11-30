@@ -14,7 +14,7 @@ namespace games {
 namespace rb {
 
 namespace {
-enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED, K_SUMMIT, K_ANIMAL };
+enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED, K_SUMMIT, K_ANIMAL, K_POST };
 int stat_slot(int kind)  // DrawStats::us: fans count as big cells, flags, meteorites and crates as sites
 {
     return kind == K_FAN ? K_BIG : kind >= K_FLAG ? K_SITE : kind;
@@ -661,6 +661,50 @@ void Scenery::draw_summit(uint16_t *fb, const Camera &cam, World &w, const View 
     cam.poly_world(fb, tri, 3, v.light.px(col, norm(cam.pos - top), top, cam.pos, 0, 0.3f));
 }
 
+// A trail's marker: in the woods a wooden post with a white cap and an amber reflector, on the mesas a cairn with
+// its top stone painted white, in the snow a tall pole, red at the top. Far off, a stroke and a fleck of its cap. By
+// night its cap catches the headlamps: a glint when it is in their beam.
+void Scenery::draw_post(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist)
+{
+    const V3 b{w.post(i).x, w.hf.ground(w.post(i).x, w.post(i).z).h, w.post(i).z};
+    const int reg = region_at(b.z);
+    const float tall = reg == SNOW ? 1.9f : reg == DESERT ? 1.0f : 1.15f;
+    const V3 cap = b + V3{0, tall - 0.08f, 0};
+    const uint32_t cap_col = reg == SNOW ? 0xD8382A : 0xF2EEE4, stem = reg == SNOW ? 0x2E2E34 : reg == DESERT ? 0xB06A48 : 0x6E5034;
+    if (dist > 36) {  // far: a stroke, its cap a fleck (in the haze as far things are)
+        P2 a, t;
+        if (!cam.screen(b, &a) || !cam.screen(b + V3{0, tall, 0}, &t)) {
+            return;
+        }
+        const float fog = v.light.fog(dist), dark = 1 - 0.6f * v.dusk;
+        line(fb, a.x, a.y, t.x, t.y, to565(mixc(c3(stem) * dark, c3(v.light.haze), fog)));
+        const uint16_t c = to565(mixc(c3(cap_col) * dark, c3(v.light.haze), fog * 0.85f));
+        line(fb, t.x, t.y, t.x, t.y + 1, c);
+        line(fb, t.x + 1, t.y, t.x + 1, t.y + 1, c);
+    } else {
+        switch (reg) {
+        case DESERT:
+            ball(b + V3{0, 0.2f, 0}, 0.42f, 0.26f, 0xB06A48, uint32_t(i * 7 + 1), true);
+            ball(b + V3{0.04f, 0.55f, 0}, 0.3f, 0.2f, 0xA45E40, uint32_t(i * 7 + 2), true);
+            ball(b + V3{0, 0.84f, 0.02f}, 0.2f, 0.15f, 0xEFE8DA, uint32_t(i * 7 + 3), true);
+            break;
+        case SNOW:
+            prism(b, 0.035f, tall - 0.55f, 4, stem);
+            prism(b + V3{0, tall - 0.55f, 0}, 0.035f, 0.55f, 4, cap_col);
+            break;
+        default:
+            prism(b, 0.07f, tall - 0.22f, 4, stem);
+            prism(b + V3{0, tall - 0.22f, 0}, 0.074f, 0.22f, 4, cap_col);
+            prism(b + V3{0, tall - 0.16f, 0}, 0.078f, 0.07f, 4, 0xE8822C);
+        }
+        solid(fb, cam, v.light, 0, 0, dist);
+    }
+    const float k = v.light.lamp_at(cap);  // in the headlamps' beam: its reflector glints
+    if (k > 0.04f) {
+        cam.glow_at(fb, cap, 0.12f + 0.25f * k, reg == SNOW ? rgb(255, 120, 100) : rgb(255, 220, 160), 0.55f, 4 + 10 * k);
+    }
+}
+
 // An animal: a box of a body, a head, legs that swing as it runs (lines), ears, a tail, antlers or horns.
 void Scenery::draw_animal(uint16_t *fb, const Camera &cam, const View &v, const Animal &a, float dist)
 {
@@ -759,7 +803,7 @@ void Scenery::draw_cell(uint16_t *fb, const Camera &cam, World &w, const View &v
     const uint16_t haze = to565(c3(l.haze));
     const int fog = int(l.fog(dist) * 32 + 0.5f);
     auto tri = [&](int k) {  // (the truck's lamps on it, then the haze)
-        const uint16_t lc = l.lamp_k > 0 ? l.lamp565(c.lit[k], (tris[k][0] + tris[k][1] + tris[k][2]) * (1.f / 3)) : c.lit[k];
+        const uint16_t lc = l.lamps_on() ? l.lamp565(c.lit[k], (tris[k][0] + tris[k][1] + tris[k][2]) * (1.f / 3)) : c.lit[k];
         cam.poly_world(fb, tris[k], 3, fog > 0 ? mix565(lc, haze, fog) : lc);
     };
     if (!c.wet) {
@@ -900,7 +944,7 @@ void Scenery::draw_big(uint16_t *fb, const Camera &cam, World &w, const View &v,
             const int ci = std::min(1, int(cx)), cj = std::min(1, int(cz));
             const uint16_t *lit = lit_cell(w, v, cam, i + ci, j + cj);
             const uint16_t lc = lit[(cx - float(ci)) > (cz - float(cj)) ? 0 : 1];
-            cam.poly_world(fb, t, 3, shade(l.lamp_k > 0 ? l.lamp565(lc, (t[0] + t[1] + t[2]) * (1.f / 3)) : lc));
+            cam.poly_world(fb, t, 3, shade(l.lamps_on() ? l.lamp565(lc, (t[0] + t[1] + t[2]) * (1.f / 3)) : lc));
         }
     } else {
         const V3 p00 = w.hf.vertex(i, j), p10 = w.hf.vertex(i + 2, j), p01 = w.hf.vertex(i, j + 2), p11 = w.hf.vertex(i + 2, j + 2);
@@ -915,7 +959,7 @@ void Scenery::draw_big(uint16_t *fb, const Camera &cam, World &w, const View &v,
             return uint16_t(r << 11 | g << 5 | bl);
         };
         uint16_t ca = avg4(c00[0], c10[0], c10[1], c11[0]), cb = avg4(c00[1], c01[0], c01[1], c11[1]);
-        if (l.lamp_k > 0) {  // (the truck's lamps on it)
+        if (l.lamps_on()) {  // (the truck's lamps on it, and any glow)
             ca = l.lamp565(ca, (p00 + p10 + p11) * (1.f / 3)), cb = l.lamp565(cb, (p00 + p11 + p01) * (1.f / 3));
         }
         cam.poly_world(fb, ta, 3, shade(ca));
@@ -1846,6 +1890,16 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             scene_.add(d, K_SUMMIT, i);
         }
     }
+    for (int i = 0; i < w.post_count(); ++i) {  // the trails' marker posts, to 70 m (past the near land, unless a far hill hides one)
+        float d;
+        const V3 p = w.post(i);
+        if (in_view(cam, p + V3{0, 0.9f, 0}, 1.2f, 70, &d)) {
+            const float dxz = sqrtf((p.x - cam.pos.x) * (p.x - cam.pos.x) + (p.z - cam.pos.z) * (p.z - cam.pos.z));
+            if (!hidden(p + V3{0, 1.2f, 0}, dxz)) {
+                scene_.add(d, K_POST, i);
+            }
+        }
+    }
     for (int t = 0; t < w.challenge_count(); ++t) {  // trailheads, and the next flags of the trail under way
         const Challenge &ch = w.challenge(t);
         const int first = v.trail == t ? std::max(1, v.trail_next) : 0, last = v.trail == t ? std::min(ch.n - 1, v.trail_next + 3) : 0;
@@ -1953,6 +2007,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             break;
         case K_SUMMIT:
             draw_summit(fb, cam, w, v, it.a, it.depth);
+            break;
+        case K_POST:
+            draw_post(fb, cam, w, v, it.a, it.depth);
             break;
         case K_ANIMAL:
             draw_animal(fb, cam, v, v.animals[it.a], it.depth);

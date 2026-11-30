@@ -708,9 +708,12 @@ public:
         out->meter2_name = "Truck";
         out->stage = world_.open_regions;
         snprintf(out->line, sizeof(out->line), "%s", map_open_ ? "" : line_);
-        const char *labels[HUD_BUTTONS] = {"Low", "Lock", "Air", !truck_.winch_on ? "Winch" : pulling() ? "Pull" : truck_.reeling ? "Reel" : "Hold"};
+        const bool airing = air_down_ ? tyre_air_ < 0.98f : tyre_air_ > 0.02f;
+        const char *labels[HUD_BUTTONS] = {"Low", "Lock", airing ? (air_down_ ? "Air out" : "Pumping") : "Air",
+                                           !truck_.winch_on ? "Winch" : pulling() ? "Pull" : truck_.reeling ? "Reel" : "Hold"
+                                          };
         static const char *const MAP_LABELS[HUD_BUTTONS] = {"Zoom in", "Zoom out", "Truck", "Close"};  // (over the map: its own)
-        const bool on[HUD_BUTTONS] = {low_, lock_, aired_, truck_.winch_on};
+        const bool on[HUD_BUTTONS] = {low_, lock_, air_down_, truck_.winch_on};
         out->map = map_open_;
         static const uint8_t ICONS[HUD_BUTTONS] = {ICON_COG, ICON_LOCK, ICON_TYRE, ICON_HOOK}, MAP_ICONS[HUD_BUTTONS] = {ICON_ZOOM_IN, ICON_ZOOM_OUT, ICON_TRUCK, ICON_CLOSE};
         for (int i = 0; i < HUD_BUTTONS; ++i) {
@@ -885,6 +888,10 @@ private:
     // the run
     float time_ = 0, tod_ = 0.3f, fuel_ = 40, condition_ = 1;
     bool low_ = false, lock_ = false, aired_ = false, map_open_ = false;
+    bool air_down_ = false;   // the tyres being let down (true) or pumped up: aired_ follows when tyre_air_ crosses half way
+    float tyre_air_ = 0;      // 0 pumped up .. 1 aired down (down in ~3 s, up in ~7 s with the compressor; slower on the move)
+    float bind_t_ = 0, heat_t_ = 0, wear_tip_t_ = 0;  // locked axles fighting a turn, tyres aired down at speed: how long; a tip's clock
+    bool bind_tip_ = false, heat_tip_ = false;
     float map_zoom_ = 2, map_cx_ = 0, map_cz_ = 0, map_drag_x_ = 0, map_drag_z_ = 0;  // the map's view; where a drag began
     bool map_dragging_ = false, map_neutral_ = false;
     float map_x0_ = 0, map_y0_ = 0;  // the tilt as the map opened
@@ -1039,7 +1046,8 @@ private:
         }
         hooked_ = -1;
         time_ = 0, tod_ = 0.3f, condition_ = 1;
-        low_ = lock_ = aired_ = map_open_ = false;
+        low_ = lock_ = aired_ = map_open_ = air_down_ = false;
+        tyre_air_ = 0;
         weather_ = weather_goal_ = Weather{};
         weather_wait_ = 90;
         menu_ = Menu{};
@@ -1111,7 +1119,7 @@ private:
         static const float POWER[4] = {26000, 30000, 35000, 41000}, DRIVE[4] = {2300, 2500, 2750, 3000}, TOP[4] = {12, 13.5f, 15, 16.5f};
         // (tyres: grip that tells on a climb; suspension: travel and softer anti-roll bars, so a wheel stays down and an open
         // axle's light wheel keeps some load)
-        static const float RADIUS[4] = {0.5f, 0.52f, 0.55f, 0.58f}, GRIP[4] = {1, 1.12f, 1.24f, 1.36f};
+        static const float RADIUS[4] = {0.5f, 0.54f, 0.58f, 0.62f}, GRIP[4] = {1, 1.12f, 1.24f, 1.36f};  // (31 to 35 inch: you see them grow)
         // (the bars soften less than the travel grows: a lifted truck that still stands on a side slope)
         // (more travel is more droop: the wheels reach down into holes; the body sits only a little higher)
         static const float EXT[4] = {0.5f, 0.62f, 0.72f, 0.8f}, SPRING[4] = {19000, 17500, 16500, 15500}, ARB[4] = {8000, 7200, 6600, 6000};
@@ -1128,7 +1136,8 @@ private:
         s.inertia = V3{3500, 2970, 760} * (T.mass / 1650 * T.inertia);  // (pitch: a long, heavy truck is slow to rear up)
         s.com = V3{0, 0.2f + 0.3f * (RADIUS[tiers_[P_TYRES]] * T.tyre - 0.5f) + T.com, -0.05f};  // (low: the axles, the engine; big tyres lift it)
         s.radius = RADIUS[tiers_[P_TYRES]] * TRUCKS[vehicle_].tyre;
-        s.ext_max = EXT[tiers_[P_SUSPENSION]], s.free_len = 0.54f + 0.35f * (s.ext_max - 0.5f), s.spring = SPRING[tiers_[P_SUSPENSION]], s.arb = ARB[tiers_[P_SUSPENSION]];
+        static const float LIFT[4] = {0, 0.07f, 0.11f, 0.15f};  // (a lift kit's lift, then long travel's: the body stands higher, clears more)
+        s.ext_max = EXT[tiers_[P_SUSPENSION]], s.free_len = 0.54f + LIFT[tiers_[P_SUSPENSION]], s.spring = SPRING[tiers_[P_SUSPENSION]], s.arb = ARB[tiers_[P_SUSPENSION]];
         s.low_pull = LOW[tiers_[P_LOCKERS]] * T.low, s.low_speed = LOWV[tiers_[P_LOCKERS]] / sqrtf(T.low);  // (lower gears: more pull, slower)
         truck_.winch_force = WFORCE[tiers_[P_WINCH]] * T.winch;
         grip_base_ = GRIP[tiers_[P_TYRES]] * T.grip;
@@ -1138,11 +1147,12 @@ private:
         Kit kit;
         kit.livery = livery_;
         kit.body = TRUCKS[vehicle_].body;
-        kit.winch = true;  // a hand winch at least
-        kit.snorkel = tiers_[P_SNORKEL] > 0;
-        kit.lightbar = tiers_[P_LIGHTS] > 0;
-        kit.rack = tiers_[P_RACK] > 0;
-        kit.armour = tiers_[P_ARMOUR] > 0;
+        kit.winch = 1 + tiers_[P_WINCH];  // a hand winch at least
+        kit.snorkel = tiers_[P_SNORKEL];
+        kit.lights = tiers_[P_LIGHTS];
+        kit.rack = tiers_[P_RACK];
+        kit.armour = tiers_[P_ARMOUR];
+        kit.engine = tiers_[P_ENGINE];
         kit.cans = std::min(2, cans_max());
         kit.tyre_r = s.radius;
         if (!(kit == model_.kit()) || model_.model.parts.empty()) {
@@ -1433,6 +1443,36 @@ private:
             l.lamp_p = truck_.at({0, 0.95f, 2.25f});
             l.lamp_d = norm(truck_.bz - truck_.by * 0.14f);
             l.lamp_reach = 24 + 7 * float(tiers_[P_LIGHTS]);
+            // and the other lights after dusk, four at most: the truck's tail lamps (on the brake, brighter), the nearest
+            // two camps' and lit cabins' lanterns (a flicker in them), a meteorite's cold glow
+            const bool braking = truck_.ctl.brake > 0.2f && fabsf(truck_.speed()) > 0.3f;
+            l.add_glow(truck_.at({0, 0.75f, -2.35f}), C3{255, 46, 34}, braking ? 5.5f : 3.5f, lamps * (braking ? 0.5f : 0.18f));
+            int near[2] = {-1, -1};
+            float nd[2] = {80 * 80, 80 * 80};
+            for (int k = 0; k < world_.site_count(); ++k) {
+                const Site &site = world_.site(k);
+                if (site.kind != CAMP && !(site.kind == CABIN && (restored_ >> k & 1))) {
+                    continue;
+                }
+                const float d2 = sq(site.p.x - truck_.p.x) + sq(site.p.z - truck_.p.z);
+                if (d2 < nd[0]) {
+                    nd[1] = nd[0], near[1] = near[0], nd[0] = d2, near[0] = k;
+                } else if (d2 < nd[1]) {
+                    nd[1] = d2, near[1] = k;
+                }
+            }
+            for (const int k : near) {
+                if (k >= 0) {
+                    const float flick = 0.93f + 0.07f * sinf(time_ * 7.3f + float(k)) * sinf(time_ * 3.1f + float(k));
+                    l.add_glow(world_.site(k).p + V3{0, 3.f, 0}, C3{255, 178, 96}, world_.site(k).kind == CAMP ? 20.f : 13.f, lamps * 0.95f * flick);
+                }
+            }
+            for (const Meteorite &m : meteors_) {
+                if (m.on && flat_dist(m.p, truck_.p) < 50) {
+                    l.add_glow(m.p + V3{0, 0.6f, 0}, C3{140, 205, 255}, 7 + 2 * m.size, lamps * 0.9f);
+                    break;
+                }
+            }
         }
         if (crest_ > 0.01f && vista_cam_ < 0.5f) {  // (over a crest: the haze a little thinner)
             l.fog1 *= 1 + 0.2f * crest_;
@@ -1511,6 +1551,10 @@ private:
         }
         // the cargo's weight (70 kg a crate); a battered truck: less power below 60%, half the top speed below 30%
         truck_.spec.mass = base_mass_ + (job_.kind == J_DELIVER ? 70.f * float(job_.crates) : 0.f);
+        // the tyres' pressure: down quickly, up slowly (a compressor), both slower on the move; the soft tyre's grip and
+        // drag come in at half way
+        tyre_air_ = clampf(tyre_air_ + (air_down_ ? 1.f / 3 : -1.f / 7) * (fabsf(v) > 3 ? 0.5f : 1.f) * dt, 0, 1);
+        aired_ = tyre_air_ > 0.5f;
         truck_.spec.top_speed = top_base_ * (condition_ < 0.3f ? 0.5f : 1) * (aired_ ? 0.9f : 1);
         truck_.spec.power = power_base_ * (0.6f + 0.4f * std::min(1.f, condition_ / 0.6f));
         // (rearing up: the leading wheels going light, or the nose coming up fast: the throttle eased as a driver would,
@@ -1537,8 +1581,43 @@ private:
             }
         }
         collide();
-        fuel_ = std::max(0.f, fuel_ - dt * (0.004f + 0.05f * fabsf(c.throttle) * (low_ ? 1.15f : 1) * (aired_ ? 1.1f : 1) * sqrtf(truck_.spec.power / 26000)));
+        // fuel: more in low range, more on soft tyres (they drag), more with the lockers in (and more again when they bind)
+        fuel_ = std::max(0.f, fuel_ - dt * (0.004f + 0.05f * fabsf(c.throttle) * (low_ ? 1.15f : 1) * (aired_ ? 1.25f : 1) *
+                                            (lock_ ? 1.15f + 0.35f * truck_.bind : 1) * sqrtf(truck_.spec.power / 26000)));
+        drivetrain(dt, v);
         distance_ += fabsf(v) * dt;
+    }
+
+    // What the lockers and soft tyres cost beyond fuel. Locked axles bound up in a turn on ground that grips wind up and
+    // let go with a clunk, and wear the drivetrain; soft tyres driven fast on hard ground heat and wear. Each said once.
+    void drivetrain(float dt, float v)
+    {
+        wear_tip_t_ = std::max(0.f, wear_tip_t_ - dt);
+        const float bind = lock_ ? truck_.bind : 0;
+        bind_t_ = bind > 0.35f ? bind_t_ + dt : std::max(0.f, bind_t_ - dt * 2);
+        if (bind > 0.35f) {
+            condition_ = std::max(0.f, condition_ - dt * 0.0035f * bind);
+            if (bind_t_ > 1.1f) {  // (wound up: it lets go)
+                bind_t_ = 0;
+                events_ |= EV_CLUNK;
+            }
+            if (!bind_tip_ && !demo_ && !bot_ && wear_tip_t_ <= 0) {
+                bind_tip_ = true, wear_tip_t_ = 20;
+                toast("Lockers bind turning on hard ground: they push wide and wear. Off on the trail");
+            }
+        }
+        Contact g = world_.touch(truck_.p.x, truck_.p.z);
+        const int m = g.surface % NMATS;
+        const bool hard = m == TRAIL || m == STONE || m == GROUND;
+        heat_t_ = aired_ && hard && fabsf(v) > 8 ? heat_t_ + dt : std::max(0.f, heat_t_ - dt * 0.5f);
+        if (heat_t_ > 4) {
+            condition_ = std::max(0.f, condition_ - dt * 0.0015f);
+            if (!heat_tip_ && !demo_ && !bot_ && wear_tip_t_ <= 0) {
+                heat_tip_ = true, wear_tip_t_ = 20;
+                toast("Soft tyres heat up fast on hard ground: pump them up on the trail");
+                events_ |= EV_WARN;
+            }
+        }
     }
 
     // Trees, buildings and closed passes are solid: the body (two circles) is pushed out of them.
@@ -1960,7 +2039,7 @@ private:
                 }
             }
             if (wh.contact && closing > strike && strike_wait_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {  // (moving: not set down)
-                const float dmg = std::min(0.06f, (closing - strike) * 0.012f * (wh.rock ? 1.6f : 1.f) * armour());
+                const float dmg = std::min(0.06f, (closing - strike) * 0.012f * (wh.rock ? (aired_ ? 2.1f : 1.6f) : 1.f) * armour());  // (a soft tyre's rim nearer the rock)
                 condition_ = std::max(0.f, condition_ - dmg);
                 strike_wait_[k] = 0.3f;
                 events_ |= EV_HIT;  // (every knock that costs: heard and felt)
@@ -3062,8 +3141,8 @@ private:
             }
             break;
         case 2:
-            aired_ = !aired_;
-            toast(aired_ ? "Tyres aired down: grip on soft ground" : "Tyres pumped up");
+            air_down_ = !air_down_;
+            toast(air_down_ ? "Letting the tyres down: grip on mud, sand and snow" : "Pumping the tyres up (the compressor takes a while)");
             break;
         case 3:
             winch();
@@ -4146,7 +4225,7 @@ private:
         in.y = clampf((target - v) * 0.6f, -1, 1);
         low_ = target < 4 || pilot_stuck_ > 1;
         lock_ = tiers_[P_LOCKERS] > 0 && pilot_stuck_ > 1;
-        aired_ = low_;  // (crawling or stuck: aired down, so it floats on the mud)
+        air_down_ = low_;  // (crawling or stuck: aired down, so it floats on the mud)
         pilot_stuck_ = fabsf(v) < 0.5f && in.y > 0.3f ? pilot_stuck_ + dt : std::max(0.f, pilot_stuck_ - dt);
         if (pilot_stuck_ > 3) {
             pilot_stuck_ = 0;

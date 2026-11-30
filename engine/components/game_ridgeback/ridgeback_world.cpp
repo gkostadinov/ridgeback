@@ -19,25 +19,25 @@ const Palette PALS[NREGIONS] = {
     // Pine Ridge
     {
         0x5A8FD6, 0xE4DCC6, 0xAFC0D2, 0x8FA6BE, 0xFFFFFF, {0.55f, 0.78f, -0.42f}, 0xFFF1DC, 0xC4D6EE, 0.62f, 0.58f, 16, 46,
-        {0x7FA34A, 0x8CAD4F, 0x76994A}, {0xB3AA62, 0xA5A25E}, 0x9CC05A, 0xF6EEF8, {0xB08A5E, 0xA47F55}, {0x725238, 0x7E5C40},
+        {0x7FA34A, 0x8CAD4F, 0x76994A}, {0xB3AA62, 0xA5A25E}, 0x9CC05A, 0xF6EEF8, {0xBE9A68, 0xB08C5C}, {0x725238, 0x7E5C40},
         {0x8D8A80, 0x7F7D75}, 0x8D8A80, {0xC2AE84, 0xB7A27A}, 0x3F86B8, {0x908A7E, 0x7E7A72}, 0x3A2A1C
     },
     // Birch Hollow
     {
         0x6C8FCB, 0xF1D2A6, 0xC9B6A6, 0xA98F80, 0xFFF4E4, {-0.78f, 0.42f, 0.1f}, 0xFFD9A8, 0xD8C8C0, 0.72f, 0.58f, 18, 46,
-        {0xB59A45, 0xC4A24A, 0xA88E40}, {0xC9A85A, 0xBE9C50}, 0xD9B250, 0xC8502E, {0x9C7450, 0x8E6A48}, {0x6C4E34, 0x78583A},
+        {0xB59A45, 0xC4A24A, 0xA88E40}, {0xC9A85A, 0xBE9C50}, 0xD9B250, 0xC8502E, {0x7A5638, 0x6E4E32}, {0x6C4E34, 0x78583A},
         {0x8A857A, 0x7A766C}, 0x8A857A, {0xB59E78, 0xA8916C}, 0x46708E, {0x8C8676, 0x7A7566}, 0x3A2A1C
     },
     // Red Mesa
     {
         0x2D3F7A, 0xF09A62, 0xB0708A, 0x8A4E5E, 0xF6A88A, {0.22f, 0.12f, 0.97f}, 0xFFB070, 0xB8A0C8, 0.8f, 0.62f, 20, 48,
-        {0xD49A5E, 0xCC9058, 0xDDA466}, {0xE0AE70, 0xD8A468}, 0xC7B06A, 0xE8D6A0, {0xE2B27A, 0xD8A870}, {0xF0C890, 0xE8BE84},
+        {0xD49A5E, 0xCC9058, 0xDDA466}, {0xE0AE70, 0xD8A468}, 0xC7B06A, 0xE8D6A0, {0xF2DCAE, 0xE8CF9C}, {0xF0C890, 0xE8BE84},
         {0xB4563A, 0x9E4A34}, 0xCC7048, {0xD0A070, 0xC89466}, 0xC89466, {0xB05A3E, 0x984A34}, 0x8A5A36
     },
     // Frost Pass
     {
         0x7F9AC0, 0xD0DAE6, 0xB4C2D4, 0x96A8C0, 0xE6ECF2, {0.45f, 0.62f, 0.4f}, 0xFFF6EC, 0xB8C8E0, 0.58f, 0.62f, 14, 44,
-        {0xEEF2F7, 0xE2E9F2, 0xF6F9FC}, {0xFFFFFF, 0xF4F8FC}, 0x6A6458, 0xFFFFFF, {0xC4CBD4, 0xB8C0CA}, {0xFFFFFF, 0xF2F6FA},
+        {0xEEF2F7, 0xE2E9F2, 0xF6F9FC}, {0xFFFFFF, 0xF4F8FC}, 0x6A6458, 0xFFFFFF, {0xB2ACA4, 0xA6A098}, {0xFFFFFF, 0xF2F6FA},
         {0x5C6068, 0x50545C}, 0x666A72, {0xE4EAF0, 0xDCE3EA}, 0xA8D4E8, {0x5E626A, 0x54575E}, 0x8A96A4
     },
 };
@@ -573,6 +573,47 @@ void World::build(uint32_t seed, float rough)
             }
         }
         crates_[i] = {best.x, height_fn(best.x, best.z), best.z};
+    }
+    make_posts();
+}
+
+// Marker posts: along each trail line, one every ~30 m (the first 15 m in), on alternate sides 3.1 m off the middle;
+// none by a place, in water, on a rock, or at the world's rim.
+void World::make_posts()
+{
+    n_posts_ = 0;
+    float run = 15;
+    int side = 1;
+    for (int i = 0; i < n_trail_ && n_posts_ < int(sizeof(posts_) / sizeof(posts_[0])); ++i) {
+        const int n = trail_link_[i];
+        if (n < 0) {
+            run = 15;  // (a line's end: the next line starts afresh)
+            continue;
+        }
+        const V3 a = trail_[i], b = trail_[n];
+        run -= sqrtf(sq(b.x - a.x) + sq(b.z - a.z));
+        if (run > 0) {
+            continue;
+        }
+        run = 30;
+        side = -side;
+        const V3 d = norm(V3{b.x - a.x, 0, b.z - a.z} + V3{1e-4f, 0, 0});
+        const float x = a.x - d.z * 3.1f * float(side), z = a.z + d.x * 3.1f * float(side);
+        float level;
+        bool ok = fabsf(x) < HALF_W - 60 && z > 20 && z < WORLD_Z - 20 && !water(x, z, &level) && fabsf(z - river_z(region_at(z), x)) > 14;
+        for (int s = 0; ok && s < n_sites_; ++s) {
+            ok = sq(sites_[s].p.x - x) + sq(sites_[s].p.z - z) > 16 * 16;
+        }
+        const int ci = int(floorf(x / CELL)), cj = int(floorf(z / CELL));
+        for (int j = cj - 1; ok && j <= cj + 1; ++j) {
+            for (int k = ci - 1; ok && k <= ci + 1; ++k) {
+                const CellInfo &c = cell(k, j);
+                ok = !c.rock || sq(c.rk.c.x - x) + sq(c.rk.c.z - z) > sq(c.rk.r + 0.8f);
+            }
+        }
+        if (ok) {
+            posts_[n_posts_++] = {x, height_fn(x, z), z};
+        }
     }
 }
 
@@ -1619,6 +1660,11 @@ uint32_t World::ground_colour(float x, float z, V3 n, float y, float hv, Mat m) 
         const int g = hv > 0.66f ? 0 : hv > 0.33f ? 1 : 2;
         const float high = smoothstep(9, 15, ctr.y);
         col = high > 0.5f ? pick(pa.high, pb.high) : (B.k <= 0 ? pa.ground[g] : mixhex(pa.ground[g], pb.ground[g], B.k));
+        const float d = trail_distance(x, z);
+        if (d < 4.4f) {  // the verge: trodden darker along a trail's edges (in the snow banked up, bluer), so its line reads
+            const float k = 1 - smoothstep(2.5f, 4.4f, d), snow = (B.a == SNOW ? 1 - B.k : 0) + (B.b == SNOW ? B.k : 0);
+            col = snow > 0.5f ? mixhex(col, 0xC2CFE0, 0.6f * k) : mixhex(col, mixhex(col, 0x2A2016, 0.45f), 0.5f * k);
+        }
     }
     }
     return col;

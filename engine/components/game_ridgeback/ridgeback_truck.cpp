@@ -448,10 +448,10 @@ void TruckModel::build(const Kit &kit)
         M.box({sd < 0 ? -0.8f : 0.69f, 0.86f, 0.87f}, {sd < 0 ? -0.69f : 0.8f, 0.93f, 0.94f}, TRIM, 0.3f, BEVEL);  // its base, into the pillar
     }
     // ---- a rack of two wide bars on feet, a bag; the light bar ----
-    if (kit.rack) {
-        for (float z0 : {
-                    -0.3f, 0.1f
-                }) {
+    if (kit.rack > 0) {
+        static const float BARS[3] = {-0.3f, 0.1f, -0.7f};
+        for (int bi = 0; bi < (kit.rack >= 2 ? 3 : 2); ++bi) {
+            const float z0 = BARS[bi];
             for (int s = -1; s <= 1; s += 2) {
                 M.box({s < 0 ? -0.58f : 0.54f, 1.4f, z0 + 0.01f}, {s < 0 ? -0.54f : 0.58f, 1.45f, z0 + 0.07f}, TRIM, 0.3f);
             }
@@ -463,14 +463,28 @@ void TruckModel::build(const Kit &kit)
             q[0] = {x, 1.64f, -0.32f}, q[1] = {x + 0.06f, 1.64f, -0.32f}, q[2] = {x + 0.06f, 1.64f, 0.18f}, q[3] = {x, 1.64f, 0.18f};
             M.decal(M.face(bag, 3), q, 4, 0x2E2D2A);
         }
+        if (kit.rack >= 2) {  // a crate strapped on behind the bag
+            const int c = M.box({-0.3f, 1.5f, -0.74f}, {0.3f, 1.72f, -0.4f}, 0xC49A62, 0.1f);
+            Q(-0.3f, 0.3f, 1.6f, 1.63f, -0.4f, q);
+            M.decal(M.face(c, 5), q, 4, 0x8A6A40);
+        }
+        if (kit.rack >= 3) {  // and a second spare, flat on the front of the rack
+            WheelStyle st = wheel_style();
+            st.segments = 10;
+            const int p = M.begin_poly_part();
+            add_wheel(M, st, {0, 1.72f, -0.07f}, {0, 1, 0}, {0, 0, 1}, {1, 0, 0}, 0.3f, 0.32f, 0.2f, 0.75f);
+            M.end_poly_part(p);
+        }
     }
-    if (kit.lightbar) {
+    if (kit.lights > 0) {  // the light bar; wider with six lamps from the bright bar on
+        const bool wide = kit.lights >= 2;
+        const float hw = wide ? 0.68f : 0.52f;
         for (int s = -1; s <= 1; s += 2) {
             M.box({s < 0 ? -0.44f : 0.4f, 1.4f, 0.42f}, {s < 0 ? -0.4f : 0.44f, 1.46f, 0.48f}, TRIM, 0.3f);
         }
-        const int bar = M.box({-0.52f, 1.46f, 0.4f}, {0.52f, 1.54f, 0.5f}, TRIM, 0.3f, BEVEL);
-        for (int k = 0; k < 4; ++k) {
-            const float x = -0.39f + 0.26f * float(k);
+        const int bar = M.box({-hw, 1.46f, 0.4f}, {hw, 1.54f, 0.5f}, TRIM, 0.3f, BEVEL);
+        for (int k = 0; k < (wide ? 6 : 4); ++k) {
+            const float x = wide ? -0.55f + 0.22f * float(k) : -0.39f + 0.26f * float(k);
             for (int j = 0; j < 8; ++j) {
                 const float a = float(j) * TAU / 8 + PI / 8;
                 q[j] = {x + 0.034f * cosf(a), 1.5f + 0.034f * sinf(a), 0.5f};
@@ -530,11 +544,28 @@ void TruckModel::build(const Kit &kit)
             q[0] = {0.62f * a, 0.135f, 2.05f}, q[1] = {0.78f * a, 0.135f, 2.05f}, q[2] = {0.78f * a, 0.2f, 2.05f}, q[3] = {0.62f * a, 0.2f, 2.05f};
             M.decal(M.face(b, 4), q, 4, AMBER, 0.6f, 0.7f);
         }
-        if (kit.winch) {
-            const int w = M.box({-0.22f, 0.08f, 2.05f}, {0.22f, 0.23f, 2.14f}, 0x5A5852, 0.4f, BEVEL);
-            Q(-0.2f, 0.2f, 0.13f, 0.18f, 2.14f, q);
+        if (kit.winch) {  // the winch: from the 13 kN on, a big drum in a steel bumper with a roller fairlead
+            const bool big = kit.winch >= 3;
+            const float hw = big ? 0.32f : 0.22f, d = big ? 0.13f : 0.09f;
+            const int w = M.box({-hw, 0.06f, 2.05f}, {hw, big ? 0.27f : 0.23f, 2.05f + d}, big ? 0x46453F : 0x5A5852, 0.4f, BEVEL);
+            Q(-hw + 0.02f, hw - 0.02f, 0.13f, 0.18f, 2.05f + d, q);
             M.decal(M.face(w, 5), q, 4, 0x8A867C, 0.5f);
-            M.box({-0.035f, 0.11f, 2.14f}, {0.035f, 0.2f, 2.18f}, ACCENT, 0.5f);
+            M.box({-0.035f, 0.11f, 2.05f + d}, {0.035f, 0.2f, 2.09f + d}, ACCENT, 0.5f);
+            if (kit.winch >= 4) {  // the 18 kN's hook, red
+                M.box({-0.05f, 0.08f, 2.1f + d}, {0.05f, 0.16f, 2.15f + d}, 0xC0392B, 0.5f);
+            }
+        }
+        if (kit.lights >= 3) {  // spot lamps on the bumper
+            for (int s = -1; s <= 1; s += 2) {
+                const float x = 0.46f * float(s);
+                M.box({x - 0.02f, 0.26f, 2.0f}, {x + 0.02f, 0.32f, 2.04f}, TRIM, 0.3f);
+                const int l = M.box({x - 0.09f, 0.32f, 1.98f}, {x + 0.09f, 0.46f, 2.08f}, TRIM, 0.4f, BEVEL);
+                for (int k = 0; k < 8; ++k) {
+                    const float a = float(k) * TAU / 8;
+                    q[k] = {x + 0.06f * cosf(a), 0.39f + 0.06f * sinf(a), 2.08f};
+                }
+                M.decal(M.face(l, 5), q, 8, BAR_LAMP, 0.9f);
+            }
         }
         for (int s = -1; s <= 1; s += 2) {
             M.box({s < 0 ? -0.68f : 0.6f, 0.0f, 1.94f}, {s < 0 ? -0.6f : 0.68f, 0.06f, 2.02f}, ACCENT, 0.5f);
@@ -546,8 +577,20 @@ void TruckModel::build(const Kit &kit)
         M.loft_x(zy, 6, -0.8f, 0.8f, TRIM, edges, 6, 0.25f);
         M.box({-0.05f, 0.12f, -2.2f}, {0.05f, 0.19f, -2.09f}, DARK, 0.3f);
     }
-    if (kit.armour) {  // a skid plate under the nose, sliders down the sides
+    if (kit.armour) {  // a skid plate under the nose; from the sliders on, rock tubes down the sides; full armour, a bull bar
         M.box({-0.5f, -0.02f, 0.9f}, {0.5f, 0.05f, 1.86f}, 0x5C5A55, 0.45f, 0x8A8780);
+        if (kit.armour >= 2) {
+            for (int s = -1; s <= 1; s += 2) {
+                M.box({s < 0 ? -0.96f : 0.86f, 0.04f, -0.62f}, {s < 0 ? -0.86f : 0.96f, 0.13f, 0.66f}, 0x3E3D3A, 0.5f, 0x6E6C66);
+            }
+        }
+        if (kit.armour >= 3) {
+            for (int s = -1; s <= 1; s += 2) {
+                const float x = 0.42f * float(s);
+                M.box({x - 0.04f, 0.26f, 2.06f}, {x + 0.04f, 0.78f, 2.14f}, 0x3E3D3A, 0.5f, 0x6E6C66);
+            }
+            M.box({-0.46f, 0.74f, 2.04f}, {0.46f, 0.82f, 2.12f}, 0x3E3D3A, 0.5f, 0x6E6C66);
+        }
     }
     if (K != 1) {  // pull the back in: everything built so far behind the knee
         for (V3 &v : M.verts) {
@@ -624,9 +667,22 @@ void TruckModel::build(const Kit &kit)
             sq4(ys[k + 1], zat(ys[k + 1]), xat(ys[k + 1]), b);
             M.loft(a, b, 4, TRIM, 0.3f, TRIM, TRIM);
         }
-        const int h = M.box({0.71f, 1.24f, 0.53f}, {0.8f, 1.33f, 0.69f}, TRIM, 0.3f, BEVEL);
-        q[0] = {0.72f, 1.25f, 0.69f}, q[1] = {0.79f, 1.25f, 0.69f}, q[2] = {0.79f, 1.32f, 0.69f}, q[3] = {0.72f, 1.32f, 0.69f};
+        const float top = kit.snorkel >= 3 ? 1.45f : kit.snorkel >= 2 ? 1.38f : 1.33f;  // (deeper wading: the intake higher)
+        if (top > 1.34f) {
+            V3 a[4], b[4];
+            sq4(1.24f, zat(1.24f), xat(1.24f), a);
+            sq4(top - 0.09f, zat(1.24f), xat(1.24f), b);
+            M.loft(a, b, 4, TRIM, 0.3f, TRIM, TRIM);
+        }
+        const int h = M.box({0.71f, top - 0.09f, 0.53f}, {0.8f, top, 0.69f}, TRIM, 0.3f, BEVEL);
+        q[0] = {0.72f, top - 0.08f, 0.69f}, q[1] = {0.79f, top - 0.08f, 0.69f}, q[2] = {0.79f, top - 0.01f, 0.69f}, q[3] = {0.72f, top - 0.01f, 0.69f};
         M.decal(M.face(h, 5), q, 4, 0x1A1918);
+    }
+    if (kit.engine >= 2) {  // the bigger engines breathe through a scoop on the hood (the turbo's, taller)
+        const float t = kit.engine >= 3 ? 0.71f : 0.67f;
+        const int sc = M.box({-0.15f, 0.6f, 1.24f}, {0.15f, t, 1.52f}, PAINT, 0.55f, PAINT_HI);
+        Q(-0.12f, 0.12f, 0.62f, t - 0.015f, 1.52f, q);
+        M.decal(M.face(sc, 5), q, 4, 0x1A1918);
     }
     M.special({-0.9f, 0.8f, antenna_z_ - 0.24f}, {-0.55f, 1.85f, antenna_z_ + 0.16f}, 1);  // the antenna
 }
@@ -846,9 +902,15 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
         for (int s = -1; s <= 1; s += 2) {
             cam.glow_at(fb, v.at({0.505f * float(s), 0.375f, 1.92f}), 0.34f, rgb(150, 140, 110), 0.25f, 18);
         }
-        if (kit_.lightbar) {
-            for (int k = 0; k < 4; ++k) {
-                cam.glow_at(fb, v.at({-0.39f + 0.26f * float(k), 1.5f, 0.52f}), 0.16f, rgb(110, 105, 85), 0.3f, 10);
+        if (kit_.lights > 0) {
+            const bool wide = kit_.lights >= 2;
+            for (int k = 0; k < (wide ? 6 : 4); ++k) {
+                cam.glow_at(fb, v.at({wide ? -0.55f + 0.22f * float(k) : -0.39f + 0.26f * float(k), 1.5f, 0.52f}), 0.16f, rgb(110, 105, 85), 0.3f, 10);
+            }
+        }
+        if (kit_.lights >= 3) {
+            for (int s = -1; s <= 1; s += 2) {
+                cam.glow_at(fb, v.at({0.46f * float(s), 0.39f, 2.1f}), 0.22f, rgb(150, 140, 110), 0.3f, 14);
             }
         }
     }

@@ -186,6 +186,16 @@ public:
     {
         return i >= 2 * NREGIONS && (i - 2 * NREGIONS) % 2 == 0;
     }
+    // Marker posts beside the trails, every ~30 m and on alternate sides, to follow a trail by (a post in the woods
+    // and on the mesas a cairn, in the snow a tall pole).
+    int post_count() const
+    {
+        return n_posts_;
+    }
+    V3 post(int i) const
+    {
+        return posts_[i];
+    }
     bool crate_climb(int i) const  // up a climb, a lesser one too: its pennant
     {
         return i >= 0 && i < CRATES && crate_up_[i] > 0;
@@ -283,7 +293,8 @@ private:
     Landform landforms_[MAX_LANDFORMS];
     V3 path_[64];  // a summit track being laid (make_landforms' scratch)
     int n_landforms_ = 0;
-    void make_landforms();  // the land's own noise (its ground, mud, rock fields and woods); the first land's is 0
+    void make_landforms();
+    void make_posts();  // the land's own noise (its ground, mud, rock fields and woods); the first land's is 0
     Site sites_[MAX_SITES];
     int n_sites_ = 0;
     static constexpr int MAX_KNOLLS = 4;  // a region's lookouts and overlooks, on knolls
@@ -309,6 +320,8 @@ private:
     static constexpr int RIVER_N = int(2 * HALF_W / 2) + 2;
     float river_lv_[NREGIONS][RIVER_N];  // each region's river level every 2 m across
     V3 crates_[CRATES] = {};
+    V3 posts_[256] = {};  // trail markers: on the ground beside the trails, every ~30 m (World::post)
+    int n_posts_ = 0;
     uint8_t crate_up_[CRATES] = {};  // up a climb: 2 a real one, 1 a lesser one (a pennant over either)
     int n_challenges_ = 0;
     void make_challenges(Rng &r);
@@ -329,12 +342,15 @@ enum Body { PICKUP, BURRO, BISON, NBODIES };
 struct Kit {
     int livery = 0;
     int body = PICKUP;
-    bool winch = false, snorkel = false, lightbar = false, rack = false, armour = false;
+    // the parts' tiers that show (0: none or stock): a bigger winch bumper; a taller snorkel; the light bar, wider, then
+    // spot lamps; the rack, a crate on it, a spare too; a skid plate, rock sliders, then a bull bar; a hood scoop
+    int winch = 1, snorkel = 0, lights = 0, rack = 0, armour = 0, engine = 0;
     int cans = 1;           // jerry cans in the bed (0..2)
     float tyre_r = 0.52f;  // the tyres' radius
     bool operator==(const Kit &o) const
     {
-        return livery == o.livery && body == o.body && winch == o.winch && snorkel == o.snorkel && lightbar == o.lightbar && rack == o.rack && armour == o.armour &&
+        return livery == o.livery && body == o.body && winch == o.winch && snorkel == o.snorkel && lights == o.lights && rack == o.rack && armour == o.armour &&
+               engine == o.engine &&
                cans == o.cans && tyre_r == o.tyre_r;
     }
 };
@@ -549,6 +565,7 @@ private:
     void draw_crate(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
     void draw_pennant(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
     void draw_summit(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);  // its cairn and flag
+    void draw_post(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);    // a trail's marker
     void draw_animal(uint16_t *fb, const Camera &cam, const View &v, const Animal &a, float dist);
     // The far land from r0 to r1 (m), far first, over the sky and under the near land.
     void draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v, float r0, float r1);
