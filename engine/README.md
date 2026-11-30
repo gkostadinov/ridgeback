@@ -13,19 +13,22 @@ components and on a desktop (tests, screenshots).
 
 | Component | What it is |
 | --- | --- |
-| `components/games_engine` | The engine: `games_3d` (camera, projection, clipped polygon and span fillers, glows), `games_light` (sun, sky light, fog), `games_sky` (gradients, clouds, a horizon the land covers), `games_terrain` (a cached height field, per-cell caches, a far-to-near scene), `games_model` (convex parts with decals, ordered by separating planes; a wheel builder), `games_fx` (dust, spray, chunks, splats, tracks, ripples, weather motes), `games_vehicle` (a 4x4 on springs, dampers and anti-roll bars, rim-sampled wheels, open or locked diffs, low range, aired tyres, tyres that dig into soft ground, a winch) and `games_vehicle_fx` (what tyres throw up and what a body wears). `games_engine.h` is the game interface. |
-| `components/game_ridgeback` | Ridgeback: an off-road expedition across four regions (jobs, challenge trails, meteorites, crates, cabins, three trucks, a garage, saves). |
+| `components/games_engine` | The engine: `games_3d` (camera, projection, clipped polygon and span fillers, glows), `games_light` (sun, sky light, fog), `games_sky` (gradients, clouds, a horizon the land covers), `games_terrain` (a cached height field, per-cell caches, a far-to-near scene), `games_model` (convex parts with decals, ordered by separating planes; a wheel builder), `games_fx` (dust, spray, chunks, splats, tracks, ripples, weather motes), `games_vehicle` (a 4x4 on springs, dampers and anti-roll bars, rim-sampled wheels, open or locked diffs, low range, aired tyres, tyres that dig into soft ground, a winch) and `games_vehicle_fx` (what tyres throw up and what a body wears), and `games_audio` (a 48 kHz sound mixer: two effect voices, an engine, tyre crunch by surface, water, a winch's ratchet and creak, a sound bed of wind, rain, birds and crickets, and a sparse generative music; integer maths in the sample loop). `games_engine.h` is the game interface. |
+| `components/game_ridgeback` | Ridgeback: an off-road expedition across four regions (jobs, challenge trails, meteorites, crates, cabins, three trucks, a garage, saves). Every land is generated from a seed (its ground, mud, rocks, woods, places and names); a far land shows the view from the hilltops when the frame time allows. |
 
 ## The game interface
 
 A game is a `games::Game` (`games_engine.h`): `reset(seed, demo)`, then each
 frame `step(dt, input)` and `render(frame)`; `hud()` says what the app shows
 over the frame (score, meters, a status line, up to four buttons, a message,
-an engine's revs and the world's sound bed), `menu()` a card of rows, `wants()`
+an engine's revs, the world's sound bed, what is under the tyres and the
+music's mood), `menu()` a card of rows, `wants()`
 which controls it takes (pedals on a two-button module, a drag to look round,
 two thumbs), `take_events()` what happened (for sounds and haptics), and
 `save()`/`load()` a blob the app keeps. The app owns the screen, input, sound
-and storage; the game owns its world.
+and storage; the game owns its world. For the sound, an app can run a
+`games::Mixer` (`games_audio.h`) on its audio task: hand it the Hud's levels,
+cue the events' sounds, and feed the speaker what `mix()` makes.
 
 ## Use
 
