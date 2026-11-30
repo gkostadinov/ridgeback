@@ -333,6 +333,10 @@ games::Input read_controls(const rb_touch_t &t, int64_t now, bool *pause_tap, in
         if (best >= 0) {
             used[best] = true;
             f.x = t.x[best], f.y = t.y[best];
+            if (thumbs && f.button >= 0 && abs(f.x - f.sx) + abs(f.y - f.sy) > TAP_MOVE * 3 / 2) {  // a thumb that slid off a button: it steers
+                f.button = -1;
+                f.steer = f.sx < PW / 2, f.pedal = !f.steer, f.look = false;
+            }
             continue;
         }
         // lifted: a tap, a button, or the end of a drag
