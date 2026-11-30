@@ -15,6 +15,17 @@
 - The map zooms (tilt, pedals or stick forward and back) and pans (drag).
 - Damage: wheels slammed into rocks and holes at speed, and the body against
   the ground, cost the truck; a battered truck loses power.
+- Ordinary trails crest too: the camera and the music notice when a valley
+  opens ahead.
+- Upgrades you can feel on a climb: bigger tyres and suspension let a truck
+  stand and climb steeper; kitted trucks no longer flip over backwards as
+  easily; suspension softens hard landings.
+- Summit connectors keep to gentle ground; easy trails never cross a bog or
+  rock tilted across the way.
+- A jack sets the truck down on the nearest level ground about as high as it
+  lay, clear of trees: no free climb up a bank, no drop off a cliff.
+- The land past the far edge shows its woods, snow and water.
+- A quicker night sky; the sunset's last glow fades under the stars.
 
 - Big hills, ridges, mesas and peaks in every region, a track up to every
   summit, and the view from the top: stop on a summit or an overlook and the
