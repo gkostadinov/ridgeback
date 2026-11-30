@@ -202,11 +202,11 @@ void note(rb_overlay_t *o, int y, int wmax, const char *text, int alpha)
 }
 
 // A gauge on the leather plaque: its picture, a track, the level in its colour.
-void gauge(rb_overlay_t *o, int x, int y, int ic, float v, uint32_t color)
+void gauge(rb_overlay_t *o, int x, int y, int ic, float v, uint32_t color, int alpha)
 {
-    icon(o, ic, x, y, CREAM, CREAM2, 255);
+    icon(o, ic, x, y, CREAM, CREAM2, alpha);
     rb_fill_round(o, x + 30, y + 7, 106, 10, 5, LEATHER_D, 255);
-    rb_fill_round(o, x + 30, y + 7, std::max(8, int(106 * std::clamp(v, 0.f, 1.f))), 10, 5, color, 255);
+    rb_fill_round(o, x + 30, y + 7, std::max(8, int(106 * std::clamp(v, 0.f, 1.f))), 10, 5, color, alpha);
 }
 
 // The map's marks, sharp over the game's map: a canvas badge ringed by what it is (brass a camp, moss done, rust the
@@ -268,21 +268,22 @@ void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
         }
         return;
     }
+    const int na = 255 - int(90 * h.night);  // (by night the HUD's light parts dimmed)
     if (!h.map) {
         // the Marks: a leather plaque at the top, a brass coin on it
         char s[24];
         snprintf(s, sizeof(s), "%d", h.score);
         const int sw = rb_text_width(RB_TEXT_20, s), pw = sw + 56, px = (PW - pw) / 2;
         rb_fill_round(o, px, 6, pw, 36, 18, LEATHER, 225 - int(70 * h.night));
-        icon(o, games::ICON_COIN, px + 9, 12, BRASS_D, BRASS, 255);
-        rb_text(o, RB_TEXT_20, px + 39, 6 + (36 - rb_text_height(RB_TEXT_20)) / 2, sw + 4, RB_ALIGN_LEFT, CREAM, 255, 0, 1, s);
+        icon(o, games::ICON_COIN, px + 9, 12, BRASS_D, BRASS, na);
+        rb_text(o, RB_TEXT_20, px + 39, 6 + (36 - rb_text_height(RB_TEXT_20)) / 2, sw + 4, RB_ALIGN_LEFT, CREAM, na, 0, 1, s);
         // fuel and the truck: gauges on a plaque at the top left
         if (h.meter_name[0]) {
             const bool two = h.meter2_name[0] != 0;
             rb_fill_round(o, 8, 6, 152, two ? 58 : 34, 14, LEATHER, 215 - int(70 * h.night));
-            gauge(o, 14, 11, strcmp(h.meter_name, "Fuel") ? games::ICON_WRENCH : games::ICON_CAN, h.meter, h.meter_color);
+            gauge(o, 14, 11, strcmp(h.meter_name, "Fuel") ? games::ICON_WRENCH : games::ICON_CAN, h.meter, h.meter_color, na);
             if (two) {
-                gauge(o, 14, 35, strcmp(h.meter2_name, "Fuel") ? games::ICON_WRENCH : games::ICON_CAN, h.meter2, h.meter2_color);
+                gauge(o, 14, 35, strcmp(h.meter2_name, "Fuel") ? games::ICON_WRENCH : games::ICON_CAN, h.meter2, h.meter2_color, na);
             }
         }
     }
@@ -296,11 +297,11 @@ void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
     } else if (h.line[0]) {
         const int lw = std::min(PW - 120, rb_text_width(RB_TEXT_13, h.line) + 28), lx = (PW - lw) / 2;
         rb_fill_round(o, lx, NOTE_Y, lw, 22, 11, PAPER_L, 215 - int(90 * h.night));
-        rb_text(o, RB_TEXT_13, lx + 14, NOTE_Y + 3, lw - 28, RB_ALIGN_CENTER, INK, 255, 1, 1, h.line);  // (too long: an ellipsis)
+        rb_text(o, RB_TEXT_13, lx + 14, NOTE_Y + 3, lw - 28, RB_ALIGN_CENTER, INK, na, 1, 1, h.line);  // (too long: an ellipsis)
     }
     rb_fill_circle(o, PAUSE_X, PAUSE_Y, PAUSE_R, LEATHER, 225 - int(70 * h.night));  // pause: two bars on a leather button
-    rb_fill_round(o, PAUSE_X - 7, PAUSE_Y - 9, 5, 18, 2, CREAM, 255);
-    rb_fill_round(o, PAUSE_X + 2, PAUSE_Y - 9, 5, 18, 2, CREAM, 255);
+    rb_fill_round(o, PAUSE_X - 7, PAUSE_Y - 9, 5, 18, 2, CREAM, na);
+    rb_fill_round(o, PAUSE_X + 2, PAUSE_Y - 9, 5, 18, 2, CREAM, na);
     const int n = button_count(h);
     for (int i = 0, k = 0; i < games::HUD_BUTTONS; ++i) {  // the switches: canvas when off, moss with a lit lamp when on
         if (!h.button[i].label[0]) {

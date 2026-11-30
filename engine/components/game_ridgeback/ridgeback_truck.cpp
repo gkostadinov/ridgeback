@@ -347,10 +347,14 @@ void TruckModel::build(const Kit &kit)
             M.decal(back_face_, q, 4, 0x1E1D1B);
             Q(-0.16f, 0.16f, 0.205f, 0.315f, ZB, q);
             M.decal(back_face_, q, 4, 0xE6E2D6, 0.3f);
-            for (int k = 0; k < kit.lockers; ++k) {  // the lockers' badge on the tail: a stripe a tier
-                const float x0 = 0.24f + 0.07f * float(k);
-                Q(x0, x0 + 0.045f, 0.42f, 0.5f, ZB, q);
-                M.decal(back_face_, q, 4, 0xE8822C, 0.6f);
+            if (kit.lockers > 0) {  // the lockers' badge on the tail: a dark plate, a white stripe a tier
+                Q(0.21f, 0.5f, 0.36f, 0.52f, ZB, q);
+                M.decal(back_face_, q, 4, 0x24231F, 0.4f);
+                for (int k = 0; k < kit.lockers; ++k) {
+                    const float x0 = 0.25f + 0.085f * float(k);
+                    Q(x0, x0 + 0.05f, 0.39f, 0.49f, ZB, q);
+                    M.decal(back_face_, q, 4, 0xF2EEE4, 0.6f);
+                }
             }
         }
     }
@@ -515,9 +519,9 @@ void TruckModel::build(const Kit &kit)
         M.box({-0.62f, 1.36f, -0.8f}, {0.62f, 1.42f, -0.74f}, RACK, 0.4f, BEVEL);
     }
     if (kit.tank >= 1) {  // a long-range tank in the bed, behind the cab (bigger with the tank's tiers)
-        const float len = 0.5f + 0.2f * float(kit.tank);
-        M.box({-0.6f, 0.54f, -0.78f}, {-0.6f + len, 0.74f, -0.6f}, 0x4C4A44, 0.45f, 0x7A776E);
-        M.box({-0.56f, 0.74f, -0.72f}, {-0.48f, 0.78f, -0.66f}, 0x2E2D2A, 0.3f);  // (its cap)
+        const float len = 0.5f + 0.2f * float(kit.tank);  // (bright aluminium, standing above the bed's walls)
+        M.box({-0.6f, 0.54f, -0.8f}, {-0.6f + len, 0.94f, -0.6f}, 0xA6A8AA, 0.6f, 0xD2D4D6);
+        M.box({-0.56f, 0.94f, -0.74f}, {-0.46f, 0.99f, -0.66f}, 0xC0392B, 0.4f);  // (its cap, red)
     }
     for (int k = 0; k < kit.cans; ++k) {  // jerry cans
         const float z0 = k == 0 ? -1.84f : -1.62f;
@@ -586,6 +590,10 @@ void TruckModel::build(const Kit &kit)
         const uint32_t edges[6] = {TRIM, BEVEL, BEVEL, TRIM, TRIM, TRIM};
         M.loft_x(zy, 6, -0.8f, 0.8f, TRIM, edges, 6, 0.25f);
         M.box({-0.05f, 0.12f, -2.2f}, {0.05f, 0.19f, -2.09f}, DARK, 0.3f);
+    }
+    if (kit.lockers > 0) {  // the locked axles' diff guards: steel under the axles' middles
+        M.box({-0.22f, 0.02f, -1.44f}, {0.22f, 0.2f, -1.16f}, 0x46453F, 0.5f, 0x7A776E);  // (the rear axle's, before the back is pulled in)
+        M.box({-0.22f, 0.02f, 1.32f}, {0.22f, 0.2f, 1.6f}, 0x46453F, 0.5f, 0x7A776E);
     }
     if (kit.armour) {  // a skid plate under the nose; from the sliders on, rock tubes down the sides; full armour, a bull bar
         M.box({-0.5f, -0.02f, 0.9f}, {0.5f, 0.05f, 1.86f}, 0x5C5A55, 0.45f, 0x8A8780);
@@ -800,8 +808,15 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
         bar(fb, cam, light, v.at({0.1f * side, 0.14f, mz}), knuckle, 0.07f, 0x5E5C56);
         const V3 top = v.at({0.52f * side, 0.5f, mz}), bot = knuckle + v.by * 0.04f;
         bar(fb, cam, light, top, bot, 0.05f, 0x6E6C66);
-        const V3 axis = bot - top, sd = norm(cross(axis, cam.pos - top)) * 0.065f;
-        const uint16_t coil = to565(mixc(light.lit(0xE04A2A, {0, 1, 0}, c, cam.pos, 0.3f), c3(light.haze), light.fog(length(c - cam.pos))));
+        // (the springs show the suspension: stock grey, a lift kit's yellow, long travel's red, remote reservoirs blue,
+        // each a little fatter, the last with its reservoir beside)
+        static const uint32_t COIL[4] = {0x6A6862, 0xE8C030, 0xE04A2A, 0x3C7DD9};
+        const int st = std::clamp(kit_.suspension, 0, 3);
+        const V3 axis = bot - top, sd = norm(cross(axis, cam.pos - top)) * (0.06f + 0.014f * float(st));
+        const uint16_t coil = to565(mixc(light.lit(COIL[st], {0, 1, 0}, c, cam.pos, 0.3f), c3(light.haze), light.fog(length(c - cam.pos))));
+        if (st >= 3) {
+            bar(fb, cam, light, top + axis * 0.1f - fw * 0.12f, top + axis * 0.55f - fw * 0.12f, 0.06f, 0x3C7DD9);
+        }
         V3 prev = top + axis * 0.14f + sd;
         for (int j = 1; j <= 10; ++j) {
             const V3 p = top + axis * (0.14f + 0.66f * float(j) / 10) + sd * ((j & 1) ? -1.f : 1.f);

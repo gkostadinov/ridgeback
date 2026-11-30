@@ -1187,6 +1187,7 @@ private:
         kit.engine = tiers_[P_ENGINE];
         kit.lockers = tiers_[P_LOCKERS];
         kit.tank = tiers_[P_TANK];
+        kit.suspension = tiers_[P_SUSPENSION];
         kit.cans = std::min(2, cans_max());
         kit.tyre_r = s.radius;
         if (!(kit == model_.kit()) || model_.model.parts.empty()) {
@@ -4499,7 +4500,7 @@ private:
         } else if (part == P_LOCKERS) {
             yaw = 0.45f, pitch = -0.12f;  // (low behind: the tailgate's badge)
         } else if (part == P_RACK || part == P_TANK) {
-            yaw = 0.7f, pitch = -0.4f;
+            yaw = 0.7f, pitch = part == P_TANK ? -0.6f : -0.4f;  // (the tank: from higher, down into the bed)
         }
         V3 f{truck_.bz.x, 0, truck_.bz.z};
         f = length(f) > 0.1f ? norm(f) : V3{0, 0, 1};
@@ -4615,7 +4616,8 @@ private:
     }
     void map_clamp()  // (the view kept on the world)
     {
-        const float sc = map_scale(), hx = W / 2.f * sc, below = (H * 0.44f - 14) * sc, above = (H * 0.56f - 14) * sc;  // (a margin round it)
+        // (a margin round it; at the bottom, past the buttons' bar, so a truck at the world's south end stays above them)
+        const float sc = map_scale(), hx = W / 2.f * sc, below = (H * 0.44f - 46) * sc, above = (H * 0.56f - 14) * sc;
         map_cx_ = hx >= HALF_W ? 0.f : clampf(map_cx_, -HALF_W + hx, HALF_W - hx);
         map_cz_ = below + above >= WORLD_Z ? WORLD_Z / 2 : clampf(map_cz_, below, WORLD_Z - above);
     }
@@ -4721,7 +4723,8 @@ private:
     {
         float tx, ty;  // the truck: the app draws its arrow last, over everything
         map_to_px(truck_.p.x, truck_.p.z, &tx, &ty);
-        out->map_truck_x = int16_t(tx * 2 > 4 && tx * 2 < 476 && ty * 2 > 30 && ty * 2 < 404 ? tx * 2 : -1), out->map_truck_y = int16_t(ty * 2);
+        // (off the edge of what is shown: held at its border, a pointer the way it is)
+        out->map_truck_x = int16_t(clampf(tx * 2, 14, 466)), out->map_truck_y = int16_t(clampf(ty * 2, 44, 398));
         out->map_truck_yaw = atan2f(truck_.bz.x, truck_.bz.z);
         // (in order of what matters most; a badge that would sit on one already placed, or on the truck, is left out,
         // and a name that would run into another name is left off)
@@ -4734,13 +4737,19 @@ private:
                 return;
             }
             for (int i = 0; i < out->map_marks; ++i) {
-                const MapMark &o = out->map_mark[i];
+                MapMark &o = out->map_mark[i];
                 if (abs(o.x - x) < 22 && abs(o.y - y) < 22) {
                     return;
                 }
-            }
-            if (out->map_truck_x >= 0 && abs(out->map_truck_x - x) < 14 && abs(out->map_truck_y - y) < 14 && tone != 2 && tone != 3) {
-                return;
+                if (o.name[0]) {  // (its badge on an earlier one's tag: a camp's, the pin's or the job's name stays and this goes; else the tag)
+                    const int ow = int(strlen(o.name)) * 7 + 16, olx = o.x + 20 + ow > 476 ? o.x - 20 - ow : o.x + 18;
+                    if (abs(o.y - y) < 26 && x + 16 > olx && x - 16 < olx + ow) {
+                        if (o.tone == 5 || o.tone == 3 || o.tone == 2) {
+                            return;
+                        }
+                        o.name[0] = 0;
+                    }
+                }
             }
             MapMark &m = out->map_mark[out->map_marks++];
             m.x = int16_t(x), m.y = int16_t(y), m.icon = icon, m.tone = tone;
@@ -4772,7 +4781,7 @@ private:
                 if ((pass == 0) != camp || (!known && !explored(site.p.x, site.p.z) && !base)) {
                     continue;
                 }
-                static const uint8_t KIND_ICON[NKINDS] = {ICON_TENT, ICON_PIN, ICON_LAMP, ICON_TENT, ICON_TRUCK, ICON_PEAK, ICON_WATER, ICON_TREE, ICON_WATER, ICON_CAMERA};
+                static const uint8_t KIND_ICON[NKINDS] = {ICON_TENT, ICON_PIN, ICON_LAMP, ICON_HOUSE, ICON_TRUCK, ICON_ARCH, ICON_WATER, ICON_TREE, ICON_WATER, ICON_CAMERA};
                 add(site.p, known || camp || base ? KIND_ICON[site.kind % NKINDS] : ICON_PIN, camp ? 5 : known ? 0 : 4, camp || (near && known) ? site_name(site.name) : "");
             }
         }
