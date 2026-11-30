@@ -388,14 +388,6 @@ void TruckModel::build(const Kit &kit)
             };
             glass_quad(f, P(0.05f, 0.42f), P(0.42f, 0.42f), P(0.42f, 0.9f), P(0.07f, 0.9f), true);
             glass_quad(f, P(0.48f, 0.42f), P(0.94f, 0.42f), P(0.9f, 0.9f), P(0.48f, 0.9f), true);
-            const float du = 0.69f;  // the driver's shoulders and head
-            q[0] = P(du - 0.13f, 0.42f), q[1] = P(du + 0.13f, 0.42f), q[2] = P(du + 0.1f, 0.56f), q[3] = P(du - 0.1f, 0.56f);
-            M.decal(f, q, 4, 0x141A20);
-            for (int k = 0; k < 6; ++k) {
-                const float a = float(k) * TAU / 6;
-                q[k] = P(du + 0.06f * cosf(a), 0.68f + 0.1f * sinf(a));
-            }
-            M.decal(f, q, 6, 0x141A20);
             q[0] = P(0.52f, 0.29f), q[1] = P(0.63f, 0.29f), q[2] = P(0.63f, 0.36f), q[3] = P(0.52f, 0.36f);
             M.decal(f, q, 4, TRIM, 0.4f);  // the door handle
         }
@@ -408,13 +400,6 @@ void TruckModel::build(const Kit &kit)
             glass_quad(screen_face_, P(0.08f, 0.25f), P(0.92f, 0.25f), P(0.93f, 0.86f), P(0.07f, 0.86f), true);
             q[0] = P(0.07f, 0.86f), q[1] = P(0.93f, 0.86f), q[2] = P(0.94f, 0.93f), q[3] = P(0.06f, 0.93f);
             M.decal(screen_face_, q, 4, TRIM, 0.3f);  // a dark visor strip
-            q[0] = P(0.2f, 0.32f), q[1] = P(0.42f, 0.32f), q[2] = P(0.39f, 0.5f), q[3] = P(0.23f, 0.5f);
-            M.decal(screen_face_, q, 4, 0x141A20);
-            for (int k = 0; k < 6; ++k) {
-                const float a = float(k) * TAU / 6;
-                q[k] = P(0.31f + 0.05f * cosf(a), 0.6f + 0.08f * sinf(a));
-            }
-            M.decal(screen_face_, q, 6, 0x141A20);
         }
         {
             const int f = M.face(cab, 2);

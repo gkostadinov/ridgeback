@@ -45,7 +45,7 @@ static struct {
 
 static void load_saved(rb_prefs_t *prefs)
 {
-    prefs->tilt = true, prefs->flip = false, prefs->sound = true, prefs->best = 0;  // (the volume: set by app_main before)
+    prefs->tilt = true, prefs->flip = false, prefs->sound = true, prefs->pedals = true, prefs->best = 0;  // (the volume: set by app_main before)
     nvs_handle_t h;
     if (nvs_open(GAMES_NS, NVS_READONLY, &h) != ESP_OK) {
         return;
@@ -59,6 +59,9 @@ static void load_saved(rb_prefs_t *prefs)
     }
     if (nvs_get_u8(h, "sound", &v) == ESP_OK) {
         prefs->sound = v;
+    }
+    if (nvs_get_u8(h, "rb_pedals", &v) == ESP_OK) {  // (the game's own: the namespace is shared with Glimdock's games)
+        prefs->pedals = v;
     }
     if (nvs_get_u8(h, VOLUME_KEY, &v) == ESP_OK) {
         prefs->volume = v > 100 ? 100 : v;
@@ -123,6 +126,7 @@ static void write_prefs(void)
         nvs_set_u8(h, "tilt", p.tilt);
         nvs_set_u8(h, "flip", p.flip);
         nvs_set_u8(h, "sound", p.sound);
+        nvs_set_u8(h, "rb_pedals", p.pedals);
         nvs_set_u8(h, VOLUME_KEY, p.volume);
         nvs_set_u32(h, BEST_KEY, p.best);
         nvs_commit(h);

@@ -50,14 +50,16 @@ constexpr float LOOK_REACH = 150;      // px of drag to look right round
 constexpr float THUMB_REACH = 60;      // px of thumb travel for full steering or pedal
 constexpr float TILT_FULL = 0.5f;      // radians of tilt for full steering (~29 degrees)
 constexpr int64_t TAP_US = 260000;     // a tap: up within this, moved under TAP_MOVE
-constexpr int64_t CARD_GUARD = 500000; // a card's taps count from this long after it last changed
+constexpr int64_t CARD_BOUNCE = 120000;  // a card's taps count from this long after it last changed (a finger's bounce)...
+constexpr int64_t CARD_GUARD = 500000;   // ...but the same spot tapped again only after this (a double tap: no second buy)
 constexpr int TAP_MOVE = 18;
 constexpr float COUNTDOWN = 1.8f;      // the getting-ready count, s (the tilt levels as the board is held)
 constexpr uint8_t DEFAULT_IMU_MAP = 8; // Glimdock's mapping of the IMU's axes to the screen's (NVS mshell/imumap)
 constexpr int MINI_CX_FRAME = 31, MINI_CY_FRAME = 179;  // Ridgeback's minimap, in the frame's pixels (a tap there opens its map)
 constexpr int COMPASS_X_FRAME = 120, COMPASS_Y_FRAME = 78;  // and its compass (a tap there turns the view back behind the truck)
 
-const char *TOGGLE_NAMES[3] = {"Tilt", "Flip", "Sound"};
+const char *TOGGLE_NAMES[4] = {"Tilt", "Flip", "Sound", "Pedals"};
+constexpr int TOG_X0 = 12, TOG_STEP = 116;  // four switches across the title: a name, then the switch
 
 enum class Mode { Title, Ready, Play, Paused };
 
@@ -100,6 +102,8 @@ struct {
     uint32_t card_seq = 0;   // the message showing when the card came up (only newer ones go on the card)
     bool card_up = false;
     int press_row = -1, press_button = -1;  // what a finger is down on now (drawn pressed in)
+    int last_tap_x = -1000, last_tap_y = -1000;  // where the last tap that picked a row went down
+    bool module = false;                    // the Interaction module is attached
     uint8_t save_buf[2048];
 } S;
 
@@ -419,10 +423,10 @@ void draw_menu(rb_overlay_t *o, const games::Menu &m, const char *notice)
 
 void draw_toggle(rb_overlay_t *o, int x, const char *name, bool on)
 {
-    rb_text(o, RB_TEXT_16, x, TOG_Y + 7, 56, RB_ALIGN_RIGHT, CREAM, 255, 0, 1, name);
-    rb_fill_round(o, x + 64, TOG_Y + 3, 60, TOG_H - 3, TOG_H / 2, on ? MOSS_D : LEATHER_D, 245);
-    rb_fill_round(o, x + 64, TOG_Y, 60, TOG_H - 3, TOG_H / 2, on ? MOSS : LEATHER_L, 245);
-    rb_fill_circle(o, on ? x + 64 + 60 - 16 : x + 64 + 16, TOG_Y + 15, 12, PAPER_L, 255);
+    rb_text(o, RB_TEXT_16, x, TOG_Y + 7, 50, RB_ALIGN_RIGHT, CREAM, 255, 0, 1, name);  // (a name, a short switch: a clear gap to the next)
+    rb_fill_round(o, x + 55, TOG_Y + 3, 44, TOG_H - 3, TOG_H / 2, on ? MOSS_D : LEATHER_D, 245);
+    rb_fill_round(o, x + 55, TOG_Y, 44, TOG_H - 3, TOG_H / 2, on ? MOSS : LEATHER_L, 245);
+    rb_fill_circle(o, on ? x + 55 + 44 - 15 : x + 55 + 15, TOG_Y + 15, 11, PAPER_L, 255);
 }
 
 // The volume row at y: its name, a minus, ten rising steps (lit to the volume), a plus; dim with the sound off.
@@ -496,15 +500,16 @@ void draw_title(rb_overlay_t *o)
     const int sw = rb_text_width(RB_TEXT_16, s), sx = (PW - sw - 32) / 2;
     icon(o, games::ICON_COIN, sx, 196, BRASS_D, BRASS, 255);
     rb_text(o, RB_TEXT_16, sx + 32, 199, sw + 4, RB_ALIGN_LEFT, CREAM, 255, 0, 1, s);
-    const bool v[3] = {S.prefs.tilt, S.prefs.flip, S.prefs.sound};
-    for (int i = 0; i < 3; ++i) {
-        draw_toggle(o, 28 + i * 146, TOGGLE_NAMES[i], v[i]);
+    const bool v[4] = {S.prefs.tilt, S.prefs.flip, S.prefs.sound, S.prefs.pedals};
+    for (int i = 0; i < 4; ++i) {
+        draw_toggle(o, TOG_X0 + i * TOG_STEP, TOGGLE_NAMES[i], v[i]);
     }
     draw_volume(o, VOL_TITLE_Y, false);
     raised(o, PLAY_X, PLAY_Y, PLAY_W, PLAY_H + 4, PLAY_H / 2, RUST, RUST_D, 255, false);
     rb_text(o, RB_TEXT_20, PLAY_X, PLAY_Y + (PLAY_H - rb_text_height(RB_TEXT_20)) / 2, PLAY_W, RB_ALIGN_CENTER, CREAM, 255, 0, 1, "Play");
     rb_text(o, RB_TEXT_13, 50, 414, PW - 100, RB_ALIGN_CENTER, CREAM2, 255, 1, 2,
-            S.prefs.tilt ? "Tilt to steer and drive  \xC2\xB7  drag to turn the view  \xC2\xB7  tap for the menu, the minimap for the map"
+            S.prefs.tilt ? (S.prefs.pedals && S.module ? "Tilt to steer, the module's buttons drive and brake  \xC2\xB7  drag to turn the view  \xC2\xB7  tap for the menu"
+                            : "Tilt to steer and drive  \xC2\xB7  drag to turn the view  \xC2\xB7  tap for the menu, the minimap for the map")
             : "Left thumb steers, right thumb drives  \xC2\xB7  drag along the top to turn the view, tap it for the menu");
 }
 
@@ -532,6 +537,16 @@ void draw_ready(rb_overlay_t *o)
 
 int menu_choice(int x, int y);
 
+// A tap on a card counts unless its finger went down as the card changed (a bounce), or it is the same spot as the
+// last pick, again within half a second of the card changing (a double tap): quick taps elsewhere count at once.
+bool card_tap_counts(int64_t t0, int x, int y)
+{
+    if (t0 <= S.card_at + CARD_BOUNCE) {
+        return false;
+    }
+    return t0 > S.card_at + CARD_GUARD || abs(x - S.last_tap_x) > 40 || abs(y - S.last_tap_y) > 30;
+}
+
 // Redraws the HUD layer when what it shows changed; true when it did.
 bool update_hud(int64_t now)
 {
@@ -551,7 +566,7 @@ bool update_hud(int64_t now)
             continue;
         }
         if (S.mode == Mode::Play && m.open) {
-            const int c = f.t0 > S.card_at + CARD_GUARD ? menu_choice(f.sx, f.sy) : -1;  // (not yet counted: not drawn pressed)
+            const int c = card_tap_counts(f.t0, f.sx, f.sy) ? menu_choice(f.sx, f.sy) : -1;  // (not counted: not drawn pressed)
             S.press_row = c != -1 ? c : S.press_row;
         } else if (f.button >= 0) {
             S.press_button = f.button;
@@ -566,7 +581,7 @@ bool update_hud(int64_t now)
     snprintf(key, sizeof(key), "%u|%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s", unsigned(marks), int(S.mode), h.score,
              int(h.meter * 60), int(h.meter2 * 60), h.meter_color != 0xFF6A3A, h.line, int(h.toast[0] && now < S.toast_until), h.toast,
              h.button[0].on, h.button[1].on, h.button[2].on, h.button[3].on, h.button[0].label, h.button[1].label, h.button[2].label,
-             h.button[3].label, unsigned(m.seq), int(m.open), unsigned(S.prefs.best), S.prefs.tilt, S.prefs.flip, S.prefs.sound * 1000 + S.prefs.volume,
+             h.button[3].label, unsigned(m.seq), int(m.open), unsigned(S.prefs.best), S.prefs.tilt, S.prefs.flip, S.prefs.sound * 1000 + S.prefs.volume + S.prefs.pedals * 100000 + S.module * 1000000,
              unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000,
              int(h.cinematic * 10) + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000 + int(h.night * 4) * 100000 +
              int(h.quiet) * 1000000, h.title,
@@ -835,9 +850,13 @@ void game_task(void *)
             }
         }
         bool left = false, right = false;
-        if (rb_input_buttons(&left, &right)) {  // the Interaction module: pedals (the game asks for them)
+        S.module = rb_input_buttons(&left, &right);
+        if (S.module) {  // the Interaction module: pedals (the game asks for them)
             in.module = true, in.module_left = left, in.module_right = right;
             in.left = in.left || left, in.right = in.right || right;
+            if (S.prefs.pedals && S.prefs.tilt) {  // (its buttons drive and brake; tilting forward and back does nothing, so
+                in.y = 0;                          // the board can be set down without the truck rolling off)
+            }
         }
         const bool tapped = in.tap_x >= 0 || title_tap >= 0;
         switch (S.mode) {
@@ -845,9 +864,9 @@ void game_task(void *)
             S.game->step(dt, games::Input{});
             if (title_tap >= 0) {
                 set_volume(volume_tap(tx, ty, VOL_TITLE_Y));
-                for (int i = 0; i < 3; ++i) {
-                    if (in_box(tx, ty, 28 + i * 146, TOG_Y - 8, 130, TOG_H + 16)) {
-                        bool *v[3] = {&S.prefs.tilt, &S.prefs.flip, &S.prefs.sound};
+                for (int i = 0; i < 4; ++i) {
+                    if (in_box(tx, ty, TOG_X0 + i * TOG_STEP, TOG_Y - 8, TOG_STEP - 4, TOG_H + 16)) {
+                        bool *v[4] = {&S.prefs.tilt, &S.prefs.flip, &S.prefs.sound, &S.prefs.pedals};
                         *v[i] = !*v[i];
                         if (S.cfg.want_prefs) {
                             S.cfg.want_prefs(&S.prefs);
@@ -875,7 +894,10 @@ void game_task(void *)
                 in = games::Input{};
                 // (a tap counts only when its finger went down on this card, a beat after it came: a quick second
                 // tap on the last card, or a bounce, never picks the row now under it, nor buys a part's next tier)
-                in.choice = tapped && S.tap_t0 > S.card_at + CARD_GUARD ? menu_choice(tx, ty) : -1;
+                in.choice = tapped && card_tap_counts(S.tap_t0, tx, ty) ? menu_choice(tx, ty) : -1;
+                if (in.choice != -1) {
+                    S.last_tap_x = tx, S.last_tap_y = ty;
+                }
                 if (pad.connected) {
                     int rows[games::MENU_ROWS], n = 0;
                     for (int i = 0; i < games::MENU_ROWS; ++i) {

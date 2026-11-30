@@ -121,6 +121,20 @@ void rb_fill_round(rb_overlay_t *o, int x, int y, int w, int h, int r, uint32_t 
         }
         // the corners: distance from the corner circle's centre, with a soft edge
         const int dy = j < r ? r - j : j >= h - r ? j - (h - r - 1) : 0;
+        if (alpha >= 255 && dy == 0) {  // (opaque, between the corners: the whole row written straight)
+            const int x0 = std::max(0, x), x1 = std::min(RB_OVERLAY_W, x + w);
+            if (x1 > x0) {
+                uint16_t *pc = o->color + size_t(py) * RB_OVERLAY_W;
+                uint8_t *pa = o->alpha + size_t(py) * RB_OVERLAY_W;
+                for (int i = x0; i < x1; ++i) {
+                    pc[i] = c, pa[i] = 255;
+                }
+                for (int b = x0 / RB_OVERLAY_BLOCK; b <= (x1 - 1) / RB_OVERLAY_BLOCK; ++b) {
+                    o->blocks[py] |= uint16_t(1u << b);
+                }
+            }
+            continue;
+        }
         for (int i = 0; i < w; ++i) {
             const int dx = i < r ? r - i : i >= w - r ? i - (w - r - 1) : 0;
             int cov = alpha;

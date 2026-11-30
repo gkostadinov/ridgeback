@@ -16,6 +16,7 @@ extern "C" {
 
 typedef struct {
     bool tilt, flip, sound;  // the player's switches
+    bool pedals;             // with the Interaction module: only its buttons drive and brake (tilt steers only)
     uint8_t volume;          // the sound's volume, 0..100 (Glimdock's until the player sets it)
     uint32_t best;           // the best score kept
 } rb_prefs_t;

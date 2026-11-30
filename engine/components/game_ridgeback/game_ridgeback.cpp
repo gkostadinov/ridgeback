@@ -111,7 +111,7 @@ struct Job {
     int pay = 0, rep = 0;
     float par = 0, time = 0, value = 1;  // trial: par and the clock; deliver: what the cargo is still worth
 };
-enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM };
+enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM, M_DONE };
 
 float sq(float x)
 {
@@ -816,6 +816,14 @@ public:
             tod_ = float(std::clamp(arg, 0, 99)) / 100;
             return true;
         }
+        if (op == 4) {  // a finished job's card, as one would come up (arg: 1 a delivery, 2 a scouting, 4 a recovery), nothing paid
+            done_ = Job{};
+            done_.kind = uint8_t(arg == 2 || arg == 4 ? arg : 1), done_.to = uint8_t(camp_), done_.crates = 2, done_.value = 0.93f;
+            done_pay_ = 356, done_rep_ = 14;
+            menu_ = Menu{}, map_open_ = false;
+            open_menu(M_DONE);
+            return true;
+        }
         if (op != 1 || world_.landform_count() == 0) {
             return false;
         }
@@ -949,6 +957,9 @@ private:
     bool pennant_hint_ = false;  // what a red pennant means, said the first time one is in sight (none climbed to yet)
     float pennant_wait_ = 0;     // until the next look for one
     float pennant_seen_t_ = 0;   // how long one has stayed in sight (a second: then said)
+    Job done_{};                 // the job just finished (its card: what was done, what it paid)
+    int done_pay_ = 0, done_rep_ = 0;
+    bool done_card_ = false;     // its card waits for any other card to go
     float reveal_t_ = 0;         // a part just fitted: the view on the truck for a moment, then the garage (reveal_menu_)
     int reveal_menu_ = 0;
     float reveal_yaw_ = 2.5f, reveal_pitch_ = -0.15f;  // where the view looks from: at that part, from a side clear of walls
@@ -2335,6 +2346,10 @@ private:
             }
         }
         // the job
+        if (done_card_ && !menu_.open && !map_open_) {  // (a job's done card that waited for another card)
+            done_card_ = false;
+            open_menu(M_DONE);
+        }
         if (job_.kind != J_RECOVER) {
             stranded_hooked_ = false;  // (the job given up)
         }
@@ -3062,7 +3077,7 @@ private:
         place_stranded();
         char d[48], n[24];
         describe(job_, d, sizeof(d), n, sizeof(n));
-        toast("%s", d);
+        toast("%s: follow the compass, paid on arrival", d);
         events_ |= EV_POWER | EV_SAVE;
     }
 
@@ -3077,7 +3092,18 @@ private:
         rep_ += rep;
         ++jobs_done_;
         const int before = world_.open_regions;
-        toast("%s: +%d Marks, +%d rep", job_.kind == J_DELIVER ? "Delivered" : job_.kind == J_RECOVER ? "Pulled free" : "Scouted", pay, rep);
+        done_ = job_, done_pay_ = pay, done_rep_ = rep;
+        if (bot_ || demo_) {
+            toast("%s: +%d Marks, +%d rep", job_.kind == J_DELIVER ? "Delivered" : job_.kind == J_RECOVER ? "Pulled free" : "Scouted", pay, rep);
+        } else {  // (done: a card says so, with a fanfare and the music's moment; after any card already up)
+            done_card_ = true;
+            moment_t_ = std::max(moment_t_, 7.f);
+            events_ |= EV_FANFARE;
+            if (!menu_.open && !map_open_) {
+                done_card_ = false;
+                open_menu(M_DONE);
+            }
+        }
         const int to = job_.to;
         const Site &dest = world_.site(to);
         if (job_.kind == J_DELIVER && dest.kind == CABIN && !(restored_ >> to & 1)) {  // a cabin's supplies: three loads open it again
@@ -3488,7 +3514,7 @@ private:
                 row(i, job_.kind == J_NONE, n, "%s", d);
                 {
                     static const uint8_t JOB_ICON[5] = {ICON_JOB, ICON_CRATE, ICON_PIN, ICON_FLAG, ICON_HOOK};
-                    static const char *const JOB_FOR[5] = {"", "Crates to carry there: drive gently", "Find the place and come back",
+                    static const char *const JOB_FOR[5] = {"", "Crates to carry there: drive gently", "Find the place: paid when you get there",
                                                            "", "A truck stuck out there: winch it free"
                                                           };
                     deco(i, JOB_ICON[offers_[i].kind % 5], JOB_FOR[offers_[i].kind % 5]);
@@ -3605,6 +3631,35 @@ private:
                 }
             }
             snprintf(menu_.close, sizeof(menu_.close), "Back");
+            break;
+        }
+        case M_DONE: {  // a job finished: what was done, what it paid, and more work if this is a camp
+            const Site &to = world_.site(done_.to);
+            static const char *const TITLE[5] = {"Job done", "Delivered!", "Scouted!", "Job done", "Pulled free!"};
+            static const uint8_t ICON[5] = {ICON_JOB, ICON_CRATE, ICON_PIN, ICON_JOB, ICON_HOOK};
+            snprintf(menu_.title, sizeof(menu_.title), "%s", TITLE[done_.kind % 5]);
+            menu_.title_icon = ICON[done_.kind % 5];
+            char what[96];
+            if (done_.kind == J_DELIVER) {
+                const int whole = int(done_.value * 100 + 0.5f);
+                snprintf(what, sizeof(what), "%d crate%s to %s%s", done_.crates, done_.crates > 1 ? "s" : "", site_name(to.name),
+                         whole < 98 ? ", a little knocked about" : ", all in one piece");
+            } else if (done_.kind == J_RECOVER) {
+                snprintf(what, sizeof(what), "The truck stuck near %s is free", site_name(to.name));
+            } else {
+                snprintf(what, sizeof(what), "You found %s", site_name(to.name));
+            }
+            snprintf(menu_.body, sizeof(menu_.body), "%s.\nJobs done: %d  ·  Marks now %d", what, jobs_done_, marks_);
+            snprintf(note, sizeof(note), "+%d", done_pay_);
+            row(0, true, note, "Paid in Marks");  // (a receipt: shown as it is, a tap does nothing)
+            deco(0, ICON_COIN, done_.kind == J_DELIVER && done_.value < 0.98f ? "Less for the knocks the load took" : "The full pay");
+            snprintf(note, sizeof(note), "+%d", done_rep_);
+            row(1, true, note, "Reputation");
+            deco(1, ICON_FLAG, "It opens the passes to new regions");
+            const bool here = to.kind == CAMP && camp_ == done_.to;
+            row(2, here, here ? "3 jobs" : "", "%s", here ? "The job board here" : "More work: at any camp");
+            deco(2, here ? ICON_JOB : ICON_TENT, here ? "Take the next job from this camp" : "Each camp's board has three");
+            snprintf(menu_.close, sizeof(menu_.close), "Drive on");
             break;
         }
         case M_FOUND: {
@@ -3787,6 +3842,14 @@ private:
             return;
         }
         switch (k) {
+        case M_DONE:
+            if (c == 2 && world_.site(done_.to).kind == CAMP && camp_ == done_.to) {
+                make_offers(camp_);
+                open_menu(M_JOBS);
+            } else if (c != 0 && c != 1) {
+                open_menu(M_NONE);
+            }
+            return;
         case M_CAMP:
             switch (c) {
             case 0:
