@@ -1,0 +1,31 @@
+{
+  "schema": "mosaico-ideas/project-release/1",
+  "project": {
+    "title": "Ridgeback: an off-road expedition across four wild regions",
+    "content_type": "software",
+    "category_id": 26,
+    "boards": [],
+    "tags": ["game", "off-road", "4x4", "exploration", "open world", "3D", "retro", "tilt", "Interaction module"],
+    "external_links": [
+      {"label": "Source code", "url": "https://github.com/gkostadinov/ridgeback-mosaico", "platform": "github"},
+      {"label": "Report a problem", "url": "https://github.com/gkostadinov/ridgeback-mosaico/issues", "platform": "github"}
+    ]
+  },
+  "firmware": "build/ridgeback-system-update.irisfw",
+  "website": {
+    "readme": "store/website/readme.md",
+    "changelog": "store/website/changelog.md",
+    "covers": ["store/covers/01-title.png", "store/covers/02-play.png", "store/covers/03-world.png"]
+  },
+  "device": {
+    "default_locale": "en",
+    "presentations": {
+      "en": {
+        "name": "Ridgeback",
+        "description": "An off-road expedition in a 4x4: crawl through mud, rivers and snow, winch, haul cargo, find what's out there.",
+        "font": "components/app_rb_hud/fonts/Inter-SemiBold.ttf",
+        "icon": "store/icon.png"
+      }
+    }
+  }
+}

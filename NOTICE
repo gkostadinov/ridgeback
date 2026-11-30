@@ -1,0 +1,32 @@
+Ridgeback for ESP-Mosaico
+Copyright 2026 Glimdock contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). This repository
+also contains, or is derived in part from, the following work, each under its
+own licence:
+
+components/app_rb_engine/
+  The games engine and Ridgeback, from Glimdock for ESP-Mosaico's Games app
+  (https://github.com/gkostadinov/glimdock-mosaico), by the same authors.
+  Apache License 2.0.
+
+components/app_rb_display/rb_display.cpp
+  The tear-free sending behind the panel's TE scan follows Glimdock for
+  ESP-Mosaico's frame_sync (same authors, Apache License 2.0).
+
+components/app_rb_audio/rb_audio.cpp
+  The game mixer follows Glimdock for ESP-Mosaico's audio_mosaico.cpp (same
+  authors, Apache License 2.0).
+
+components/app_rb_hud/fonts/Inter-SemiBold.ttf, components/app_rb_hud/rb_font_data.h
+  Inter, Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter).
+  SIL Open Font License 1.1 (components/app_rb_hud/fonts/OFL.txt). The header
+  holds glyphs rasterized from it by tools/make_font.py.
+
+components/esp_driver_i2c/
+  ESP-IDF 6.2 I2C master driver, Copyright Espressif Systems (Shanghai) CO LTD.
+  Apache License 2.0. Modified: see components/esp_driver_i2c/MOSAICO_PATCH.md.
+
+components/app_config/, the project's build files and tools/quality/
+  From the ESP-Mosaico utilities' Hello World template, Copyright Espressif
+  Systems (Shanghai) CO LTD. Apache License 2.0.
