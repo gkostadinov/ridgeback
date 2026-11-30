@@ -303,10 +303,10 @@ bool update_hud(int64_t now)
 }
 
 // ---- the controls ------------------------------------------------------------------------------
-float dead_zone(float v)
+float dead_zone(float v, float zone)
 {
     const float a = fabsf(v);
-    return a < 0.03f ? 0 : std::min(1.0f, (a - 0.03f) / 0.97f) * (v < 0 ? -1.0f : 1.0f);
+    return a < zone ? 0 : std::min(1.0f, (a - zone) / (1 - zone)) * (v < 0 ? -1.0f : 1.0f);
 }
 
 // The board's gravity in the screen's axes (x right, y down, z into the glass), filtered.
@@ -337,8 +337,9 @@ games::Input read_controls(const rb_touch_t &t, int64_t now, bool *pause_tap, in
         if (S.level_now) {
             S.pitch0 = pitch, S.roll0 = roll, S.level_now = false;
         }
-        in.x = dead_zone((roll - S.roll0) / TILT_FULL);
-        in.y = dead_zone(games::angle_diff(S.pitch0, pitch) / TILT_FULL * (S.prefs.flip ? -1.0f : 1.0f));
+        // (steering answers almost at once; the pedal waits for ~3.5 degrees, so a hand at rest keeps the truck still)
+        in.x = dead_zone((roll - S.roll0) / TILT_FULL, 0.04f);
+        in.y = dead_zone(games::angle_diff(S.pitch0, pitch) / TILT_FULL * (S.prefs.flip ? -1.0f : 1.0f), 0.12f);
         in.absolute = true;
     }
     // match each finger now to the one it was (nearest), then the new ones
