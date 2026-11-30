@@ -773,7 +773,7 @@ void World::make_landforms()
                     f.landmark = true;
                     f.h *= kind == 1 ? 1.35f : 1.8f;
                     if (kind == 0) {
-                        f.r = std::max(f.r, 1.9f * f.h), f.len = reg == PINE ? std::max(f.len, 1.3f * f.r) : std::max(f.len, f.r);
+                        f.r = std::max(f.r, 1.9f * f.h), f.len = reg == PINE ? std::max(f.len, 1.12f * f.r) : std::max(f.len, f.r);
                     }  // (a peak keeps its breadth: taller is steeper, and it finds room)
                 }
                 const float shrink = tries < (k == 0 ? 110 : 60) ? 1.f : tries < (k == 0 ? 140 : 110) ? 0.82f : 0.68f;  // no room: a smaller one (a landmark tries longer)
