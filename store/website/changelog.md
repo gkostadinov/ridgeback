@@ -14,7 +14,14 @@
   Lockers cost 300 Marks, tyres and suspension now help on climbs, and the
   tank holds 50 L.
 - Fire lookouts and overlooks stand on knolls of their own; at a lookout the
-  view rises to the tower's cab.
+  view rises to the tower's cab. A view names what is in sight: camps, summits
+  not yet climbed, and how many places are left to find, and which way.
+- Trails drive better: mud lies on the flats, not on slopes; a dug-in wheel
+  keeps its load; short steep pitches are eased. Deep bogs stay deep.
+- Challenge trails keep to their grade (easy ones stay drivable on the truck
+  as it comes), steer clear of trees and finish at a place.
+- Fewer nags: fuel warnings come once at each step, tips only for a new
+  driver, one stuck tip a minute. The Burro has limited-slip diffs.
 - Sound: the ground under the tyres, the winch, landings, a quiet music with a
   drone under it and a motif for each region, and stingers for discoveries,
   meteorites and big steps.
