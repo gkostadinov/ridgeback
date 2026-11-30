@@ -2627,28 +2627,28 @@ private:
             V3 at = truck_.p;
             float yaw = yaw0, top = world_.ground(at.x, at.z), best = 1e9f;
             for (int pass = 0; pass < 2 && best > 1e8f; ++pass)  // (level enough within 8 m; else, a little less so, within 16)
-            for (int a = -1; a < 16; ++a) {
-                for (float r = (a < 0 ? 0.f : 1.5f); r <= (a < 0 ? 0.f : pass ? 16.f : 8.f); r += 1.5f) {
-                    const float x = truck_.p.x + (a < 0 ? 0 : sinf(float(a) * TAU / 16) * r), z = truck_.p.z + (a < 0 ? 0 : cosf(float(a) * TAU / 16) * r);
-                    float lv;
-                    if (world_.water(x, z, &lv) || r >= best) {
-                        continue;
-                    }
-                    for (int turn = 0; turn < 2; ++turn) {
-                        const float y = yaw0 + float(turn) * PI / 2, cy = cosf(y), sy = sinf(y);
-                        float lo = 1e9f, hi = -1e9f;
-                        for (int k = 0; k < 8; ++k) {  // its four wheels and the four corners of its body
-                            const float fx = (k & 1) ? 1.f : -1.f, fz = k < 4 ? ((k & 2) ? 1.45f : -1.45f) : ((k & 2) ? 2.3f : -2.3f);
-                            const float h = world_.touch(x + fx * cy + fz * sy, z + fz * cy - fx * sy).h;
-                            lo = std::min(lo, h), hi = std::max(hi, h);
+                for (int a = -1; a < 16; ++a) {
+                    for (float r = (a < 0 ? 0.f : 1.5f); r <= (a < 0 ? 0.f : pass ? 16.f : 8.f); r += 1.5f) {
+                        const float x = truck_.p.x + (a < 0 ? 0 : sinf(float(a) * TAU / 16) * r), z = truck_.p.z + (a < 0 ? 0 : cosf(float(a) * TAU / 16) * r);
+                        float lv;
+                        if (world_.water(x, z, &lv) || r >= best) {
+                            continue;
                         }
-                        if (hi - lo < (pass ? 1.3f : 0.85f)) {
-                            best = r, at = {x, 0, z}, yaw = y, top = hi;
-                            break;
+                        for (int turn = 0; turn < 2; ++turn) {
+                            const float y = yaw0 + float(turn) * PI / 2, cy = cosf(y), sy = sinf(y);
+                            float lo = 1e9f, hi = -1e9f;
+                            for (int k = 0; k < 8; ++k) {  // its four wheels and the four corners of its body
+                                const float fx = (k & 1) ? 1.f : -1.f, fz = k < 4 ? ((k & 2) ? 1.45f : -1.45f) : ((k & 2) ? 2.3f : -2.3f);
+                                const float h = world_.touch(x + fx * cy + fz * sy, z + fz * cy - fx * sy).h;
+                                lo = std::min(lo, h), hi = std::max(hi, h);
+                            }
+                            if (hi - lo < (pass ? 1.3f : 0.85f)) {
+                                best = r, at = {x, 0, z}, yaw = y, top = hi;
+                                break;
+                            }
                         }
                     }
                 }
-            }
             if (best > 1e8f) {  // (nowhere near level enough: where it lies, set down high and let it settle)
                 top = world_.ground(at.x, at.z) + 0.6f;
             }
