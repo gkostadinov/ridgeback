@@ -492,9 +492,10 @@ void World::build(uint32_t seed)
     for (int i = 0; i < CRATES; ++i) {  // crates: off the trails, by rocks or in the woods, away from camps and places
         const int reg = i < 2 * NREGIONS ? i / 2 : (i - 2 * NREGIONS) / 2;
         Rng &rr = i < 2 * NREGIONS ? r : cr;
-        V3 best{0, 0, float(reg) * BAND + 180};
-        float score = -1e9f;
-        for (int tries = 0; tries < 40; ++tries) {
+        V3 best{0, 0, float(reg) * BAND + 180}, best_climb{};
+        float score = -1e9f, score_climb = -1e9f;
+        const bool climb = crate_climb(i);
+        for (int tries = 0; tries < (climb ? 160 : 40); ++tries) {
             const V3 p{rr.range(-HALF_W + 90, HALF_W - 90), 0, float(reg) * BAND + rr.range(40, BAND - 50)};
             float near_site = 1e9f;
             for (int s = 0; s < n_sites_; ++s) {
@@ -508,17 +509,28 @@ void World::build(uint32_t seed)
             if (near_site < 45 || trail_distance(p.x, p.z) < 18 || water(p.x, p.z, &level) || crowded) {
                 continue;
             }
-            float sc = rockiness(p.x, p.z) + vnoise(p.x / 40, p.z / 40, 31 + salt_) + rr.f() * 0.3f;  // a rock field or a wood
-            if (i >= 2 * NREGIONS && (i - 2 * NREGIONS) % 2 == 0) {  // (one a region up on a rocky rise: seen from below, a climb to get to)
-                float ring = 0;
-                for (int k = 0; k < 6; ++k) {
-                    ring += height_fn(p.x + 30 * cosf(float(k) * TAU / 6), p.z + 30 * sinf(float(k) * TAU / 6)) / 6;
-                }
-                sc = rockiness(p.x, p.z) + 0.08f * std::clamp(height_fn(p.x, p.z) - ring, 0.f, 14.f) + rr.f() * 0.2f;
-            }
+            const float sc = rockiness(p.x, p.z) + vnoise(p.x / 40, p.z / 40, 31 + salt_) + rr.f() * 0.3f;  // a rock field or a wood
             if (sc > score) {
                 score = sc, best = p;
             }
+            if (climb) {  // (one a region up a climb from a trail: 30-110 m off it, 5 m or more over it, 14 degrees or more on the way)
+                float bd = 1e18f;
+                V3 tp{};
+                for (int t = 0; t < n_trail_; ++t) {
+                    const float d2 = sq(trail_[t].x - p.x) + sq(trail_[t].z - p.z);
+                    if (d2 < bd) {  // (any trail, a summit's track too: no easy way up to it)
+                        bd = d2, tp = trail_[t];
+                    }
+                }
+                const float dist = sqrtf(bd), dh = height_fn(p.x, p.z) - height_fn(tp.x, tp.z);
+                const float c = rockiness(p.x, p.z) + 0.05f * dh + rr.f() * 0.2f;
+                if (dist > 30 && dist < 110 && dh > 5 && dh > 0.25f * dist && c > score_climb) {
+                    score_climb = c, best_climb = p;
+                }
+            }
+        }
+        if (climb && score_climb > -1e8f) {
+            best = best_climb;
         }
         for (int pass = 0; pass < 3; ++pass) {  // out of any rock it landed in (it would hide inside)
             const int ci = int(floorf(best.x / CELL)), cj = int(floorf(best.z / CELL));

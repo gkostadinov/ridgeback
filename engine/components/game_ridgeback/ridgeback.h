@@ -174,6 +174,11 @@ public:
     uint32_t outer_colour(float x, float z, float h, uint32_t hash) const;
     // Crates hidden off the trails, four a region (paint, spares, Marks inside).
     static constexpr int CRATES = 4 * NREGIONS;
+    // a region's crate up a climb from a trail (one of its later two), a pennant over it seen from afar
+    static bool crate_climb(int i)
+    {
+        return i >= 2 * NREGIONS && (i - 2 * NREGIONS) % 2 == 0;
+    }
     V3 crate(int i) const
     {
         return crates_[i];
@@ -525,6 +530,7 @@ private:
     void draw_flag(uint16_t *fb, const Camera &cam, World &w, const View &v, int trail, int flag, float dist);
     void draw_meteor(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
     void draw_crate(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
+    void draw_pennant(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
     void draw_summit(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);  // its cairn and flag
     void draw_animal(uint16_t *fb, const Camera &cam, const View &v, const Animal &a, float dist);
     // The far land from r0 to r1 (m), far first, over the sky and under the near land.

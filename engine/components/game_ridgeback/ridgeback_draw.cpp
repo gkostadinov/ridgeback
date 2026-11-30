@@ -585,6 +585,28 @@ void Scenery::draw_crate(uint16_t *fb, const Camera &cam, World &w, const View &
             line(fb, s.x, s.y - 3, s.x, s.y + 3, g);
         }
     }
+    if (World::crate_climb(i)) {
+        draw_pennant(fb, cam, w, v, i, dist);
+    }
+}
+
+// A crate up a climb from far off: its pole and an orange pennant, swaying, in the haze as far things are.
+void Scenery::draw_pennant(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist)
+{
+    const V3 c = w.crate(i);
+    const V3 base{c.x + 0.7f, w.hf.ground(c.x + 0.7f, c.z).h, c.z};
+    P2 a, b;
+    if (!cam.screen(base, &a) || !cam.screen(base + V3{0, 3.2f, 0}, &b)) {
+        return;
+    }
+    const float fog = v.light.fog(dist);
+    const uint16_t pole = to565(mixc(C3{230, 224, 210}, c3(v.light.haze), fog)), flag = to565(mixc(C3{255, 128, 40}, c3(v.light.haze), fog));
+    line(fb, a.x, a.y, b.x, b.y, pole);
+    const float h = std::max(2.f, (a.y - b.y) * 0.3f), sway = sinf(v.time * 2.1f + float(i)) * h * 0.25f;
+    for (int r = 0; r < int(h); ++r) {  // (a small triangle off the pole's top)
+        const float k = 1 - float(r) / h;
+        line(fb, b.x + 1, b.y + float(r), b.x + 1 + k * h * 1.6f + sway * k, b.y + float(r) + sway * 0.2f, flag);
+    }
 }
 
 // A trail's flag: a post with a pennant (the next one bright, with a glow); flag 0, the trailhead's sign.
@@ -1799,6 +1821,8 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         }
         if (in_view(cam, w.crate(i) + V3{0, 0.3f, 0}, 0.6f, std::min(reach, 26.f), &d)) {
             scene_.add(d, K_CRATE, i);
+        } else if (World::crate_climb(i) && in_view(cam, w.crate(i) + V3{0, 1.5f, 0}, 1.6f, 140, &d) && d > 26) {  // up a climb: its pennant
+            scene_.add(d, K_CRATE, i, 2);
         } else if (in_view(cam, w.crate(i) + V3{0, 0.5f, 0}, 0.6f, 70, &d) && d > 26) {  // farther: now and then a glint off it
             scene_.add(d, K_CRATE, i, 1);
         }
@@ -1930,7 +1954,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             draw_meteor(fb, cam, w, v, it.a, it.depth);
             break;
         case K_CRATE:
-            if (it.b) {  // a far one: only its glint, every few seconds by day
+            if (it.b == 2) {  // a far one up a climb: a pole and an orange pennant over it, fogged as far things are
+                draw_pennant(fb, cam, w, v, it.a, it.depth);
+            } else if (it.b) {  // a far one: only its glint, every few seconds by day
                 const float t = fmodf(v.time * 0.35f + float(it.a) * 0.37f, 1.f);
                 P2 s;
                 if (t < 0.07f && v.dusk < 0.5f && cam.screen(w.crate(it.a) + V3{0, 0.8f, 0}, &s)) {

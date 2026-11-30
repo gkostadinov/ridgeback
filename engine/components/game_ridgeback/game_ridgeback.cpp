@@ -200,7 +200,8 @@ public:
 
     bool load(const uint8_t *d, int size) override
     {
-        last_top_ = -1;  // (a load: no summit just topped)
+        last_top_ = -1;  // (a load: no summit just topped, no crest under way)
+        crest_wait_ = crest_t_ = crest_ = 0;
         if (demo_ || !d || size < 12) {
             return false;
         }
@@ -1189,7 +1190,8 @@ private:
     // Where a camp's spot to park is: in front of its workshop, facing out.
     void spawn_at_camp(int c)
     {
-        last_top_ = -1;  // (somewhere new: no summit just topped)
+        last_top_ = -1;  // (somewhere new: no summit just topped, no crest under way)
+        crest_wait_ = crest_t_ = crest_ = 0;
         for (Animal &a : animals_) {
             a.on = false;
         }
