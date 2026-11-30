@@ -28,8 +28,12 @@
   as the rest. Crest a rise with a valley opening ahead and the camera draws
   back for a moment and the music swells.
 - A lifted truck on big tyres still stands on a steep side slope; summit ways
-  keep clear of places' buildings; mesa ramps stay drivable; easy trails never
-  cross a bog.
+  keep clear of places' buildings (round them when they must); mesa ramps stay
+  drivable; easy trails never cross a bog.
+- The land runs on past the far land to the horizon (a coarse ring out to
+  330 m), so crests and views open onto valleys, not haze.
+- A jack rights the truck on the nearest level ground, settled: never into a
+  bank or a rock.
 - Summit tracks spiral up round their hills at a steady grade, with no
   hairpins; big hills' slopes are smoother; the pickup's open diffs pass a
   little more drive. The sky's gradient is dithered, a view's pennants are
