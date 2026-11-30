@@ -43,7 +43,9 @@ struct {
     std::atomic<bool> pending{false}, running{false};
     int64_t start = 0;
     // the Interaction module (its own task: looking for it takes a while)
-    std::atomic<bool> module{false}, left{false}, right{false};
+    std::atomic<bool> module {
+        false
+    }, left{false}, right{false};
     // a developer's command (op << 8 | arg; -1: none)
     std::atomic<int> dev{-1};
     // the vibration motor
@@ -221,7 +223,8 @@ esp_err_t rb_input_start(void)
         nvs_close(h);
     }
     const esp_timer_create_args_t args = {.callback = motor_off, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "rb_motor",
-                                          .skip_unhandled_events = true};
+                                          .skip_unhandled_events = true
+                                         };
     I.haptics = on && bsp_motor_init() == ESP_OK && esp_timer_create(&args, &I.motor_off) == ESP_OK;
     if (I.haptics) {
         bsp_motor_set(false);

@@ -286,7 +286,7 @@ void draw_title(rb_overlay_t *o)
     rb_text(o, RB_TEXT_20, PLAY_X, PLAY_Y + 13, PLAY_W, RB_ALIGN_CENTER, 0x1A1408, 255, 0, 1, "Play");
     rb_text(o, RB_TEXT_13, 50, 414, PW - 100, RB_ALIGN_CENTER, TEXT2, 255, 1, 2,
             S.prefs.tilt ? "Tilt to steer and drive  \xC2\xB7  drag to turn the view  \xC2\xB7  tap for the menu, the minimap for the map"
-                         : "Left thumb steers, right thumb drives  \xC2\xB7  drag along the top to turn the view, tap it for the menu");
+            : "Left thumb steers, right thumb drives  \xC2\xB7  drag along the top to turn the view, tap it for the menu");
 }
 
 void draw_paused(rb_overlay_t *o)
@@ -685,9 +685,10 @@ void game_task(void *)
                 uint32_t bit;
                 rb_sound_t sound;
             } ORDER[] = {{games::EV_OVER, RB_SOUND_OVER},       {games::EV_SHIMMER, RB_SOUND_SHIMMER}, {games::EV_FANFARE, RB_SOUND_FANFARE},
-                         {games::EV_HIT, RB_SOUND_HIT},         {games::EV_DISCOVER, RB_SOUND_DISCOVER}, {games::EV_LEVEL, RB_SOUND_LEVEL},
-                         {games::EV_THUD, RB_SOUND_THUD},   {games::EV_CLUNK, RB_SOUND_CLUNK},   {games::EV_POWER, RB_SOUND_POWER},
-                         {games::EV_PICKUP, RB_SOUND_PICKUP}, {games::EV_SPLASH, RB_SOUND_SPLASH}, {games::EV_WARN, RB_SOUND_WARN}};
+                {games::EV_HIT, RB_SOUND_HIT},         {games::EV_DISCOVER, RB_SOUND_DISCOVER}, {games::EV_LEVEL, RB_SOUND_LEVEL},
+                {games::EV_THUD, RB_SOUND_THUD},   {games::EV_CLUNK, RB_SOUND_CLUNK},   {games::EV_POWER, RB_SOUND_POWER},
+                {games::EV_PICKUP, RB_SOUND_PICKUP}, {games::EV_SPLASH, RB_SOUND_SPLASH}, {games::EV_WARN, RB_SOUND_WARN}
+            };
             int played = 0;
             const uint32_t heard = ev & (games::EV_SHIMMER | games::EV_FANFARE | games::EV_DISCOVER)
                                    ? ev & ~(games::EV_LEVEL | games::EV_PICKUP)  // (the stinger in place of the plain jingle)

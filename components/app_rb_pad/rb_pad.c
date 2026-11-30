@@ -208,7 +208,8 @@ static void decode(uint8_t report_id, const uint8_t *data, int len)
     if (P.has[F_HAT] && P.field[F_HAT].report_id == report_id) {
         const int32_t h = read_bits(data, len, &P.field[F_HAT]) - P.field[F_HAT].min;  // 0 up, clockwise in eighths; else centred
         static const uint32_t DIRS[8] = {RB_PAD_UP, RB_PAD_UP | RB_PAD_RIGHT, RB_PAD_RIGHT, RB_PAD_RIGHT | RB_PAD_DOWN,
-                                         RB_PAD_DOWN, RB_PAD_DOWN | RB_PAD_LEFT, RB_PAD_LEFT, RB_PAD_LEFT | RB_PAD_UP};
+                                         RB_PAD_DOWN, RB_PAD_DOWN | RB_PAD_LEFT, RB_PAD_LEFT, RB_PAD_LEFT | RB_PAD_UP
+                                        };
         if (h >= 0 && h < 8) {
             b |= DIRS[h];
         }

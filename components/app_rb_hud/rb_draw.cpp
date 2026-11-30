@@ -43,7 +43,7 @@ const rb_font_t &font(rb_text_size_t s)
 }
 
 // The next code point of a UTF-8 string (0 at its end).
-uint32_t next_cp(const char *&p)
+uint32_t next_cp(const char * &p)
 {
     const uint8_t c = uint8_t(*p);
     if (!c) {
