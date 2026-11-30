@@ -347,6 +347,11 @@ void TruckModel::build(const Kit &kit)
             M.decal(back_face_, q, 4, 0x1E1D1B);
             Q(-0.16f, 0.16f, 0.205f, 0.315f, ZB, q);
             M.decal(back_face_, q, 4, 0xE6E2D6, 0.3f);
+            for (int k = 0; k < kit.lockers; ++k) {  // the lockers' badge on the tail: a stripe a tier
+                const float x0 = 0.24f + 0.07f * float(k);
+                Q(x0, x0 + 0.045f, 0.42f, 0.5f, ZB, q);
+                M.decal(back_face_, q, 4, 0xE8822C, 0.6f);
+            }
         }
     }
     {
@@ -509,6 +514,11 @@ void TruckModel::build(const Kit &kit)
         }
         M.box({-0.62f, 1.36f, -0.8f}, {0.62f, 1.42f, -0.74f}, RACK, 0.4f, BEVEL);
     }
+    if (kit.tank >= 1) {  // a long-range tank in the bed, behind the cab (bigger with the tank's tiers)
+        const float len = 0.5f + 0.2f * float(kit.tank);
+        M.box({-0.6f, 0.54f, -0.78f}, {-0.6f + len, 0.74f, -0.6f}, 0x4C4A44, 0.45f, 0x7A776E);
+        M.box({-0.56f, 0.74f, -0.72f}, {-0.48f, 0.78f, -0.66f}, 0x2E2D2A, 0.3f);  // (its cap)
+    }
     for (int k = 0; k < kit.cans; ++k) {  // jerry cans
         const float z0 = k == 0 ? -1.84f : -1.62f;
         const int c = M.box({0.42f, 0.54f, z0}, {0.6f, 0.78f, z0 + 0.18f}, 0xB8392C, 0.4f);
@@ -546,12 +556,12 @@ void TruckModel::build(const Kit &kit)
         }
         if (kit.winch) {  // the winch: from the 13 kN on, a big drum in a steel bumper with a roller fairlead
             const bool big = kit.winch >= 3;
-            const float hw = big ? 0.32f : 0.22f, d = big ? 0.13f : 0.09f;
+            const float hw = 0.2f + 0.045f * float(kit.winch - 1), d = 0.08f + 0.02f * float(kit.winch - 1);
             const int w = M.box({-hw, 0.06f, 2.05f}, {hw, big ? 0.27f : 0.23f, 2.05f + d}, big ? 0x46453F : 0x5A5852, 0.4f, BEVEL);
             Q(-hw + 0.02f, hw - 0.02f, 0.13f, 0.18f, 2.05f + d, q);
             M.decal(M.face(w, 5), q, 4, 0x8A867C, 0.5f);
             M.box({-0.035f, 0.11f, 2.05f + d}, {0.035f, 0.2f, 2.09f + d}, ACCENT, 0.5f);
-            if (kit.winch >= 4) {  // the 18 kN's hook, red
+            if (kit.winch >= 3) {  // the bigger winches' hook, red
                 M.box({-0.05f, 0.08f, 2.1f + d}, {0.05f, 0.16f, 2.15f + d}, 0xC0392B, 0.5f);
             }
         }
@@ -678,8 +688,8 @@ void TruckModel::build(const Kit &kit)
         q[0] = {0.72f, top - 0.08f, 0.69f}, q[1] = {0.79f, top - 0.08f, 0.69f}, q[2] = {0.79f, top - 0.01f, 0.69f}, q[3] = {0.72f, top - 0.01f, 0.69f};
         M.decal(M.face(h, 5), q, 4, 0x1A1918);
     }
-    if (kit.engine >= 2) {  // the bigger engines breathe through a scoop on the hood (the turbo's, taller)
-        const float t = kit.engine >= 3 ? 0.71f : 0.67f;
+    if (kit.engine >= 1) {  // the bigger engines breathe through a scoop on the hood, taller with each
+        const float t = 0.635f + 0.03f * float(kit.engine);
         const int sc = M.box({-0.15f, 0.6f, 1.24f}, {0.15f, t, 1.52f}, PAINT, 0.55f, PAINT_HI);
         Q(-0.12f, 0.12f, 0.62f, t - 0.015f, 1.52f, q);
         M.decal(M.face(sc, 5), q, 4, 0x1A1918);

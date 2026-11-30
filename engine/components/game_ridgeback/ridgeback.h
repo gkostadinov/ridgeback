@@ -344,13 +344,13 @@ struct Kit {
     int body = PICKUP;
     // the parts' tiers that show (0: none or stock): a bigger winch bumper; a taller snorkel; the light bar, wider, then
     // spot lamps; the rack, a crate on it, a spare too; a skid plate, rock sliders, then a bull bar; a hood scoop
-    int winch = 1, snorkel = 0, lights = 0, rack = 0, armour = 0, engine = 0;
+    int winch = 1, snorkel = 0, lights = 0, rack = 0, armour = 0, engine = 0, lockers = 0, tank = 0;
     int cans = 1;           // jerry cans in the bed (0..2)
     float tyre_r = 0.52f;  // the tyres' radius
     bool operator==(const Kit &o) const
     {
         return livery == o.livery && body == o.body && winch == o.winch && snorkel == o.snorkel && lights == o.lights && rack == o.rack && armour == o.armour &&
-               engine == o.engine &&
+               engine == o.engine && lockers == o.lockers && tank == o.tank &&
                cans == o.cans && tyre_r == o.tyre_r;
     }
 };

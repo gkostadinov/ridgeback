@@ -8,7 +8,7 @@
 namespace rb_icons {
 
 constexpr int SIZE = 12;
-static_assert(games::ICON_COUNT == 32, "an icon for each games::Icon");
+static_assert(games::ICON_COUNT == 33, "an icon for each games::Icon");
 
 constexpr const char *ART[games::ICON_COUNT][SIZE] = {
     {
@@ -490,6 +490,21 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "....##......",
         ".....#......",
         "############",
+    },
+    {
+        // TREE
+        ".....##.....",
+        "....####....",
+        "...######...",
+        "....####....",
+        "..########..",
+        "...######...",
+        ".##########.",
+        "..########..",
+        "############",
+        ".....##.....",
+        ".....##.....",
+        "....####....",
     },
 };
 

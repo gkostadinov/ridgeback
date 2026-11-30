@@ -451,16 +451,18 @@ public:
         toasts(dt);
         // a part just fitted: the card set aside, the view swung round to the truck's front to see it on, then the
         // garage again (a tap brings it back sooner); the controls rest meanwhile
+        bool swallow = false;  // (the tap that ends it ends it, and does nothing else)
         if (reveal_t_ > 0) {
             reveal_t_ -= dt;
-            look_yaw_goal_ = 2.5f, look_pitch_goal_ = -0.15f, view_off_ = true;
-            if (reveal_t_ <= 0 || (reveal_t_ < 2.0f && (input_in.action || input_in.tap_x >= 0 || input_in.button >= 0 || input_in.choice != -1))) {
-                reveal_t_ = 0, look_yaw_goal_ = look_pitch_goal_ = 0;
+            look_yaw_goal_ = reveal_yaw_, look_pitch_goal_ = reveal_pitch_, view_off_ = true;
+            const bool asked = input_in.action || input_in.tap_x >= 0 || input_in.button >= 0 || input_in.choice != -1;
+            if (reveal_t_ <= 0 || (reveal_t_ < 2.0f && asked)) {
+                reveal_t_ = 0, look_yaw_goal_ = look_pitch_goal_ = 0, swallow = true;
                 open_menu(MenuKind(reveal_menu_));
             }
         }
         static const Input RESTING{};
-        const Input &input = reveal_t_ > 0 ? RESTING : input_in;
+        const Input &input = reveal_t_ > 0 || swallow ? RESTING : input_in;
         // the player's buttons and menu, first
         if (!demo_) {
             if (input.choice != -1 && menu_.open) {
@@ -679,7 +681,7 @@ public:
         prof_.mark(0);
         if (map_open_) {
             draw_map(fb);
-        } else if (bare < 0.5f && !demo_) {  // (the title's demo: no minimap under the title's toggles)
+        } else if (bare < 0.5f && !demo_ && reveal_t_ <= 0) {  // (the title's demo: no minimap under the title's toggles; a part's reveal: the truck alone)
             draw_minimap(fb);
             draw_compass(fb);
             draw_spot(fb);
@@ -743,8 +745,10 @@ public:
         if (map_open_) {
             map_marks(out);
         }
-        out->hiss = air_down_ && tyre_air_ < 0.98f ? 0.55f : 0;
-        out->pump = !air_down_ && tyre_air_ > 0.02f ? 0.6f : 0;
+        out->quiet = reveal_t_ > 0;
+        const bool waits = map_open_ || menu_.open;  // (the air only changes with the world going: no sound while it waits)
+        out->hiss = !waits && air_down_ && tyre_air_ < 0.98f ? 0.55f : 0;
+        out->pump = !waits && !air_down_ && tyre_air_ > 0.02f ? 0.6f : 0;
         out->toast_seq = toast_seq_;
         out->engine = demo_ || fuel_ <= 0 || condition_ <= 0 ? -1.f : map_open_ ? std::min(revs_, 0.12f) : revs_;  // (the map up: idling)
         out->engine_load = map_open_ ? 0.f : fabsf(truck_.ctl.throttle);
@@ -947,6 +951,7 @@ private:
     float pennant_seen_t_ = 0;   // how long one has stayed in sight (a second: then said)
     float reveal_t_ = 0;         // a part just fitted: the view on the truck for a moment, then the garage (reveal_menu_)
     int reveal_menu_ = 0;
+    float reveal_yaw_ = 2.5f, reveal_pitch_ = -0.15f;  // where the view looks from: at that part, from a side clear of walls
     int spot_ = -1;              // an animal just told of: a viewfinder's corners round it
     float spot_t_ = 0;
     int hit_tip_ = 0;                     // "hit hard" said (twice a session at most)
@@ -1180,6 +1185,8 @@ private:
         kit.rack = tiers_[P_RACK];
         kit.armour = tiers_[P_ARMOUR];
         kit.engine = tiers_[P_ENGINE];
+        kit.lockers = tiers_[P_LOCKERS];
+        kit.tank = tiers_[P_TANK];
         kit.cans = std::min(2, cans_max());
         kit.tyre_r = s.radius;
         if (!(kit == model_.kit()) || model_.model.parts.empty()) {
@@ -3781,6 +3788,7 @@ private:
                     toast("Fitted: %s, %s", PARTS[p].name, PARTS[p].what[tiers_[p]]);
                     events_ |= EV_POWER | EV_SAVE;
                     reveal_t_ = 2.6f, reveal_menu_ = k;  // (see it on the truck, then back to the garage)
+                    reveal_view(p);
                     open_menu(M_NONE);
                     return;
                 }
@@ -4480,6 +4488,48 @@ private:
         shape(GX, MINI_CY + 13, pitch, SIDE, 4);
     }
 
+    // Where the view looks from to show a part just fitted: at the front for the engine, winch, lights, armour and
+    // snorkel, low at the side for the tyres, suspension and lockers, from above behind for the rack and tank; of the
+    // two sides, the one whose camera spot stands clear (no rise of the land, no building, no tree trunk in the way).
+    void reveal_view(int part)
+    {
+        float yaw = 2.5f, pitch = -0.15f;
+        if (part == P_TYRES || part == P_SUSPENSION) {
+            yaw = 1.6f, pitch = 0.05f;
+        } else if (part == P_LOCKERS) {
+            yaw = 0.45f, pitch = -0.12f;  // (low behind: the tailgate's badge)
+        } else if (part == P_RACK || part == P_TANK) {
+            yaw = 0.7f, pitch = -0.4f;
+        }
+        V3 f{truck_.bz.x, 0, truck_.bz.z};
+        f = length(f) > 0.1f ? norm(f) : V3{0, 0, 1};
+        float best = -1e9f;
+        for (int sgn = -1; sgn <= 1; sgn += 2) {
+            const float a = yaw * float(sgn), cy = cosf(a), sy = sinf(a);
+            const V3 dir{f.x * cy + f.z * sy, 0, f.z * cy - f.x * sy};
+            float score = 0;
+            for (int k = 2; k <= 7; ++k) {  // (along the way out to the camera: the land below it, buildings near it)
+                const V3 q = truck_.p - dir * float(k);
+                score -= std::max(0.f, world_.ground(q.x, q.z) - (truck_.p.y + 0.5f)) * 3;
+            }
+            const V3 cam = truck_.p - dir * 6.5f;
+            for (int k = 0; k < world_.site_count(); ++k) {
+                score -= flat_dist(world_.site(k).p, cam) < 9 ? 5.f : 0.f;
+            }
+            Tree t;
+            const int bi = int(floorf(cam.x / (CELL * 3))), bj = int(floorf(cam.z / (CELL * 3)));
+            for (int j = bj - 1; j <= bj + 1; ++j) {
+                for (int i = bi - 1; i <= bi + 1; ++i) {
+                    score -= world_.tree_in(i, j, &t) && flat_dist(t.base, cam) < 2.5f ? 3.f : 0.f;
+                }
+            }
+            if (score > best) {
+                best = score, reveal_yaw_ = a;
+            }
+        }
+        reveal_pitch_ = pitch;
+    }
+
     // The animal just told of, picked out: a viewfinder's four corners round it, closing in a little as they come,
     // gone after a few seconds (or once it is photographed, out of sight or gone).
     void draw_spot(uint16_t *fb) const
@@ -4669,16 +4719,44 @@ private:
     // seen, summits, trailheads; names for the camps, the pin and the job, and for the rest zoomed in.
     void map_marks(Hud *out) const
     {
+        float tx, ty;  // the truck: the app draws its arrow last, over everything
+        map_to_px(truck_.p.x, truck_.p.z, &tx, &ty);
+        out->map_truck_x = int16_t(tx * 2 > 4 && tx * 2 < 476 && ty * 2 > 30 && ty * 2 < 404 ? tx * 2 : -1), out->map_truck_y = int16_t(ty * 2);
+        out->map_truck_yaw = atan2f(truck_.bz.x, truck_.bz.z);
+        // (in order of what matters most; a badge that would sit on one already placed, or on the truck, is left out,
+        // and a name that would run into another name is left off)
         auto add = [&](V3 p, uint8_t icon, uint8_t tone, const char *name) {
             float sx, sy;
             map_to_px(p.x, p.z, &sx, &sy);
             const int x = int(sx * 2), y = int(sy * 2);
-            if (out->map_marks >= MAP_MARKS || x < 8 || x > 472 || y < 44 || y > 400 || (x > 400 && y < 76)) {  // (clear of its buttons and the pause)
+            const int top = toast_left_ > 0 ? 132 : 44;  // (clear of its buttons, the pause, and a message showing)
+            if (out->map_marks >= MAP_MARKS || x < 8 || x > 472 || y < top || y > 400 || (x > 400 && y < 76)) {
+                return;
+            }
+            for (int i = 0; i < out->map_marks; ++i) {
+                const MapMark &o = out->map_mark[i];
+                if (abs(o.x - x) < 22 && abs(o.y - y) < 22) {
+                    return;
+                }
+            }
+            if (out->map_truck_x >= 0 && abs(out->map_truck_x - x) < 14 && abs(out->map_truck_y - y) < 14 && tone != 2 && tone != 3) {
                 return;
             }
             MapMark &m = out->map_mark[out->map_marks++];
             m.x = int16_t(x), m.y = int16_t(y), m.icon = icon, m.tone = tone;
             snprintf(m.name, sizeof(m.name), "%s", name ? name : "");
+            if (m.name[0]) {  // (its tag: to the right, or the left near the edge; dropped if it meets another's)
+                const int w = int(strlen(m.name)) * 7 + 16, lx = x + 20 + w > 476 ? x - 20 - w : x + 18;
+                for (int i = 0; i + 1 < out->map_marks; ++i) {
+                    const MapMark &o = out->map_mark[i];
+                    const int ow = o.name[0] ? int(strlen(o.name)) * 7 + 16 : 0, olx = o.x + 20 + ow > 476 ? o.x - 20 - ow : o.x + 18;
+                    const bool tags = ow && abs(o.y - y) < 20 && lx < olx + ow && olx < lx + w, badge = abs(o.y - y) < 24 && lx < o.x + 16 && o.x - 16 < lx + w;
+                    if (tags || badge) {
+                        m.name[0] = 0;
+                        break;
+                    }
+                }
+            }
         };
         const bool near = map_zoom_ >= 2.5f;
         if (pin_on_) {
@@ -4694,7 +4772,8 @@ private:
                 if ((pass == 0) != camp || (!known && !explored(site.p.x, site.p.z) && !base)) {
                     continue;
                 }
-                add(site.p, camp || site.kind == CABIN ? ICON_TENT : ICON_PIN, camp ? 5 : known ? 0 : 4, camp || (near && known) ? site_name(site.name) : "");
+                static const uint8_t KIND_ICON[NKINDS] = {ICON_TENT, ICON_PIN, ICON_LAMP, ICON_TENT, ICON_TRUCK, ICON_PEAK, ICON_WATER, ICON_TREE, ICON_WATER, ICON_CAMERA};
+                add(site.p, known || camp || base ? KIND_ICON[site.kind % NKINDS] : ICON_PIN, camp ? 5 : known ? 0 : 4, camp || (near && known) ? site_name(site.name) : "");
             }
         }
         for (int i = 0; i < world_.landform_count(); ++i) {
@@ -4704,7 +4783,7 @@ private:
         }
         for (int c = 0; c < world_.challenge_count(); ++c) {
             if (ch_found_ >> c & 1) {
-                add(world_.challenge(c).flag[0], ICON_FLAG, ch_done_ >> c & 1 ? 1 : 2, "");
+                add(world_.challenge(c).flag[0], ICON_FLAG, ch_done_ >> c & 1 ? 1 : 0, "");
             }
         }
     }
