@@ -60,7 +60,7 @@ constexpr int EXX = 46, EXZ = 72;  // the explored map: 20 m cells
 constexpr float EXC = 20;
 constexpr int EXPLORED_BYTES = (EXX * EXZ + 7) / 8;
 constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
-constexpr uint16_t SAVE_VERSION = 9;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed
+constexpr uint16_t SAVE_VERSION = 10;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed; 10: wrecks salvaged
 // How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
 // truck was left or the pin (the ground there may be a hill now): it starts at its camp.
 constexpr uint16_t WORLD_GEN = 18;
@@ -289,6 +289,7 @@ public:
             gen = version >= 8 ? r.get<uint16_t>() : 0;
         }
         const uint8_t lands = version >= 9 ? r.get<uint8_t>() : 0;  // (before 9: as the first, the way it was built)
+        const uint64_t salvaged = version >= 10 ? r.get<uint64_t>() : 0;
         if (gen != WORLD_GEN) {  // (laid out by other rules: from its camp, no pin)
             have_spot = false, pin_on_ = false;
         }
@@ -299,6 +300,7 @@ public:
         vehicles_ = uint8_t((vehicles | 1) & ((1 << NTRUCKS) - 1));
         vehicle_ = vehicle < NTRUCKS && (vehicles_ >> vehicle & 1) ? vehicle : 0;
         lands_ = lands;
+        salvaged_ = salvaged, tow_ = -1, tow_free_ = false;  // (a tow under way when it was kept: the wreck back where it lay)
         if (seed != world_.seed() || land_rough() != world_.rough()) {
             world_.build(seed, land_rough());
             scenery_.build(world_);
@@ -440,6 +442,7 @@ public:
         w.put(pin_.z);
         w.put(WORLD_GEN);
         w.put(uint8_t(lands_));
+        w.put(salvaged_);
         return w.n <= cap ? w.n : 0;
     }
 
@@ -584,6 +587,9 @@ public:
         v.look = &look_;
         v.found = found_;
         v.restored = restored_;
+        v.salvaged = salvaged_;
+        v.tow = tow_, v.tow_p = tow_p_, v.tow_yaw = tow_yaw_, v.tow_strap = tow_ >= 0 && tow_free_;
+        v.tow_hitch = truck_.at({0, 0.4f, -2.3f});
         v.beacon_on = pin_on_ || (job_.kind != J_NONE && !(job_.kind == J_RECOVER && flat_dist(stranded_, truck_.p) < 30));
         v.beacon_at = pin_on_ ? pin_ : job_spot();
         v.stranded_on = job_.kind == J_RECOVER || stranded_leave_ > 0, v.stranded = stranded_, v.stranded_yaw = stranded_yaw_;
@@ -727,7 +733,7 @@ public:
         out->stage = world_.open_regions;
         snprintf(out->line, sizeof(out->line), "%s", map_open_ ? "" : line_);
         const bool airing = air_down_ ? tyre_air_ < 0.98f : tyre_air_ > 0.02f;
-        const char *labels[HUD_BUTTONS] = {"Low", "Lock", airing ? (air_down_ ? "Air out" : "Pumping") : "Air",
+        const char *labels[HUD_BUTTONS] = {"Low", lock_ && truck_.bind > 0.35f ? "Bind!" : "Lock", airing ? (air_down_ ? "Air out" : "Pumping") : "Air",
                                            !truck_.winch_on ? "Winch" : pulling() ? "Pull" : truck_.reeling ? "Reel" : "Hold"
                                           };
         static const char *const MAP_LABELS[HUD_BUTTONS] = {"Zoom in", "Zoom out", "Truck", "Close"};  // (over the map: its own)
@@ -746,13 +752,16 @@ public:
             map_marks(out);
         }
         out->quiet = reveal_t_ > 0;
+        out->cargo = job_.kind == J_DELIVER ? job_.value : -1;
         const bool waits = map_open_ || menu_.open;  // (the air only changes with the world going: no sound while it waits)
         out->hiss = !waits && air_down_ && tyre_air_ < 0.98f ? 0.55f : 0;
         out->pump = !waits && !air_down_ && tyre_air_ > 0.02f ? 0.6f : 0;
         out->toast_seq = toast_seq_;
         out->engine = demo_ || fuel_ <= 0 || condition_ <= 0 ? -1.f : map_open_ ? std::min(revs_, 0.12f) : revs_;  // (the map up: idling)
         out->engine_load = map_open_ ? 0.f : fabsf(truck_.ctl.throttle);
-        out->engine_kind = uint8_t(vehicle_);  // (the Ridgeback a six, the Burro a four, the Bison a V8, the Jackal a turbo four, the Ox a diesel)
+        // (the Ridgeback as its engine reads: a 2.4 four, from the 3.0 a six; the Burro a four, the Bison a V8, the Jackal a
+        // turbo four, the Ox a diesel; the garage's engine tier on top, << 3)
+        out->engine_kind = uint8_t((vehicle_ == 0 ? (tiers_[P_ENGINE] >= 2 ? 0 : 1) : vehicle_) | (tiers_[P_ENGINE] & 3) << 3);
         out->engine_whine = truck_.winch_on && truck_.reeling ? clampf(0.35f + 0.65f * truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0.f;
         float slip = 0;
         for (const VehicleWheel &wh : truck_.wheel) {  // tyres spinning under power: grit in the hum
@@ -818,7 +827,7 @@ public:
         }
         if (op == 4) {  // a finished job's card, as one would come up (arg: 1 a delivery, 2 a scouting, 4 a recovery), nothing paid
             done_ = Job{};
-            done_.kind = uint8_t(arg == 2 || arg == 4 ? arg : 1), done_.to = uint8_t(camp_), done_.crates = 2, done_.value = 0.93f;
+            done_.kind = uint8_t(arg == 2 || arg == 4 ? arg : 1), done_.to = uint8_t(camp_), done_.crates = 2, done_.value = 0.93f, done_.pay = 383;
             done_pay_ = 356, done_rep_ = 14;
             menu_ = Menu{}, map_open_ = false;
             open_menu(M_DONE);
@@ -1036,6 +1045,16 @@ private:
     float revs_ = 0.14f, spin_prev_ = 0, base_mass_ = 1650;
     bool was_wading_ = false;  // the engine's revs (0..1) and the wheels' turn last step
     uint64_t restored_ = 0;              // the cabins put back in use (by site)
+    uint64_t salvaged_ = 0;              // the wrecks hauled to a camp (by site): gone from where they lay
+    int tow_ = -1;                       // a wreck on the winch (being dragged free) or on the strap (being towed): its site
+    bool tow_free_ = false;              // dragged free: now on the strap behind the truck
+    float tow_pull_ = 0, tow_yaw_ = 0, tow_leave_at_ = -100;  // how far out of the ground it is; its heading; a tap to leave it
+    V3 tow_p_{0, 0, 0}, tow_from_{0, 0, 0};  // where it is now; where it lay
+    bool salvage_hint_ = false;
+    float cargo_lost_ = 0, cargo_wait_ = 0;  // the load's worth lost since last told; until it may be told again
+    char done_prize_[48] = "";           // a salvage's find (a paint, a part), for its card
+    char done_news_[40] = "", done_news_sub_[48] = "";  // what a job opened (a pass, a cabin, supplies in), for its card
+    uint8_t done_news_icon_ = 0;
     V3 stranded_{0, 0, 0};               // a recovery job's truck in the mud, and how it lies
     float stranded_yaw_ = 0, stranded_pull_ = 0;
     bool stranded_hooked_ = false, stranded_seen_ = false;
@@ -1078,6 +1097,7 @@ private:
         found_ = 0;
         memset(explored_, 0, sizeof(explored_));
         distance_ = 0;
+        salvaged_ = 0, tow_ = -1, tow_free_ = false;
         job_ = Job{};
         pin_on_ = false;
         ch_found_ = ch_done_ = crates_ = summits_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
@@ -1119,6 +1139,7 @@ private:
         memset(explored_, 0, sizeof(explored_));
         job_ = Job{};
         pin_on_ = false;
+        salvaged_ = 0, tow_ = -1, tow_free_ = false;
         ch_found_ = ch_done_ = crates_ = summits_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, opened_ = 1, rep_ = 0;
         restored_ = 0;
         memset(supplies_, 0, sizeof(supplies_));
@@ -1596,12 +1617,13 @@ private:
             thr = 0;
         }
         // the cargo's weight (70 kg a crate); a battered truck: less power below 60%, half the top speed below 30%
-        truck_.spec.mass = base_mass_ + (job_.kind == J_DELIVER ? 70.f * float(job_.crates) : 0.f);
+        const bool towing = tow_ >= 0 && tow_free_;
+        truck_.spec.mass = base_mass_ + (job_.kind == J_DELIVER ? 70.f * float(job_.crates) : 0.f) + (towing ? 650.f : 0.f);  // (a wreck on the strap: heavy)
         // the tyres' pressure: down quickly, up slowly (a compressor), both slower on the move; the soft tyre's grip and
         // drag come in at half way
         tyre_air_ = clampf(tyre_air_ + (air_down_ ? 1.f / 3 : -1.f / 7) * (fabsf(v) > 3 ? 0.5f : 1.f) * dt, 0, 1);
         aired_ = tyre_air_ > 0.5f;
-        truck_.spec.top_speed = top_base_ * (condition_ < 0.3f ? 0.5f : 1) * (aired_ ? 0.9f : 1);
+        truck_.spec.top_speed = top_base_ * (condition_ < 0.3f ? 0.5f : 1) * (aired_ ? 0.9f : 1) * (towing ? 0.6f : 1);
         truck_.spec.power = power_base_ * (0.6f + 0.4f * std::min(1.f, condition_ / 0.6f));
         // (rearing up: the leading wheels going light, or the nose coming up fast: the throttle eased as a driver would,
         // not flipped over; a steady steep climb with its wheels down keeps all of it)
@@ -1629,7 +1651,7 @@ private:
         collide();
         // fuel: more in low range, more on soft tyres (they drag), more with the lockers in (and more again when they bind)
         fuel_ = std::max(0.f, fuel_ - dt * (0.004f + 0.05f * fabsf(c.throttle) * (low_ ? 1.15f : 1) * (aired_ ? 1.25f : 1) *
-                                            (lock_ ? 1.15f + 0.35f * truck_.bind : 1) * sqrtf(truck_.spec.power / 26000)));
+                                            (lock_ ? 1.15f + 0.35f * truck_.bind : 1) * (tow_ >= 0 && tow_free_ ? 1.4f : 1) * sqrtf(truck_.spec.power / 26000)));
         drivetrain(dt, v);
         distance_ += fabsf(v) * dt;
     }
@@ -1640,10 +1662,10 @@ private:
     {
         wear_tip_t_ = std::max(0.f, wear_tip_t_ - dt);
         const float bind = lock_ ? truck_.bind : 0;
-        bind_t_ = bind > 0.35f ? bind_t_ + dt : std::max(0.f, bind_t_ - dt * 2);
+        bind_t_ = bind > 0.5f ? bind_t_ + dt : std::max(0.f, bind_t_ - dt * 2);
         if (bind > 0.35f) {
             condition_ = std::max(0.f, condition_ - dt * 0.0035f * bind);
-            if (bind_t_ > 1.1f) {  // (wound up: it lets go)
+            if (bind_t_ > 2.6f) {  // (wound up hard a while: it lets go with a clunk; the Lock switch says "Bind!" meanwhile)
                 bind_t_ = 0;
                 events_ |= EV_CLUNK;
             }
@@ -1722,8 +1744,10 @@ private:
                 }
                 break;
             case WRECK:
-                push(at(0, 1.0f), 1.0f);
-                push(at(0, -1.0f), 1.0f);
+                if (!(salvaged_ >> s & 1) && s != tow_) {  // (hauled away, or on the winch: not here)
+                    push(at(0, 1.0f), 1.0f);
+                    push(at(0, -1.0f), 1.0f);
+                }
                 break;
             case ARCH:
                 push(at(-3.2f, 0), 1.4f);
@@ -2021,7 +2045,9 @@ private:
                 circle(at(0, 0), 3.3f);
                 break;
             case WRECK:
-                circle(at(0, 0), 2.4f);
+                if (!(salvaged_ >> s & 1) && s != tow_) {
+                    circle(at(0, 0), 2.4f);
+                }
                 break;
             case ARCH:
                 circle(at(-3.2f, 0), 2.0f), circle(at(3.2f, 0), 2.0f);
@@ -2110,6 +2136,7 @@ private:
     void progress(float dt)
     {
         knock_wait_ = std::max(0.f, knock_wait_ - dt);
+        cargo_wait_ = std::max(0.f, cargo_wait_ - dt);
         rattle_wait_ = std::max(0.f, rattle_wait_ - dt);
         if (!locker_hint_ && !demo_ && tiers_[P_LOCKERS] == 0 && marks_ >= LOCKER_PRICE && fabsf(truck_.speed()) < 3) {
             const int camp = nearest_base(truck_.p);  // (at a camp, with the Marks: what makes the climbs)
@@ -2144,6 +2171,7 @@ private:
                 // (a hard jolt that did no harm yet: a thud, and the warning, before one does harm)
                 events_ |= EV_THUD;
                 rattle_t_[k] = 0.3f;
+                knock_cargo(0.003f);  // (a load rattled about: a little worse each time)
                 if (wh.rock && rattle_tip_ < 3 && rattle_wait_ <= 0) {  // (the words only for rock: any jolt thuds)
                     toast("Easy: the rocks are rattling the truck. Slower, or it breaks");
                     ++rattle_tip_, rattle_wait_ = 60;
@@ -2154,6 +2182,7 @@ private:
                 condition_ = std::max(0.f, condition_ - dmg);
                 strike_wait_[k] = 0.3f;
                 events_ |= EV_HIT;  // (every knock that costs: heard and felt)
+                knock_cargo(0.012f + dmg);
                 if (dmg > 0.03f && wear_.n_spots < VehicleFx::MAX_SPOTS) {  // a scrape low on that side
                     wear_.spots[wear_.n_spots++] = {uint8_t(k & 1), fx_.rng.range(-1.6f, 1.4f), fx_.rng.range(0.2f, 0.35f), 0.05f + dmg * 0.6f, fx_.rng.range(0, TAU), 0x4A4642};
                 }
@@ -2175,10 +2204,7 @@ private:
                                                 0.06f + dmg * 0.4f, fx_.rng.range(0, TAU), 0x5A5650
                                                };
             }
-            if (job_.kind == J_DELIVER && job_.fragile) {
-                job_.value = std::max(0.3f, job_.value - 0.08f);
-                toast("Cargo knocked: worth %d%% now", int(job_.value * 100 + 0.5f));
-            }
+            knock_cargo(0.03f + dmg * 0.5f);
         } else if (truck_.impact < 2.f) {
             in_hit_ = false;
         }
@@ -2244,6 +2270,7 @@ private:
             rolled_ = true;
             condition_ = std::max(0.f, condition_ - 0.06f * armour());
             events_ |= EV_HIT;
+            knock_cargo(0.35f);  // (over on its roof: the load went everywhere)
         }
         flipped_for_ = upside && fabsf(truck_.speed()) < 1.5f ? flipped_for_ + dt : 0;
         if (flipped_for_ > 1.2f && flipped_for_ - dt <= 1.2f) {
@@ -2557,6 +2584,7 @@ private:
                 break;
             }
         }
+        salvage(dt);
         if (hooked_ >= 0) {
             Meteorite &m = meteors_[hooked_];
             if (!truck_.winch_on || !m.on) {
@@ -3077,7 +3105,7 @@ private:
         place_stranded();
         char d[48], n[24];
         describe(job_, d, sizeof(d), n, sizeof(n));
-        toast("%s: follow the compass, paid on arrival", d);
+        toast(job_.kind == J_RECOVER ? "%s: follow the compass, paid once it's pulled free" : "%s: follow the compass, paid on arrival", d);
         events_ |= EV_POWER | EV_SAVE;
     }
 
@@ -3093,17 +3121,8 @@ private:
         ++jobs_done_;
         const int before = world_.open_regions;
         done_ = job_, done_pay_ = pay, done_rep_ = rep;
-        if (bot_ || demo_) {
-            toast("%s: +%d Marks, +%d rep", job_.kind == J_DELIVER ? "Delivered" : job_.kind == J_RECOVER ? "Pulled free" : "Scouted", pay, rep);
-        } else {  // (done: a card says so, with a fanfare and the music's moment; after any card already up)
-            done_card_ = true;
-            moment_t_ = std::max(moment_t_, 7.f);
-            events_ |= EV_FANFARE;
-            if (!menu_.open && !map_open_) {
-                done_card_ = false;
-                open_menu(M_DONE);
-            }
-        }
+        // what it opened, said on its card (a message posted as a card comes up is lost behind it)
+        done_news_[0] = 0, done_news_icon_ = ICON_NONE;
         const int to = job_.to;
         const Site &dest = world_.site(to);
         if (job_.kind == J_DELIVER && dest.kind == CABIN && !(restored_ >> to & 1)) {  // a cabin's supplies: three loads open it again
@@ -3113,20 +3132,164 @@ private:
                 camp_ = to;
                 rep_ += 15;
                 reveal(dest.p, 220);
-                toast("%s is open again: fuel, repairs and travel", site_name(dest.name));
+                snprintf(done_news_, sizeof(done_news_), "Open again: %s", site_name(dest.name));
+                snprintf(done_news_sub_, sizeof(done_news_sub_), "A base now: fuel, repairs, travel, rest");
+                done_news_icon_ = ICON_HOUSE;
                 events_ |= EV_LEVEL | EV_FANFARE;
                 moment_t_ = 12;
             } else {
-                toast("Supplies in at %s: %d of %d loads", site_name(dest.name), supplies_[to], CABIN_LOADS);
+                snprintf(done_news_, sizeof(done_news_), "Supplies in: %d of %d loads", supplies_[to], CABIN_LOADS);
+                snprintf(done_news_sub_, sizeof(done_news_sub_), "Bring the rest, and %s opens again", dest.kind == CABIN ? "the cabin" : "it");
+                done_news_icon_ = ICON_CRATE;
             }
         }
         job_ = Job{};
         world_.open_regions = open_regions();
-        if (world_.open_regions > before) {
-            toast("The pass to %s is open!", region_name(world_.open_regions - 1));
+        if (world_.open_regions > before) {  // (the bigger news wins the card's line; the other is said after it)
+            if (done_news_[0]) {
+                toast("%s", done_news_);
+            }
+            snprintf(done_news_, sizeof(done_news_), "The pass to %s is open!", region_name(world_.open_regions - 1));
+            snprintf(done_news_sub_, sizeof(done_news_sub_), "New land to cross: the map shows the way");
+            done_news_icon_ = ICON_PEAK;
             events_ |= EV_FANFARE;
         }
+        if (bot_ || demo_) {
+            toast("%s: +%d Marks, +%d rep", done_.kind == J_DELIVER ? "Delivered" : done_.kind == J_RECOVER ? "Pulled free" : "Scouted", pay, rep);
+            if (done_news_[0]) {
+                toast("%s", done_news_);
+            }
+        } else {  // (done: a card says so, with a fanfare and the music's moment; after any card already up)
+            done_card_ = true;
+            moment_t_ = std::max(moment_t_, 7.f);
+            events_ |= EV_FANFARE;
+            if (!menu_.open && !map_open_) {
+                done_card_ = false;
+                open_menu(M_DONE);
+            }
+        }
         events_ |= EV_LEVEL | EV_SAVE;
+    }
+
+    // A delivery's load knocked about: its worth (the pay's share) down by k, twice for a fragile one, never below 30%;
+    // told now and then (the gauge shows it the rest of the time).
+    void knock_cargo(float k)
+    {
+        if (job_.kind != J_DELIVER || demo_) {
+            return;
+        }
+        const float before = job_.value;
+        job_.value = std::max(0.3f, job_.value - k * (job_.fragile ? 1.8f : 1.f));
+        cargo_lost_ += before - job_.value;
+        if (cargo_lost_ >= 0.05f && cargo_wait_ <= 0) {
+            toast(job_.value < 0.6f ? "The load is in a bad way: %d%% of the pay left. Drive gently" : "The load took a knock: %d%% of the pay", int(job_.value * 100 + 0.5f));
+            cargo_lost_ = 0, cargo_wait_ = 6;
+        }
+    }
+
+    // Salvage: an old wreck hooked on the winch is dragged out of where it settled (about four seconds of the cable
+    // straining), then rides on a strap 6 m behind the truck, heavy (the truck slower, thirstier) to any camp, where it
+    // is sold for scrap and what was left in it: a paint not in the shop, or a part.
+    void salvage(float dt)
+    {
+        if (tow_ < 0) {
+            if (!salvage_hint_ && !bot_ && !demo_) {  // (once: what a wreck is good for)
+                for (int s = 0; s < world_.site_count(); ++s) {
+                    if (world_.site(s).kind == WRECK && !(salvaged_ >> s & 1) && flat_dist(world_.site(s).p, truck_.p) < 14 && fabsf(truck_.speed()) < 3) {
+                        salvage_hint_ = true;
+                        toast("An old wreck: hook the winch on, drag it free, and tow it to a camp to salvage it");
+                        break;
+                    }
+                }
+            }
+            return;
+        }
+        if (!tow_free_) {
+            if (!truck_.winch_on) {
+                tow_ = -1;
+                return;
+            }
+            const V3 hook = truck_.at(truck_.winch_mount);
+            if (truck_.tension > 0.3f * truck_.winch_force || (truck_.reeling && flat_dist(tow_p_, hook) < 3.f)) {
+                tow_pull_ += dt / 4.f;
+                const V3 to{hook.x - tow_p_.x, 0, hook.z - tow_p_.z};
+                const float l = length(to);
+                if (l > 3.f) {
+                    tow_p_ = tow_p_ + to * (0.35f * dt / l);
+                    tow_p_.y = world_.ground(tow_p_.x, tow_p_.z);
+                }
+                truck_.anchor = tow_p_ + V3{0, 0.6f, 0};
+                if (fx_.rng.f() < dt * 8) {
+                    fx_.emit(FX_GRIT, tow_p_ + V3{0, 0.2f, 0}, V3{fx_.rng.range(-1, 1), fx_.rng.range(1, 3), fx_.rng.range(-1, 1)}, 0.04f, 0.8f,
+                             world_.surface_look(uint8_t(GROUND + NMATS * region_at(tow_p_.z))).soil);
+                }
+            }
+            if (tow_pull_ >= 1) {
+                tow_free_ = true;
+                truck_.winch_on = truck_.reeling = false;
+                const int c = world_.nearest_camp(tow_p_);
+                toast("It's free! Tow it to a camp%s%s: the compass shows the way", c >= 0 ? ": " : "", c >= 0 ? site_name(world_.site(c).name) : "");
+                events_ |= EV_POWER | EV_CLUNK;
+            }
+            return;
+        }
+        // on the strap: it follows 6 m behind the hitch, turned to the truck, sliding over the ground
+        const V3 hitch = truck_.at({0, 0.4f, -2.3f});
+        V3 d{tow_p_.x - hitch.x, 0, tow_p_.z - hitch.z};
+        const float l = length(d);
+        if (l > 6) {
+            tow_p_ = hitch + d * (6 / l);
+        }
+        tow_p_.y = world_.ground(tow_p_.x, tow_p_.z);
+        tow_yaw_ = atan2f(hitch.x - tow_p_.x, hitch.z - tow_p_.z);
+        if (fabsf(truck_.speed()) > 1.5f && fx_.rng.f() < dt * 6) {  // (dust from it dragging)
+            fx_.emit(FX_DUST, tow_p_ + V3{0, 0.2f, 0}, V3{fx_.rng.range(-0.5f, 0.5f), 0.6f, fx_.rng.range(-0.5f, 0.5f)}, 0.3f, 1.4f,
+                     world_.surface_look(uint8_t(GROUND + NMATS * region_at(tow_p_.z))).soil, 1, 0.5f);
+        }
+        const int c = world_.nearest_camp(tow_p_);
+        if (c >= 0 && flat_dist(world_.site(c).p, tow_p_) < 20 && fabsf(truck_.speed()) < 3) {  // hauled in
+            const Site &camp = world_.site(c);
+            const float hauled = flat_dist(tow_from_, camp.p);
+            int pay = int((180 + 0.7f * std::min(hauled, 600.f)) * REGION_PAY[std::max<int>(region_at(tow_from_.z), camp.region)]);
+            done_prize_[0] = 0;
+            int got = 0;
+            for (int k = SHOP_LIVERIES; k < NLIVERIES; ++k) {
+                got += int(owned_ >> k & 1);
+            }
+            if (got < NLIVERIES - SHOP_LIVERIES) {  // a paint not in the shop, found in its cab
+                const int lv = SHOP_LIVERIES + got;
+                owned_ |= 1 << lv;
+                snprintf(done_prize_, sizeof(done_prize_), "%s paint (in the paint shop)", livery(lv).name);
+            } else {
+                int part = -1;  // or a part off it: the next tier of whichever costs least (to the second tier)
+                for (int k = 0; k < NPARTS; ++k) {
+                    if (tiers_[k] < 2 && (part < 0 || PARTS[k].price[tiers_[k] + 1] < PARTS[part].price[tiers_[part] + 1])) {
+                        part = k;
+                    }
+                }
+                if (part >= 0) {
+                    ++tiers_[part];
+                    apply_parts();
+                    snprintf(done_prize_, sizeof(done_prize_), "%s fitted", PARTS[part].what[tiers_[part]]);
+                } else {
+                    pay = pay * 3 / 2;
+                }
+            }
+            earn(pay);
+            rep_ += 6;
+            salvaged_ |= uint64_t(1) << tow_;
+            done_ = Job{};
+            done_.kind = 5, done_.to = uint8_t(c), done_.from = uint8_t(tow_), done_pay_ = pay, done_rep_ = 6;
+            tow_ = -1, tow_free_ = false;
+            camp_ = c;
+            moment_t_ = std::max(moment_t_, 7.f);
+            events_ |= EV_FANFARE | EV_SAVE;
+            if (!menu_.open && !map_open_) {
+                open_menu(M_DONE);
+            } else {
+                done_card_ = true;
+            }
+        }
     }
 
     // ---- the player's taps -------------------------------------------------------------------------
@@ -3311,6 +3474,15 @@ private:
                 best -= 10;
             }
         }
+        for (int s = 0; s < world_.site_count(); ++s) {  // an old wreck in view wins too (to salvage)
+            if (world_.site(s).kind == WRECK && !(salvaged_ >> s & 1) && tow_ < 0) {
+                const float before = best;
+                consider(world_.site(s).p + V3{0, 0.6f, 0}, 4);
+                if (best < before) {
+                    best -= 10;
+                }
+            }
+        }
         for (const Meteorite &m : meteors_) {  // a meteorite in view wins (one too heavy says so when hooked)
             if (m.on) {
                 const float before = best;
@@ -3357,6 +3529,17 @@ private:
     // you drive away from the anchor: a belay down a slope); tap: unhook.
     void winch()
     {
+        if (tow_ >= 0 && tow_free_) {  // towing: a tap warns, a second within 4 s leaves the wreck (back where it lay)
+            if (wall_ - tow_leave_at_ < 4) {
+                tow_ = -1, tow_free_ = false;
+                toast("Left the wreck: it is back where it lay");
+                events_ |= EV_CLUNK;
+            } else {
+                tow_leave_at_ = wall_;
+                toast("Towing: take it to a camp. Tap Winch again to leave it");
+            }
+            return;
+        }
         if (truck_.winch_on && truck_.reeling && !pulling()) {
             truck_.reeling = false;
             events_ |= EV_CLUNK;
@@ -3366,6 +3549,7 @@ private:
         if (truck_.winch_on) {
             truck_.winch_on = truck_.reeling = false;
             hooked_ = -1, stranded_hooked_ = false;
+            tow_ = tow_free_ ? tow_ : -1;
             events_ |= EV_CLUNK;
             toast("Winch released");
             return;
@@ -3390,6 +3574,13 @@ private:
         for (int i = 0; i < MAX_METEORS; ++i) {
             if (meteors_[i].on && length(meteors_[i].p + V3{0, 0.3f, 0} - anchor) < 0.5f) {
                 hooked_ = i;
+            }
+        }
+        for (int s = 0; s < world_.site_count(); ++s) {
+            if (world_.site(s).kind == WRECK && !(salvaged_ >> s & 1) && length(world_.site(s).p + V3{0, 0.6f, 0} - anchor) < 0.5f) {
+                tow_ = s, tow_free_ = false, tow_pull_ = 0, tow_p_ = tow_from_ = world_.site(s).p, tow_yaw_ = site_yaw(s);
+                toast("Hooked the old wreck: reel it in to drag it free");
+                return;
             }
         }
         toast("%s", hooked_ >= 0 ? "Hooked the meteorite: hold still while it winches out" : "Winching: drive gently with it");
@@ -3635,15 +3826,17 @@ private:
         }
         case M_DONE: {  // a job finished: what was done, what it paid, and more work if this is a camp
             const Site &to = world_.site(done_.to);
-            static const char *const TITLE[5] = {"Job done", "Delivered!", "Scouted!", "Job done", "Pulled free!"};
-            static const uint8_t ICON[5] = {ICON_JOB, ICON_CRATE, ICON_PIN, ICON_JOB, ICON_HOOK};
-            snprintf(menu_.title, sizeof(menu_.title), "%s", TITLE[done_.kind % 5]);
-            menu_.title_icon = ICON[done_.kind % 5];
+            static const char *const TITLE[6] = {"Job done", "Delivered!", "Scouted!", "Job done", "Pulled free!", "Salvaged!"};
+            static const uint8_t ICON[6] = {ICON_JOB, ICON_CRATE, ICON_PIN, ICON_JOB, ICON_HOOK, ICON_TRUCK};
+            snprintf(menu_.title, sizeof(menu_.title), "%s", TITLE[done_.kind % 6]);
+            menu_.title_icon = ICON[done_.kind % 6];
             char what[96];
-            if (done_.kind == J_DELIVER) {
+            if (done_.kind == 5) {
+                snprintf(what, sizeof(what), "%s, hauled in to %s", site_name(world_.site(done_.from).name), site_name(to.name));
+            } else if (done_.kind == J_DELIVER) {
                 const int whole = int(done_.value * 100 + 0.5f);
                 snprintf(what, sizeof(what), "%d crate%s to %s%s", done_.crates, done_.crates > 1 ? "s" : "", site_name(to.name),
-                         whole < 98 ? ", a little knocked about" : ", all in one piece");
+                         whole >= 98 ? ", all in one piece" : whole >= 85 ? ", a little knocked about" : whole >= 60 ? ", badly knocked about" : ", barely holding together");
             } else if (done_.kind == J_RECOVER) {
                 snprintf(what, sizeof(what), "The truck stuck near %s is free", site_name(to.name));
             } else {
@@ -3651,14 +3844,32 @@ private:
             }
             snprintf(menu_.body, sizeof(menu_.body), "%s.\nJobs done: %d  ·  Marks now %d", what, jobs_done_, marks_);
             snprintf(note, sizeof(note), "+%d", done_pay_);
-            row(0, true, note, "Paid in Marks");  // (a receipt: shown as it is, a tap does nothing)
-            deco(0, ICON_COIN, done_.kind == J_DELIVER && done_.value < 0.98f ? "Less for the knocks the load took" : "The full pay");
+            row(0, false, note, "Paid in Marks");  // (a receipt: drawn plain, a tap does nothing)
+            menu_.plain[0] = true;
+            char paid[48];
+            if (done_.kind == J_DELIVER && done_.value < 0.98f) {
+                snprintf(paid, sizeof(paid), "Full pay %d: %d off for the knocked load", done_.pay, done_.pay - done_pay_);
+            } else {
+                snprintf(paid, sizeof(paid), "%s", done_.kind == J_DELIVER ? "The full pay: not a crate knocked" : "The full pay");
+            }
+            deco(0, ICON_COIN, paid);
             snprintf(note, sizeof(note), "+%d", done_rep_);
-            row(1, true, note, "Reputation");
-            deco(1, ICON_FLAG, "It opens the passes to new regions");
-            const bool here = to.kind == CAMP && camp_ == done_.to;
+            if (done_.kind == 5 && done_prize_[0]) {  // (a salvage: what was found in it)
+                row(1, true, "", "Found in it");
+                deco(1, strstr(done_prize_, "paint") ? ICON_PAINT : ICON_COG, done_prize_);
+            } else {
+                row(1, false, note, "Reputation");
+                deco(1, ICON_FLAG, "It opens the passes to new regions");
+            }
+            menu_.plain[1] = true;
+            const bool here = is_base(done_.to) && camp_ == done_.to;  // (a camp, or a cabin just opened again)
             row(2, here, here ? "3 jobs" : "", "%s", here ? "The job board here" : "More work: at any camp");
-            deco(2, here ? ICON_JOB : ICON_TENT, here ? "Take the next job from this camp" : "Each camp's board has three");
+            deco(2, here ? ICON_JOB : ICON_TENT, here ? "Take the next job from here" : "Each camp's board has three");
+            if (done_news_[0] && done_.kind != 5) {  // what it opened: its own line, standing out
+                row(3, false, "", "%s", done_news_);
+                deco(3, done_news_icon_, done_news_sub_);
+                menu_.plain[3] = true, menu_.swatch[3] = 0;
+            }
             snprintf(menu_.close, sizeof(menu_.close), "Drive on");
             break;
         }
@@ -3843,7 +4054,7 @@ private:
         }
         switch (k) {
         case M_DONE:
-            if (c == 2 && world_.site(done_.to).kind == CAMP && camp_ == done_.to) {
+            if (c == 2 && is_base(done_.to) && camp_ == done_.to) {
                 make_offers(camp_);
                 open_menu(M_JOBS);
             } else if (c != 0 && c != 1) {
@@ -4255,6 +4466,16 @@ private:
             snprintf(line_, sizeof(line_), "%s · flag %d of %d · %d m", challenge_name(ch_), ch_next_, c.n - 1, int(flat_dist(c.flag[ch_next_], truck_.p)));
             return;
         }
+        if (tow_ >= 0) {
+            const int c = world_.nearest_camp(tow_p_);
+            if (tow_free_ && c >= 0) {
+                snprintf(line_, sizeof(line_), "Towing %s to %s · %d m", site_name(world_.site(tow_).name), site_name(world_.site(c).name),
+                         int(flat_dist(world_.site(c).p, tow_p_)));
+            } else {
+                snprintf(line_, sizeof(line_), "Dragging %s free · %d%%", site_name(world_.site(tow_).name), int(tow_pull_ * 100));
+            }
+            return;
+        }
         if (job_.kind != J_NONE) {
             const Site &to = world_.site(job_.to);
             const int d = int(flat_dist(to.p, truck_.p));
@@ -4569,6 +4790,13 @@ private:
             *t = world_.challenge(ch_).flag[ch_next_];
             return true;
         }
+        if (tow_ >= 0 && tow_free_) {  // (towing a wreck: the nearest camp)
+            const int c = world_.nearest_camp(tow_p_);
+            if (c >= 0) {
+                *t = world_.site(c).p;
+                return true;
+            }
+        }
         if (pin_on_) {
             *t = pin_;
             return true;
@@ -4763,6 +4991,9 @@ private:
         const float zone = in.absolute ? 0.3f : 0.12f;
         const float zy = lean(in.y - (in.absolute ? map_y0_ : 0.f), zone), zx = lean(in.x - (in.absolute ? map_x0_ : 0.f), zone);
         map_zoom_ = clampf(map_zoom_ * expf(zy * dt * 1.4f), 1.f, 5.f);
+        if (in.module && (in.module_left || in.module_right)) {  // the module's pedals: the right (drive) zooms in, the left (brake) out
+            map_zoom_ = clampf(map_zoom_ * expf((in.module_right ? 1.f : -1.f) * dt * 1.6f), 1.f, 5.f);
+        }
         if (in.look && in.pad) {  // a controller's stick: it moves the map while held (and stays where it is let go)
             map_dragging_ = false;
             map_cx_ += in.look_x * dt * 150 * map_scale(), map_cz_ += in.look_y * dt * 150 * map_scale();
@@ -4843,6 +5074,11 @@ private:
         return true;
     }
 
+    bool base_of(int s) const  // (a camp or a cabin opened again: placed first, named always)
+    {
+        return world_.site(s).kind == CAMP || is_base(s);
+    }
+
     // The map's marks for the app to draw sharp over it: the pin and the job first, then camps, places found or
     // seen, summits, trailheads; names for the camps, the pin and the job, and for the rest zoomed in.
     void map_marks(Hud *out) const
@@ -4857,8 +5093,11 @@ private:
         auto add = [&](V3 p, uint8_t icon, uint8_t tone, const char *name) {
             float sx, sy;
             map_to_px(p.x, p.z, &sx, &sy);
-            const int x = int(sx * 2), y = int(sy * 2);
+            int x = int(sx * 2), y = int(sy * 2);
             const int top = toast_left_ > 0 ? 132 : 44;  // (clear of its buttons, the pause, and a message showing)
+            if (tone == 2 || tone == 3) {  // (the job and the pin: off what is shown, held at its edge, the way to them)
+                x = std::clamp(x, 24, 456), y = std::clamp(y, top + 4, 392);
+            }
             if (out->map_marks >= MAP_MARKS || x < 8 || x > 472 || y < top || y > 400 || (x > 400 && y < 76)) {
                 return;
             }
@@ -4898,17 +5137,21 @@ private:
             add(pin_, ICON_PIN, 3, "Pin");
         }
         if (job_.kind != J_NONE) {
-            add(job_spot(), ICON_CRATE, 2, "The job");
+            char jn[24];
+            snprintf(jn, sizeof(jn), "Job · %d m", int(flat_dist(job_spot(), truck_.p)));
+            add(job_spot(), job_.kind == J_RECOVER ? ICON_HOOK : job_.kind == J_SCOUT ? ICON_PIN : ICON_CRATE, 2, jn);
         }
         for (int pass = 0; pass < 2; ++pass) {  // (camps first: they matter most when the marks run out)
             for (int s = 0; s < world_.site_count(); ++s) {
                 const Site &site = world_.site(s);
-                const bool camp = site.kind == CAMP, known = found_ >> s & 1, base = is_base(s);
-                if ((pass == 0) != camp || (!known && !explored(site.p.x, site.p.z) && !base)) {
+                const bool camp = base_of(s), known = found_ >> s & 1, base = is_base(s);
+                if ((pass == 0) != camp || (!known && !explored(site.p.x, site.p.z) && !base) || (site.kind == WRECK && (salvaged_ >> s & 1))) {
                     continue;
                 }
                 static const uint8_t KIND_ICON[NKINDS] = {ICON_TENT, ICON_PIN, ICON_LAMP, ICON_HOUSE, ICON_TRUCK, ICON_ARCH, ICON_WATER, ICON_TREE, ICON_WATER, ICON_CAMERA};
-                add(site.p, known || camp || base ? KIND_ICON[site.kind % NKINDS] : ICON_PIN, camp ? 5 : known ? 0 : 4, camp || (near && known) ? site_name(site.name) : "");
+                // (a camp: brass; a cabin opened again, a base too: moss; others by whether found)
+                const uint8_t tone = site.kind == CAMP ? 5 : base ? 6 : known ? 0 : 4;
+                add(site.p, known || camp || base ? KIND_ICON[site.kind % NKINDS] : ICON_PIN, tone, camp || (near && known) ? site_name(site.name) : "");
             }
         }
         for (int i = 0; i < world_.landform_count(); ++i) {
@@ -4918,7 +5161,7 @@ private:
         }
         for (int c = 0; c < world_.challenge_count(); ++c) {
             if (ch_found_ >> c & 1) {
-                add(world_.challenge(c).flag[0], ICON_FLAG, ch_done_ >> c & 1 ? 1 : 0, "");
+                add(world_.challenge(c).flag[0], ICON_FLAG, ch_done_ >> c & 1 ? 1 : 7, near ? challenge_name(c) : "");
             }
         }
     }
@@ -4953,7 +5196,9 @@ private:
             float ax, ay, bx, by;
             to_px(pts[i].x, pts[i].z, &ax, &ay);
             to_px(pts[j].x, pts[j].z, &bx, &by);
-            line(fb, ax, ay, bx, by, rgb(220, 190, 130));
+            line(fb, ax, ay + 1, bx, by + 1, rgb(58, 42, 28));  // (two pixels wide, bright, on a dark edge: the way to go reads)
+            line(fb, ax, ay, bx, by, rgb(255, 226, 160));
+            line(fb, ax + 1, ay, bx + 1, by, rgb(255, 226, 160));
         }
         for (int k = 0; k < NREGIONS - 1; ++k) {  // the ridges, and their passes
             float ax, ay, bx, by;

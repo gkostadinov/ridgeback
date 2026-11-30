@@ -14,7 +14,7 @@ namespace games {
 namespace rb {
 
 namespace {
-enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED, K_SUMMIT, K_ANIMAL, K_POST };
+enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED, K_SUMMIT, K_ANIMAL, K_POST, K_TOW };
 int stat_slot(int kind)  // DrawStats::us: fans count as big cells, flags, meteorites and crates as sites
 {
     return kind == K_FAN ? K_BIG : kind >= K_FLAG ? K_SITE : kind;
@@ -704,6 +704,28 @@ void Scenery::draw_post(uint16_t *fb, const Camera &cam, World &w, const View &v
     const float k = v.light.lamp_at(cap);  // in the headlamps' beam: its reflector glints
     if (k > 0.04f) {
         cam.glow_at(fb, cap, 0.12f + 0.25f * k, reg == SNOW ? rgb(255, 120, 100) : rgb(255, 220, 160), 0.55f, 4 + 10 * k);
+    }
+}
+
+// A wreck being salvaged: the old truck where it is now, turned to the hitch, sitting level on its wheels; on the
+// strap, a dark line from the truck's hitch to its front.
+void Scenery::draw_tow(uint16_t *fb, const Camera &cam, World &w, const View &v)
+{
+    const V3 p{v.tow_p.x, w.hf.ground(v.tow_p.x, v.tow_p.z).h - 0.05f, v.tow_p.z};
+    const float yaw = v.tow_yaw;
+    const Xf xf{p, {cosf(yaw), 0, -sinf(yaw)}, {0, 1, 0}, {sinf(yaw), 0, cosf(yaw)}};
+    PropShader sh;
+    sh.L = &v.light;
+    sh.snow = region_at(p.z) == SNOW ? 1.f : 0;
+    sh.dusk = v.dusk;
+    frame_.clear();
+    ModelDrawOpts o;
+    o.outline = 0;
+    draw_model(fb, cam, v.light, props_[WRECK], xf, frame_, sh, o, nullptr, nullptr, nullptr);
+    if (v.tow_strap) {
+        const V3 front = xf.at({0, 0.45f, 1.9f});
+        cam.edge_world(fb, v.tow_hitch, front, v.light.px(0x2A2622, {0, 1, 0}, front, cam.pos));
+        cam.edge_world(fb, v.tow_hitch + V3{0, 0.03f, 0}, front + V3{0, 0.03f, 0}, v.light.px(0x6A5A40, {0, 1, 0}, front, cam.pos));
     }
 }
 
@@ -1827,8 +1849,17 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
     for (int s = 0; s < w.site_count(); ++s) {
         const Site &site = w.site(s);
         float d;
+        if (site.kind == WRECK && ((v.salvaged >> s & 1) || s == v.tow)) {  // (hauled away, or on the winch: drawn where it is now)
+            continue;
+        }
         if (in_view(cam, site.p + V3{0, 2, 0}, site.kind == GIANT ? 10.f : 6.f, reach, &d)) {
             scene_.add(d, K_SITE, s);
+        }
+    }
+    if (v.tow >= 0) {
+        float d;
+        if (in_view(cam, v.tow_p + V3{0, 1, 0}, 4.f, reach, &d)) {
+            scene_.add(d, K_TOW, 0);
         }
     }
     for (int k = 0; k < NREGIONS - 1; ++k) {
@@ -2021,6 +2052,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             break;
         case K_POST:
             draw_post(fb, cam, w, v, it.a, it.depth);
+            break;
+        case K_TOW:
+            draw_tow(fb, cam, w, v);
             break;
         case K_ANIMAL:
             draw_animal(fb, cam, v, v.animals[it.a], it.depth);

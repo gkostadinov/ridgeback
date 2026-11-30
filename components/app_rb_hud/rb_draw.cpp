@@ -168,6 +168,24 @@ void rb_fill_circle(rb_overlay_t *o, int cx, int cy, int r, uint32_t rgb, int al
     rb_fill_round(o, cx - r, cy - r, 2 * r, 2 * r, r, rgb, alpha);
 }
 
+void rb_bitmap_pal(rb_overlay_t *o, int x, int y, int scale, const char *const *rows, int n_rows, const char *keys, const uint32_t *colours, int alpha)
+{
+    for (int j = 0; j < n_rows; ++j) {
+        for (int i = 0; rows[j][i]; ++i) {
+            const char *k = strchr(keys, rows[j][i]);
+            if (!k || !rows[j][i]) {
+                continue;
+            }
+            const uint16_t c = to565(colours[k - keys]);
+            for (int v = 0; v < scale; ++v) {
+                for (int u = 0; u < scale; ++u) {
+                    plot(o, x + i * scale + u, y + j * scale + v, c, alpha);
+                }
+            }
+        }
+    }
+}
+
 void rb_bitmap(rb_overlay_t *o, int x, int y, int scale, const char *const *rows, int n_rows, uint32_t rgb, uint32_t rgb2, int alpha)
 {
     const uint16_t c = to565(rgb), c2 = to565(rgb2);

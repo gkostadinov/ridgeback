@@ -19,6 +19,8 @@ void rb_fill_round(rb_overlay_t *o, int x, int y, int w, int h, int r, uint32_t 
 void rb_fill_circle(rb_overlay_t *o, int cx, int cy, int r, uint32_t rgb, int alpha);
 // Pixel art: n_rows strings of characters ('#' in rgb, '+' in rgb2, anything else clear), each a scale x scale square.
 void rb_bitmap(rb_overlay_t *o, int x, int y, int scale, const char *const *rows, int n_rows, uint32_t rgb, uint32_t rgb2, int alpha);
+// The same in many colours: a character found in keys is drawn in colours[its index]; any other is clear.
+void rb_bitmap_pal(rb_overlay_t *o, int x, int y, int scale, const char *const *rows, int n_rows, const char *keys, const uint32_t *colours, int alpha);
 // The game darkened in a band, from dark_top to dark_bottom (0..255) down its
 // height: shade under words. Applied as the rows are sent, almost free.
 void rb_fill_fade(rb_overlay_t *o, int y, int h, int dark_top, int dark_bottom);

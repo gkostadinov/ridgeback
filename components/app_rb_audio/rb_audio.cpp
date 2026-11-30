@@ -63,7 +63,7 @@ games::AudioState state()
     };
     if (now < A.engine_until.load()) {
         const uint32_t q = A.engine.load();
-        s.engine = true, s.revs = f(q, 24), s.load = f(q, 16), s.whine = f(q, 8), s.slip = f(q, 0), s.engine_kind = A.engine_kind.load();
+        s.engine = true, s.revs = f(q, 24), s.load = f(q, 16), s.whine = f(q, 8), s.slip = f(q, 0), s.engine_kind = A.engine_kind.load() & 7, s.engine_tier = A.engine_kind.load() >> 3 & 3;
     }
     if (now < A.ambient_until.load()) {
         const uint32_t q = A.ambient.load();
@@ -193,7 +193,7 @@ void rb_audio_effect(rb_sound_t sound)
 
 void rb_audio_engine(float revs, float load, float whine, float slip, int kind)
 {
-    A.engine_kind.store(uint8_t(std::clamp(kind, 0, 4)));
+    A.engine_kind.store(uint8_t(std::clamp(kind & 7, 0, 4) | (kind & 0x18)));  // (its voice, and the garage's engine tier << 3)
     if (!A.queue || !A.amp) {
         return;
     }

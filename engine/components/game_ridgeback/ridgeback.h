@@ -461,6 +461,11 @@ struct View {
     bool timing = false;  // time each kind of item (DrawStats::us; a clock call per item, so now and then)
     uint64_t found = 0;   // the places found (by site)
     uint64_t restored = 0;  // the cabins put back in use (by site): lit, smoking
+    uint64_t salvaged = 0;  // the wrecks hauled away (by site): not drawn where they lay
+    int tow = -1;           // a wreck on the winch or the strap: drawn at tow_p, turned to tow_yaw (not where it lay)
+    V3 tow_p{0, 0, 0}, tow_hitch{0, 0, 0};
+    float tow_yaw = 0;
+    bool tow_strap = false;  // on the strap: a line from the truck's hitch to it
     bool beacon_on = false;  // where the job leads: a beam of light over it
     V3 beacon_at{0, 0, 0};
     bool stranded_on = false;  // a truck stuck in the mud (a recovery job)
@@ -566,6 +571,7 @@ private:
     void draw_pennant(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
     void draw_summit(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);  // its cairn and flag
     void draw_post(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);    // a trail's marker
+    void draw_tow(uint16_t *fb, const Camera &cam, World &w, const View &v);                       // a wreck being salvaged
     void draw_animal(uint16_t *fb, const Camera &cam, const View &v, const Animal &a, float dist);
     // The far land from r0 to r1 (m), far first, over the sky and under the near land.
     void draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v, float r0, float r1);

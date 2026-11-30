@@ -176,7 +176,8 @@ void stitch(rb_overlay_t *o, int x, int y, int w, int h, uint32_t rgb)
 // A card: a shadow on the land, stitched leather, the canvas page, a rust band across the top with the title in it.
 void card(rb_overlay_t *o, int x, int y, int w, int h, const char *title, int title_icon, int title_w)
 {
-    rb_fill_round(o, x + 4, y + 6, w, h, 20, BLACK, 100);
+    rb_fill_round(o, x + w - 16, y + 6, 20, h, 10, BLACK, 100);  // (its shadow: only the edges that show, not blended under it all)
+    rb_fill_round(o, x + 4, y + h - 14, w, 20, 10, BLACK, 100);
     rb_fill_round(o, x, y, w, h, 20, LEATHER, 255);
     stitch(o, x + 3, y + 3, w - 6, h - 6, LEATHER_L);
     rb_fill_round(o, x + 7, y + 7, w - 14, h - 14, 13, PAPER, 255);
@@ -217,16 +218,21 @@ void gauge(rb_overlay_t *o, int x, int y, int ic, float v, uint32_t color, int a
 // job's, blue the pin, grey not yet visited), its picture in it, its name on a tag beside it.
 void draw_map_marks(rb_overlay_t *o, const games::Hud &h)
 {
-    static const uint32_t RING[6] = {INK, MOSS, RUST, 0x3C7DD9, INK3, BRASS_D};
+    static const uint32_t RING[8] = {INK, MOSS, RUST_D, 0x2A5CA8, INK3, LEATHER, MOSS_D, 0xE8822C};
     for (int i = h.map_marks - 1; i >= 0; --i) {  // (the first, most important, drawn last: on top)
         const games::MapMark &m = h.map_mark[i];
-        const uint32_t ring = RING[std::min<int>(m.tone, 5)];
-        rb_fill_circle(o, m.x + 1, m.y + 2, 15, BLACK, 90);
-        rb_fill_circle(o, m.x, m.y, 15, ring, 245);
-        rb_fill_circle(o, m.x, m.y, 12, m.tone == 4 ? PAPER_D : PAPER_L, 250);
-        icon(o, m.icon, m.x - 12, m.y - 12, m.tone == 4 ? INK2 : INK, m.tone == 5 ? BRASS : INK3, 255);
+        const int t = std::min<int>(m.tone, 7);
+        const uint32_t ring = RING[t];
+        // camps, bases, the job and the pin stand out: bigger, filled in their colour, the picture in cream
+        const bool solid = t == 2 || t == 3 || t == 5 || t == 6;
+        const uint32_t fill = t == 2 ? RUST : t == 3 ? 0x3C7DD9 : t == 5 ? BRASS : t == 6 ? MOSS : t == 4 ? PAPER_D : PAPER_L;
+        const int r = solid ? 18 : 15;
+        rb_fill_circle(o, m.x + 1, m.y + 2, r, BLACK, 90);
+        rb_fill_circle(o, m.x, m.y, r, ring, 250);
+        rb_fill_circle(o, m.x, m.y, r - 3, fill, 255);
+        icon(o, m.icon, m.x - 12, m.y - 12, solid && t != 5 ? CREAM : t == 4 ? INK2 : INK, solid ? (t == 5 ? BRASS_D : CREAM2) : INK3, 255);
         if (m.name[0]) {
-            const int tw = rb_text_width(RB_TEXT_13, m.name), w = tw + 16, x = m.x + 20 + w > PW - 4 ? m.x - 20 - w : m.x + 18;
+            const int tw = rb_text_width(RB_TEXT_13, m.name), w = tw + 16, x = m.x + r + 5 + w > PW - 4 ? m.x - r - 5 - w : m.x + r + 3;
             rb_fill_round(o, x, m.y - 10, w, 20, 8, PAPER_L, 225);
             rb_fill_round(o, x, m.y - 10, 4, 20, 2, ring, 255);
             rb_text(o, RB_TEXT_13, x + 9, m.y - 8, tw + 2, RB_ALIGN_LEFT, INK, 255, 0, 1, m.name);
@@ -283,8 +289,11 @@ void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
         rb_text(o, RB_TEXT_20, px + 39, 6 + (36 - rb_text_height(RB_TEXT_20)) / 2, sw + 4, RB_ALIGN_LEFT, CREAM, na, 0, 1, s);
         // fuel and the truck: gauges on a plaque at the top left
         if (h.meter_name[0]) {
-            const bool two = h.meter2_name[0] != 0;
-            rb_fill_round(o, 8, 6, 152, two ? 58 : 34, 14, LEATHER, 215 - int(70 * h.night));
+            const bool two = h.meter2_name[0] != 0, load = h.cargo >= 0;
+            rb_fill_round(o, 8, 6, 152, (two ? 58 : 34) + (load ? 24 : 0), 14, LEATHER, 215 - int(70 * h.night));
+            if (load) {  // (a load on: its worth, by the crate)
+                gauge(o, 14, two ? 59 : 35, games::ICON_CRATE, h.cargo, h.cargo < 0.6f ? 0xFF5040 : h.cargo < 0.85f ? 0xF0C040 : 0x7ED060, na);
+            }
             gauge(o, 14, 11, strcmp(h.meter_name, "Fuel") ? games::ICON_WRENCH : games::ICON_CAN, h.meter, h.meter_color, na);
             if (two) {
                 gauge(o, 14, 35, strcmp(h.meter2_name, "Fuel") ? games::ICON_WRENCH : games::ICON_CAN, h.meter2, h.meter2_color, na);
@@ -296,12 +305,14 @@ void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
         draw_map_truck(o, h);
     }
     // a message pinned up under them (never over the view's middle, where what it tells of is); else the status line
+    // (below the gauges' plaque when it is taller: a load's gauge on it)
+    const int note_y = NOTE_Y + (h.cargo >= 0 && !h.map ? 24 : 0);
     if (h.toast[0] && now < S.toast_until) {
-        note(o, NOTE_Y, 400, h.toast, 245 - int(60 * h.night));
+        note(o, note_y, 400, h.toast, 245 - int(60 * h.night));
     } else if (h.line[0]) {
         const int lw = std::min(PW - 120, rb_text_width(RB_TEXT_13, h.line) + 28), lx = (PW - lw) / 2;
-        rb_fill_round(o, lx, NOTE_Y, lw, 22, 11, PAPER_L, 215 - int(90 * h.night));
-        rb_text(o, RB_TEXT_13, lx + 14, NOTE_Y + 3, lw - 28, RB_ALIGN_CENTER, INK, na, 1, 1, h.line);  // (too long: an ellipsis)
+        rb_fill_round(o, lx, note_y, lw, 22, 11, PAPER_L, 215 - int(90 * h.night));
+        rb_text(o, RB_TEXT_13, lx + 14, note_y + 3, lw - 28, RB_ALIGN_CENTER, INK, na, 1, 1, h.line);  // (too long: an ellipsis)
     }
     rb_fill_circle(o, PAUSE_X, PAUSE_Y, PAUSE_R, LEATHER, 225 - int(70 * h.night));  // pause: two bars on a leather button
     rb_fill_round(o, PAUSE_X - 7, PAUSE_Y - 9, 5, 18, 2, CREAM, na);
@@ -382,11 +393,13 @@ void draw_menu(rb_overlay_t *o, const games::Menu &m, const char *notice)
         }
         const int y = ROW_Y0 + i * (ROW_H + ROW_GAP);
         const bool on = m.enabled[i], pressed = on && S.press_row == i;
-        const int alpha = on ? 255 : 130, dy = pressed ? 3 : on ? 0 : 2;
+        const int alpha = on || m.plain[i] ? 255 : 130, dy = pressed ? 3 : on ? 0 : 2;
         if (S.pad_on && i == S.menu_sel) {  // a controller's pick: a brass ring round it
             rb_fill_round(o, ROW_X - 4, y - 4, ROW_W + 8, ROW_H + 8, 14, BRASS, 255);
         }
-        if (on) {
+        if (m.plain[i]) {  // (it tells, it is not a button: flat, at full strength)
+            rb_fill_round(o, ROW_X, y + 2, ROW_W, ROW_H - 4, 10, PAPER_L, 255);
+        } else if (on) {
             raised(o, ROW_X, y, ROW_W, ROW_H, 10, pressed ? PAPER_D : PAPER_L, PAPER_E, 255, pressed);
         } else {
             rb_fill_round(o, ROW_X, y + 2, ROW_W, ROW_H - 4, 10, PAPER_OFF, 255);  // (flat: it can't be pressed)
@@ -421,12 +434,13 @@ void draw_menu(rb_overlay_t *o, const games::Menu &m, const char *notice)
     }
 }
 
-void draw_toggle(rb_overlay_t *o, int x, const char *name, bool on)
+void draw_toggle(rb_overlay_t *o, int x, const char *name, bool on, bool dim = false)  // (dim: nothing to work on now)
 {
-    rb_text(o, RB_TEXT_16, x, TOG_Y + 7, 50, RB_ALIGN_RIGHT, CREAM, 255, 0, 1, name);  // (a name, a short switch: a clear gap to the next)
-    rb_fill_round(o, x + 55, TOG_Y + 3, 44, TOG_H - 3, TOG_H / 2, on ? MOSS_D : LEATHER_D, 245);
-    rb_fill_round(o, x + 55, TOG_Y, 44, TOG_H - 3, TOG_H / 2, on ? MOSS : LEATHER_L, 245);
-    rb_fill_circle(o, on ? x + 55 + 44 - 15 : x + 55 + 15, TOG_Y + 15, 11, PAPER_L, 255);
+    const int a = dim ? 110 : 255;
+    rb_text(o, RB_TEXT_16, x, TOG_Y + 7, 50, RB_ALIGN_RIGHT, CREAM, a, 0, 1, name);  // (a name, a short switch: a clear gap to the next)
+    rb_fill_round(o, x + 55, TOG_Y + 3, 44, TOG_H - 3, TOG_H / 2, on ? MOSS_D : LEATHER_D, dim ? 110 : 245);
+    rb_fill_round(o, x + 55, TOG_Y, 44, TOG_H - 3, TOG_H / 2, on ? MOSS : LEATHER_L, dim ? 110 : 245);
+    rb_fill_circle(o, on ? x + 55 + 44 - 15 : x + 55 + 15, TOG_Y + 15, 11, PAPER_L, a);
 }
 
 // The volume row at y: its name, a minus, ten rising steps (lit to the volume), a plus; dim with the sound off.
@@ -486,12 +500,15 @@ void draw_title(rb_overlay_t *o)
 {
     rb_fill_fade(o, 0, 250, 175, 0);  // shade under the words, as Glimdock's title does
     rb_fill_fade(o, 330, 150, 0, 160);
-    // the name, stamped in brass on a stitched leather plaque
-    rb_fill_round(o, 68, 70, 344, 74, 18, BLACK, 90);
-    rb_fill_round(o, 64, 64, 344, 74, 18, LEATHER, 240);
-    stitch(o, 68, 68, 336, 66, LEATHER_L);
-    rb_text(o, RB_TEXT_44, 3, 76 + 3, PW, RB_ALIGN_CENTER, LEATHER_D, 255, 0, 1, "Ridgeback");
-    rb_text(o, RB_TEXT_44, 0, 76, PW, RB_ALIGN_CENTER, BRASS, 255, 0, 1, "Ridgeback");
+    // the emblem breaking the left end of a stitched leather plaque, the name stamped in brass beside it
+    rb_fill_round(o, 56, 66, 380, 72, 18, BLACK, 90);
+    rb_fill_round(o, 52, 60, 380, 72, 18, LEATHER, 240);
+    stitch(o, 56, 64, 372, 64, LEATHER_L);
+    rb_fill_circle(o, 82 + 2, 96 + 4, 50, BLACK, 90);
+    rb_fill_circle(o, 82, 96, 50, LEATHER_D, 255);
+    rb_bitmap_pal(o, 82 - 48, 96 - 48, 3, rb_icons::LOGO, rb_icons::LOGO_SIZE, rb_icons::LOGO_KEYS, rb_icons::LOGO_COLOURS, 255);
+    rb_text(o, RB_TEXT_44, 140 + 3, 70 + 3, 290, RB_ALIGN_CENTER, LEATHER_D, 255, 0, 1, "Ridgeback");
+    rb_text(o, RB_TEXT_44, 140, 70, 290, RB_ALIGN_CENTER, BRASS, 255, 0, 1, "Ridgeback");
     rb_fill_round(o, 52, 146, 376, 40, 6, RUST, 235);  // the tagline on a rust ribbon
     rb_text(o, RB_TEXT_13, 62, 150, 356, RB_ALIGN_CENTER, CREAM, 255, 1, 2,
             "Four wild regions in a 4x4: crest the hills, find what's out there, winch on through.");
@@ -502,7 +519,7 @@ void draw_title(rb_overlay_t *o)
     rb_text(o, RB_TEXT_16, sx + 32, 199, sw + 4, RB_ALIGN_LEFT, CREAM, 255, 0, 1, s);
     const bool v[4] = {S.prefs.tilt, S.prefs.flip, S.prefs.sound, S.prefs.pedals};
     for (int i = 0; i < 4; ++i) {
-        draw_toggle(o, TOG_X0 + i * TOG_STEP, TOGGLE_NAMES[i], v[i]);
+        draw_toggle(o, TOG_X0 + i * TOG_STEP, TOGGLE_NAMES[i], v[i], i == 3 && !S.module);  // (Pedals: dim without the module)
     }
     draw_volume(o, VOL_TITLE_Y, false);
     raised(o, PLAY_X, PLAY_Y, PLAY_W, PLAY_H + 4, PLAY_H / 2, RUST, RUST_D, 255, false);
@@ -583,7 +600,7 @@ bool update_hud(int64_t now)
              h.button[0].on, h.button[1].on, h.button[2].on, h.button[3].on, h.button[0].label, h.button[1].label, h.button[2].label,
              h.button[3].label, unsigned(m.seq), int(m.open), unsigned(S.prefs.best), S.prefs.tilt, S.prefs.flip, S.prefs.sound * 1000 + S.prefs.volume + S.prefs.pedals * 100000 + S.module * 1000000,
              unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000,
-             int(h.cinematic * 10) + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000 + int(h.night * 4) * 100000 +
+             int(h.cinematic * 10) + int(h.cargo * 50) * 10000000 + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000 + int(h.night * 4) * 100000 +
              int(h.quiet) * 1000000, h.title,
              h.subtitle);  // (a bare view: its fade in steps, its words; what is pressed in)
     if (!strcmp(key, S.drawn)) {
@@ -685,6 +702,9 @@ games::Input read_controls(const rb_touch_t &t, int64_t now, bool *pause_tap, in
             in.tap_x = f.sx / 2, in.tap_y = f.sy / 2;  // in the frame's pixels
             S.tap_sx = f.sx, S.tap_sy = f.sy;          // (the panel's: the cards hit-test where this finger went down)
             S.tap_t0 = f.t0;
+            if (!S.menu.open) {  // (a tap on the view that opens a card: a quick second one on that spot is held back too)
+                S.last_tap_x = f.sx, S.last_tap_y = f.sy;
+            }
             if (S.mode == Mode::Title) {
                 *title_tap = 0;
             } else if ((f.sx - PAUSE_X) * (f.sx - PAUSE_X) + (f.sy - PAUSE_Y) * (f.sy - PAUSE_Y) < (PAUSE_R + 8) * (PAUSE_R + 8)) {
@@ -854,8 +874,8 @@ void game_task(void *)
         if (S.module) {  // the Interaction module: pedals (the game asks for them)
             in.module = true, in.module_left = left, in.module_right = right;
             in.left = in.left || left, in.right = in.right || right;
-            if (S.prefs.pedals && S.prefs.tilt) {  // (its buttons drive and brake; tilting forward and back does nothing, so
-                in.y = 0;                          // the board can be set down without the truck rolling off)
+            if (S.prefs.pedals && S.prefs.tilt && !pad.connected) {  // (its buttons drive and brake; tilting forward and back does
+                in.y = 0;                                             // nothing, so the board can be set down without the truck rolling off)
             }
         }
         const bool tapped = in.tap_x >= 0 || title_tap >= 0;

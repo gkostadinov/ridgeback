@@ -538,4 +538,44 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
     },
 };
 
+// The game's emblem: a badge at sunset, the sun low behind the far ridge, a 4x4 on the near one's crest (32x32, drawn at
+// 3x on the title). Its colours by letter: LOGO_KEYS, LOGO_COLOURS.
+constexpr int LOGO_SIZE = 32;
+constexpr const char *LOGO[LOGO_SIZE] = {
+    "................................",
+    "............oooooooo............",
+    ".........oooookkkkooooo.........",
+    "........oookkkkkkkkkkooo........",
+    "......oookkkkkkkkkkkkkkooo......",
+    ".....ookkkkkkkkkkkkkkkkkkoo.....",
+    "....ookkkkkkkkkkkkkkkkkkkkoo....",
+    "....okkkkkkkkkkkkkkkkkkkkkko....",
+    "...oohhhhhhhhhhhhhhhhhhhhhhoo...",
+    "..oohhhhgggghhhhhhhhhhhhhhhhoo..",
+    "..oohhhggssgghhhhhhhhhhhhhhhoo..",
+    "..ohhhgssssssghhhhhhhhhhhhhhho..",
+    ".oohhggssssssgghhhhhhhhhhhhhhoo.",
+    ".oohhgssssfsssghhhhhhhhhhhhhhoo.",
+    ".ohhhgsssfffssghhhhhhhfhhhffhho.",
+    ".ohhhggsfffffgghhtttttfffffffho.",
+    ".ohhfffffffffffftwwwtwtffffffho.",
+    ".ohfffffffffffftttttttttlfffffo.",
+    ".oofffffffffffttttttttttttfffoo.",
+    ".ooffffffffffffTTfffffTTfffffoo.",
+    "..offffffffffffTTnnnnnTTfffffo..",
+    "..oofffffffffnnnnnnnnnnnnnnfoo..",
+    "..oofffffffnnnnnnnnnnnnnnnnnoo..",
+    "...ooffffnnnnnnnnnnnnnnnnnnoo...",
+    "....offnnnnnnnnnnnnnnnnnnnno....",
+    "....oonnnnnnnnnnnnnnnnnnnnoo....",
+    ".....oonnnnnnnnnnnnnnnnnnoo.....",
+    "......ooonnnnnnnnnnnnnnooo......",
+    "........ooonnnnnnnnnnooo........",
+    ".........ooooonnnnooooo.........",
+    "............oooooooo............",
+    "................................",
+};
+constexpr const char LOGO_KEYS[] = "okhsgfntwTl";
+constexpr uint32_t LOGO_COLOURS[] = {0x2C1D12, 0xF2C46A, 0xF0A860, 0xFFF4DC, 0xF8D890, 0xC4622D, 0x4A3322, 0x2A2017, 0xF7F0E0, 0x1A120C, 0xFFE08A};
+
 }  // namespace rb_icons
