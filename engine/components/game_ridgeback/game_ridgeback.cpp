@@ -1953,7 +1953,8 @@ private:
         const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 3.f * v + 3.5f * c,
               up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + (5.f + 7.f * view_tower_) * v + 2.4f * c;  // (from a tower: up at its cab)
         V3 want = truck_.p + vd * (view_rim_ * v) - vd * back + side * (6.f * v) + V3{0, std::max(0.9f, up), 0};
-        {  // (a building between the truck and the camera, or round it: the camera comes in to stand before it, higher)
+        {
+            // (a building between the truck and the camera, or round it: the camera comes in to stand before it, higher)
             const float t = building_cut(truck_.p, want);
             if (t < 1) {
                 want = truck_.p + (want - truck_.p) * std::max(0.3f, t - 0.06f) + V3{0, (1 - t) * 2.6f, 0};
