@@ -1,7 +1,7 @@
 # Ridgeback (standalone)
 
-Ridgeback, the off-road expedition game from Glimdock's Games app, as an
-application of its own for the ESP-Mosaico board: no LVGL and no Glimdock, so
+Ridgeback, an off-road expedition game for the ESP-Mosaico board (it began in
+Glimdock's Games app), as an application of its own: no LVGL and no Glimdock, so
 the game has the board to itself (fast internal RAM for its frame and hot code,
 both cores, frames sent straight to the panel).
 
@@ -10,16 +10,16 @@ crates, cabins, five trucks, the garage, new lands), its title screen, HUD and
 menus at the panel's full 480 x 480 in Inter, the controls of Glimdock's Games
 app (tilt or two thumbs, drag to turn the view, the Interaction module's buttons
 as pedals), the engine's hum, the world's sound bed and the effects, haptics,
-and the saved expedition shared with Glimdock. A locked 30 frames a second (the
+and a saved expedition from Glimdock carries over. A locked 30 frames a second (the
 panel's limit); the scene draws in about 20-23 ms.
 
 ![The title screen](store/covers/01-title.png)
 
 ## Build and install
 
-From an esp-mosaico-vibe workspace (this folder in its `projects/`, with the
-glimdock-games repository beside it: the games engine and Ridgeback), with
-ESP-IDF at the workspace's pinned revision:
+From an esp-mosaico-vibe workspace (this folder in its `projects/`; the games
+engine and the game are in `engine/`), with ESP-IDF at the workspace's pinned
+revision:
 
 ```sh
 idf.py build

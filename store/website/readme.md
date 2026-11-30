@@ -29,5 +29,5 @@ game has the board to itself: a locked 30 frames a second.
 - **It never ends.** Your expedition is kept; start over in a new land (every
   one is its own), with or without your garage.
 
-Installing Ridgeback replaces the app on the board; your settings stay. If you
-also play Ridgeback in Glimdock's Games app, both share the same expedition.
+Installing Ridgeback replaces the app on the board; your settings and a saved
+expedition from Glimdock's Games app stay.

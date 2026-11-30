@@ -1,4 +1,4 @@
-# Glimdock games
+# The games engine and Ridgeback
 
 A small 3D software engine for retro games on microcontrollers, and the games
 on it. It draws a 240 x 240 RGB565 frame on the CPU (shown doubled on a
@@ -32,14 +32,15 @@ cue the events' sounds, and feed the speaker what `mix()` makes.
 
 ## Use
 
-As ESP-IDF components, from an application's `main/idf_component.yml`:
+As ESP-IDF components, from an application's `main/idf_component.yml` (as
+this repository's app does):
 
 ```yaml
 dependencies:
   games_engine:
-    override_path: "../../glimdock-games/components/games_engine"
+    override_path: "../engine/components/games_engine"
   game_ridgeback:
-    override_path: "../../glimdock-games/components/game_ridgeback"
+    override_path: "../engine/components/game_ridgeback"
 ```
 
 On a desktop:
@@ -49,12 +50,12 @@ cmake -S host -B build-host && cmake --build build-host
 build-host/ridgeback-demo 60 10 frames   # the demo drives itself; frames-NN.ppm every 10 s
 ```
 
-## Apps on it
+## History
 
-- [Glimdock for ESP-Mosaico](https://github.com/gkostadinov/glimdock-mosaico):
-  its Games app (ten games) builds the engine in tree, synced from here by
-  `tools/sync_to_glimdock.py`.
-- Ridgeback for ESP-Mosaico: the game as an app of its own.
+The engine and Ridgeback began in the Games app of
+[Glimdock for ESP-Mosaico](https://github.com/gkostadinov/glimdock-mosaico),
+which keeps its own copy of the engine for its other games. Ridgeback now lives
+here, as an app of its own (the repository's root).
 
 ## Licence
 
