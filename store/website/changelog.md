@@ -2,13 +2,17 @@
 
 ## Unreleased
 
-- Big hills, ridges, mesas and peaks in every region, with summits to reach and
-  the view from them: the land now draws to the horizon while you drive.
+- Big hills, ridges, mesas and peaks in every region, a track up to every
+  summit, and the view from the top: stop up high and the camera draws back to
+  the horizon, the land below rolling out to the far ridges.
 - Wildlife to spot, traction boards, repair kits, and parts fitted to each
-  truck.
+  truck; finding places, summits, crates and animals pays well.
+- Deep bogs in the softest mud: low range, lockers and air let down get you out.
 - Every new land is its own: ground, mud, rocks, woods, places and names.
 - Sound: the ground under the tyres, the winch, landings, a quiet music with a
-  drone under it, and stingers for discoveries, meteorites and big steps.
+  drone under it and a motif for each region, and stingers for discoveries,
+  meteorites and big steps.
+- Messages wrap to two lines.
 - A parked truck holds on a slope; recovery jobs and meteorites always finish;
   reloading a save keeps what happened (a roll, deep water, fuel, jacks).
 - A Bluetooth controller's R1 acts and L1 turns the view back; a gauge warns
