@@ -832,6 +832,7 @@ private:
     float far_ = clock_us ? FAR_MIN : FAR_MAX, render_avg_ = 0, dt_avg_ = 1.f / 30;
     float vista_cam_ = 0, rest_t_ = 0, high_ = 0, high_wait_ = 0, summit_view_ = 0;  // the view camera: how far in, how long still, how high above the land round it
     float view_yaw_ = 0, view_pan_ = 0;  // the way the land falls away most (as the view began), and its slow pan
+    float view_rim_ = 0;                 // how far out toward the edge the camera floats (a mesa's broad top: out to its rim)
     bool view_off_ = false;  // a tap ended the view: none again until it moves
     float moment_t_ = 0;     // a moment's music still to play (a cabin reopened)
     char view_title_[32] = "", view_sub_[48] = "";  // what the view is of (a summit's name, an overlook's)
@@ -1455,10 +1456,11 @@ private:
         // crawling (slow in low range): closer and higher, to see where the wheels go
         crawl_ += ((low_ && fabsf(truck_.speed()) < 3.5f ? 1.f : 0.f) - crawl_) * std::min(1.f, dt * 2);
         // the view: stopped up high (or just on a summit), the camera draws back and up and looks out to the
-        // horizon; any pedal, steer or drag brings it back
-        const bool still = fabsf(truck_.speed()) < 0.8f && fabsf(in.y) < 0.1f && fabsf(in.x) < 0.15f && truck_.by.y > 0.7f;  // (a drag turns the view)
-        rest_t_ = still ? rest_t_ + dt : 0.f;
-        view_off_ = view_off_ && still;
+        // horizon; any pedal, steer, drag or tap brings it back (and none comes while winching or stuck)
+        const bool still = fabsf(truck_.speed()) < 0.8f && fabsf(in.y) < 0.1f && fabsf(in.x) < 0.15f && truck_.by.y > 0.7f && !truck_.winch_on &&
+                           stuck_t_ < 0.5f;
+        rest_t_ = still && !in.look ? rest_t_ + dt : 0.f;
+        view_off_ = (view_off_ || (in.look && vista_cam_ > 0.2f)) && still;  // (a drag ends it: the look is the player's again)
         if ((high_wait_ -= dt) <= 0) {  // how far it stands above the land round it (now and then)
             high_wait_ = 0.5f;
             float around = 0;
@@ -1475,18 +1477,30 @@ private:
             on_site = (world_.site(s).kind == OVERLOOK || world_.site(s).kind == TOWER) && flat_dist(world_.site(s).p, truck_.p) < 20 ? s : -1;
         }
         const bool lookout = on_summit >= 0 || on_site >= 0;
-        const bool view = still && !view_off_ && (summit_view_ > 0 || (lookout && rest_t_ > 1.2f) || (rest_t_ > 3 && high_ > 12));
+        const bool view = still && !view_off_ && !in.look && (summit_view_ > 0 || (lookout && rest_t_ > 1.2f) || (rest_t_ > 3 && high_ > 12));
         summit_view_ = std::max(0.f, summit_view_ - dt);
         if (vista_cam_ < 0.05f && view) {  // the view begins: the way the land falls most (kept: it pans slowly about it)
-            float lowest = 1e9f;
+            float lowest = 1e9f, floor = 1e9f;
             for (int k = 0; k < 16; ++k) {
                 const float a = float(k) * TAU / 16, sa = sinf(a), ca = cosf(a);
-                const float h = world_.coarse_h(truck_.p.x + sa * 75, truck_.p.z + ca * 75) + world_.coarse_h(truck_.p.x + sa * 130, truck_.p.z + ca * 130);
-                if (h < lowest) {
-                    lowest = h, view_yaw_ = a;
+                const float h0 = world_.coarse_h(truck_.p.x + sa * 75, truck_.p.z + ca * 75), h1 = world_.coarse_h(truck_.p.x + sa * 130, truck_.p.z + ca * 130);
+                floor = std::min(floor, std::min(h0, h1));
+                if (h0 + h1 < lowest) {
+                    lowest = h0 + h1, view_yaw_ = a;
                 }
             }
             view_pan_ = 0;
+            // the edge that way: where the ground first falls 3 m below the truck. A hilltop's is close (the
+            // truck stays in the frame); a mesa's is far across its top, so the camera floats out to 10 m short
+            // of it, to see over
+            view_rim_ = 0;
+            for (float d = 6; d < 70; d += 4) {
+                if (world_.ground(truck_.p.x + sinf(view_yaw_) * d, truck_.p.z + cosf(view_yaw_) * d) < truck_.p.y - 3) {
+                    view_rim_ = d >= 18 ? d - 10 : 0;
+                    break;
+                }
+            }
+            const int below = int(truck_.p.y - floor + 0.5f);  // (how far the land falls away: the lowest ground round it)
             if (on_summit >= 0) {
                 int climbed = 0;
                 for (int i = 0; i < world_.landform_count(); ++i) {
@@ -1496,7 +1510,11 @@ private:
                 snprintf(view_sub_, sizeof(view_sub_), "%d m up  ·  summit %d of %d", int(world_.landform(on_summit).h + 0.5f), climbed, world_.landform_count());
             } else if (on_site >= 0) {
                 snprintf(view_title_, sizeof(view_title_), "%s", site_name(world_.site(on_site).name));
-                snprintf(view_sub_, sizeof(view_sub_), "%s  ·  %d m above the land", world_.site(on_site).kind == TOWER ? "Fire lookout" : "Overlook", std::max(0, int(high_)));
+                if (below >= 6) {
+                    snprintf(view_sub_, sizeof(view_sub_), "%s  ·  %d m above the valley", site_kind_name(world_.site(on_site).kind), below);
+                } else {
+                    snprintf(view_sub_, sizeof(view_sub_), "%s", site_kind_name(world_.site(on_site).kind));
+                }
             } else {
                 view_title_[0] = view_sub_[0] = 0;
             }
@@ -1512,7 +1530,7 @@ private:
         const V3 vd{sinf(yaw), 0, cosf(yaw)}, side{vd.z, 0, -vd.x};
         const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 3.f * v,
               up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + 5.f * v;
-        V3 want = truck_.p - vd * back + side * (6.f * v) + V3{0, std::max(0.9f, up), 0};
+        V3 want = truck_.p + vd * (view_rim_ * v) - vd * back + side * (6.f * v) + V3{0, std::max(0.9f, up), 0};
         want.y = std::max(want.y, world_.ground(want.x, want.z) + 1.5f);
         if (!eye_set_) {
             eye_ = want, eye_set_ = true;
@@ -2959,6 +2977,9 @@ private:
             break;
         default:
             break;
+        }
+        if (confirm_menu_ == k && confirm_row_ >= 0 && confirm_row_ < MENU_ROWS && wall_ - confirm_at_ < 5) {  // a dear purchase waiting: the row says so
+            snprintf(menu_.note[confirm_row_], sizeof(menu_.note[0]), "Tap again: buy");
         }
     }
 
