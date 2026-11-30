@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 
 #include "bsp/esp_mosaico.h"
 #include "esp_codec_dev.h"
@@ -131,9 +132,11 @@ void worker(void *)
     }
 }
 
+// The level for a volume: even steps of loudness (about 2.4 dB a tenth, 24 dB from a tenth to full), 0 silent.
 int amp_of(int volume)
 {
-    return std::min(20000, 6 * 30 * std::clamp(volume, 0, 100));  // Glimdock's level: 30 per volume step, games 6x
+    volume = std::clamp(volume, 0, 100);
+    return volume == 0 ? 0 : int(18000.f * powf(10.f, -1.2f * (1 - float(volume) / 100)));
 }
 }  // namespace
 

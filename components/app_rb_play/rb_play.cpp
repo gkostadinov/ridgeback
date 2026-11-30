@@ -37,7 +37,7 @@ constexpr int CARD_X = 36, CARD_Y = 26, CARD_W = 408, CARD_H = 428, ROW_X = 52, 
 constexpr int CLOSE_X = 140, CLOSE_Y = 396, CLOSE_W = 200, CLOSE_H = 46;  // (clear of the rows: a tap on it never picks one)
 constexpr int PLAY_X = 150, PLAY_Y = 352, PLAY_W = 180, PLAY_H = 52;
 constexpr int TOG_Y = 300, TOG_H = 34;
-constexpr int VOL_X = 92, VOL_H = 34, VOL_TITLE_Y = 244, VOL_PAUSE_Y = 340;  // the volume row: -, ten steps, +
+constexpr int VOL_X = 124, VOL_H = 34, VOL_TITLE_Y = 244, VOL_PAUSE_Y = 352;  // the volume row: its name, -, ten steps, + (centred)
 constexpr int TOP_BAND = 130;          // with two thumbs: above, a drag looks and a tap is the action
 constexpr float LOOK_REACH = 150;      // px of drag to look right round
 constexpr float THUMB_REACH = 60;      // px of thumb travel for full steering or pedal
@@ -222,7 +222,7 @@ void draw_toggle(rb_overlay_t *o, int x, const char *name, bool on)
 void draw_volume(rb_overlay_t *o, int y)
 {
     const int a = S.prefs.sound ? 255 : 120, steps = S.prefs.volume / 10;
-    rb_text(o, RB_TEXT_16, 28, y + 7, 56, RB_ALIGN_RIGHT, TEXT, a, 0, 1, "Volume");
+    rb_text(o, RB_TEXT_16, VOL_X - 70, y + 7, 62, RB_ALIGN_RIGHT, TEXT, a, 0, 1, "Volume");
     rb_fill_circle(o, VOL_X + 17, y + 17, 17, 0x55555A, 245);
     rb_text(o, RB_TEXT_20, VOL_X, y + 4, 34, RB_ALIGN_CENTER, TEXT, a, 0, 1, "-");
     for (int k = 0; k < 10; ++k) {
