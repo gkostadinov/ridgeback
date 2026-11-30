@@ -303,7 +303,8 @@ void draw_menu(rb_overlay_t *o, const games::Menu &m, const char *notice)
 {
     const int cw = std::min(CLOSE_W - 14, rb_text_width(RB_TEXT_16, m.close) + 50), cx = CARD_X + CARD_W - 7 - 9 - cw, cy = CARD_Y + 7 + 6;
     card(o, CARD_X, CARD_Y, CARD_W, CARD_H, m.title, m.title_icon, cx - 10 - CARD_X);  // (the title up to the tab)
-    {  // the way out: a leather tab at the band's right end
+    {
+        // the way out: a leather tab at the band's right end
         const bool back = !strcmp(m.close, "Back"), pressed = S.press_row == -2;
         raised(o, cx, cy, cw, HEAD_H - 10, 10, LEATHER, LEATHER_D, 255, pressed);
         icon(o, back ? games::ICON_BACK : games::ICON_CLOSE, cx + 9, cy + (pressed ? 3 : 0) + 4, CREAM, CREAM2, 255);

@@ -11,7 +11,8 @@ constexpr int SIZE = 12;
 static_assert(games::ICON_COUNT == 32, "an icon for each games::Icon");
 
 constexpr const char *ART[games::ICON_COUNT][SIZE] = {
-    {  // NONE
+    {
+        // NONE
         "............",
         "............",
         "............",
@@ -25,7 +26,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "............",
         "............",
     },
-    {  // ENGINE
+    {
+        // ENGINE
         "......###...",
         ".....###....",
         "....###.....",
@@ -39,7 +41,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "..#.........",
         "............",
     },
-    {  // TYRE
+    {
+        // TYRE
         "...######...",
         ".##++++++##.",
         ".#++####++#.",
@@ -53,7 +56,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".##++++++##.",
         "...######...",
     },
-    {  // SPRING
+    {
+        // SPRING
         ".##########.",
         ".##########.",
         ".....##.....",
@@ -67,7 +71,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".##########.",
         ".##########.",
     },
-    {  // LOCK
+    {
+        // LOCK
         "....####....",
         "...##..##...",
         "..##....##..",
@@ -81,7 +86,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".##########.",
         "..########..",
     },
-    {  // HOOK
+    {
+        // HOOK
         "....####....",
         "....#..#....",
         "....####....",
@@ -95,7 +101,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "...###......",
         "............",
     },
-    {  // WATER
+    {
+        // WATER
         ".......##...",
         ".......##...",
         ".......##...",
@@ -109,7 +116,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "#++##++##++#",
         "............",
     },
-    {  // CAN
+    {
+        // CAN
         "...###......",
         "..#..###....",
         "..########..",
@@ -123,7 +131,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".##########.",
         "..########..",
     },
-    {  // LAMP
+    {
+        // LAMP
         "#....##....#",
         ".#........#.",
         "....####....",
@@ -137,7 +146,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".#........#.",
         "#....##....#",
     },
-    {  // SHIELD
+    {
+        // SHIELD
         ".##########.",
         ".#++++++++#.",
         ".#+######+#.",
@@ -151,7 +161,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "....####....",
         ".....##.....",
     },
-    {  // CRATE
+    {
+        // CRATE
         "############",
         "#++++++++++#",
         "#+########+#",
@@ -165,7 +176,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "############",
         "............",
     },
-    {  // PAINT
+    {
+        // PAINT
         ".....##.....",
         ".....##.....",
         "....####....",
@@ -179,7 +191,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "..########..",
         "...######...",
     },
-    {  // TRUCK
+    {
+        // TRUCK
         "............",
         "............",
         ".....#####..",
@@ -193,7 +206,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "..##....##..",
         "............",
     },
-    {  // JOB
+    {
+        // JOB
         "....####....",
         ".##########.",
         ".#++++++++#.",
@@ -207,7 +221,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".#++++++++#.",
         ".##########.",
     },
-    {  // WRENCH
+    {
+        // WRENCH
         ".........#.#",
         "........##.#",
         "........####",
@@ -221,7 +236,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".##.........",
         "............",
     },
-    {  // SIGN
+    {
+        // SIGN
         ".....##.....",
         ".#########..",
         ".##########.",
@@ -235,7 +251,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".....##.....",
         "...######...",
     },
-    {  // MOON
+    {
+        // MOON
         "....####....",
         "..###.......",
         ".###........",
@@ -249,7 +266,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "..########..",
         "....####....",
     },
-    {  // BOOK
+    {
+        // BOOK
         "............",
         ".####..####.",
         "#++++##++++#",
@@ -263,7 +281,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".####..####.",
         "............",
     },
-    {  // CAMERA
+    {
+        // CAMERA
         "............",
         "....####....",
         ".##########.",
@@ -277,7 +296,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".##########.",
         "............",
     },
-    {  // PAW
+    {
+        // PAW
         "..##....##..",
         "..##....##..",
         "............",
@@ -291,7 +311,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "............",
         "............",
     },
-    {  // FLAG
+    {
+        // FLAG
         ".##.........",
         ".#######....",
         ".##+++++##..",
@@ -305,7 +326,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".##.........",
         "####........",
     },
-    {  // PEAK
+    {
+        // PEAK
         "............",
         ".....##.....",
         "....####....",
@@ -319,7 +341,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "############",
         "............",
     },
-    {  // PIN
+    {
+        // PIN
         "....####....",
         "...######...",
         "..###..###..",
@@ -333,7 +356,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".....##.....",
         "............",
     },
-    {  // COIN
+    {
+        // COIN
         "...######...",
         "..#++++++#..",
         ".#++####++#.",
@@ -347,7 +371,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "..#++++++#..",
         "...######...",
     },
-    {  // CLOSE
+    {
+        // CLOSE
         "............",
         ".##......##.",
         ".###....###.",
@@ -361,7 +386,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".##......##.",
         "............",
     },
-    {  // BACK
+    {
+        // BACK
         "............",
         "....##......",
         "...###......",
@@ -375,7 +401,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "....##......",
         "............",
     },
-    {  // NEXT
+    {
+        // NEXT
         "............",
         "......##....",
         "......###...",
@@ -389,7 +416,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "......##....",
         "............",
     },
-    {  // COG
+    {
+        // COG
         "....####....",
         ".##.####.##.",
         ".##########.",
@@ -403,7 +431,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".##.####.##.",
         "....####....",
     },
-    {  // ZOOM_IN
+    {
+        // ZOOM_IN
         "..#####.....",
         ".#.....#....",
         "#...#...#...",
@@ -417,7 +446,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".........##.",
         "............",
     },
-    {  // ZOOM_OUT
+    {
+        // ZOOM_OUT
         "..#####.....",
         ".#.....#....",
         "#.......#...",
@@ -431,7 +461,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         ".........##.",
         "............",
     },
-    {  // TENT
+    {
+        // TENT
         ".....##.....",
         "....####....",
         "....#++#....",
@@ -445,7 +476,8 @@ constexpr const char *ART[games::ICON_COUNT][SIZE] = {
         "............",
         "............",
     },
-    {  // STAKE
+    {
+        // STAKE
         "..######....",
         "..######....",
         "....##......",
