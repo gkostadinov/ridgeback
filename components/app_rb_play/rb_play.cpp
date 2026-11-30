@@ -33,8 +33,8 @@ constexpr uint32_t HI = 0xF2E2A8, LO = 0x5E8E2E, GLOW = 0xE8B048, TEXT = 0xF4F1E
 constexpr int PW = 480, PH = 480;
 constexpr int BTN_Y = 412, BTN_H = 42, BTN_W = 98, BTN_GAP = 8;
 constexpr int PAUSE_X = 423, PAUSE_Y = 51, PAUSE_R = 23;
-constexpr int CARD_X = 36, CARD_Y = 26, CARD_W = 408, CARD_H = 428, ROW_X = 52, ROW_W = 376, ROW_Y0 = 150, ROW_H = 38, ROW_GAP = 6;
-constexpr int CLOSE_X = 140, CLOSE_Y = 392, CLOSE_W = 200, CLOSE_H = 46;
+constexpr int CARD_X = 36, CARD_Y = 26, CARD_W = 408, CARD_H = 428, ROW_X = 52, ROW_W = 376, ROW_Y0 = 150, ROW_H = 36, ROW_GAP = 4;  // (the sixth row ends at 386)
+constexpr int CLOSE_X = 140, CLOSE_Y = 396, CLOSE_W = 200, CLOSE_H = 46;  // (clear of the rows: a tap on it never picks one)
 constexpr int PLAY_X = 150, PLAY_Y = 352, PLAY_W = 180, PLAY_H = 52;
 constexpr int TOG_Y = 300, TOG_H = 34;
 constexpr int TOP_BAND = 130;          // with two thumbs: above, a drag looks and a tap is the action
@@ -183,9 +183,9 @@ void draw_menu(rb_overlay_t *o, const games::Menu &m)
         }
         rb_fill_round(o, ROW_X, y, ROW_W, ROW_H, 12, ROW_BG, 240);
         const int note_w = m.note[i][0] ? std::min(140, rb_text_width(RB_TEXT_13, m.note[i]) + 4) : 0;
-        rb_text(o, RB_TEXT_16, ROW_X + 14, y + 8, ROW_W - 28 - note_w - 8, RB_ALIGN_LEFT, TEXT, alpha, 0, 1, m.row[i]);
+        rb_text(o, RB_TEXT_16, ROW_X + 14, y + 7, ROW_W - 28 - note_w - 8, RB_ALIGN_LEFT, TEXT, alpha, 1, 1, m.row[i]);  // (too long: an ellipsis)
         if (note_w) {
-            rb_text(o, RB_TEXT_13, ROW_X + ROW_W - 14 - note_w, y + 10, note_w, RB_ALIGN_RIGHT, GLOW, alpha, 0, 1, m.note[i]);
+            rb_text(o, RB_TEXT_13, ROW_X + ROW_W - 14 - note_w, y + 9, note_w, RB_ALIGN_RIGHT, GLOW, alpha, 0, 1, m.note[i]);
         }
     }
     rb_fill_round(o, CLOSE_X, CLOSE_Y, CLOSE_W, CLOSE_H, CLOSE_H / 2, ROW_BG, 250);
@@ -411,7 +411,7 @@ int menu_choice(int x, int y)
             return S.menu.enabled[i] ? i : -1;
         }
     }
-    return in_box(x, y, CLOSE_X - 10, CLOSE_Y - 6, CLOSE_W + 20, CLOSE_H + 12) ? -2 : -1;
+    return in_box(x, y, CLOSE_X - 10, CLOSE_Y - 4, CLOSE_W + 20, CLOSE_H + 12) ? -2 : -1;
 }
 
 void start_title()
