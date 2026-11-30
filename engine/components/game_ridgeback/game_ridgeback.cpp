@@ -1688,17 +1688,22 @@ private:
             }
             bool top = false;
             for (int i = 0; i < world_.landform_count() && !top; ++i) {
-                top = flat_dist(world_.summit(i), truck_.p) < 30 && truck_.p.y > world_.summit(i).y - 1.5f;  // (on it, not passing round it)
+                const V3 s = world_.summit(i);
+                const float sd = flat_dist(s, truck_.p);
+                top = sd < 30 && truck_.p.y > s.y - 1.5f;  // (on it, not passing round it)
+                // (winding up round it: its top still over the truck, whichever way the track turns, is still a climb)
+                climbing = climbing || (sd < 60 && s.y > truck_.p.y + 2.5f);
             }
-            if (top && !at_top_) {
-                crest_wait_ = 0;  // (once, coming up to it)
-            }
+            const bool arrived = top && !at_top_;  // (on reaching a summit's top: its moment, a mesa's flat one too)
             at_top_ = top;
-            if (truck_.speed() > 2 && !climbing && ((truck_.p.y - near_ring > 2.5f && truck_.p.y - ahead > 6) || opened) && crest_wait_ <= 0 &&
-                    vista_cam_ < 0.1f) {
+            if (arrived) {
+                crest_wait_ = 0;
+            }
+            if (((truck_.speed() > 2 && !climbing && ((truck_.p.y - near_ring > 2.5f && truck_.p.y - ahead > 6) || opened)) ||
+                    (arrived && truck_.speed() > 1)) && crest_wait_ <= 0 && vista_cam_ < 0.1f) {
                 crest_t_ = 4.f, crest_wait_ = 30;
-                if (truck_.p.y - ahead > 12 || reveal > 15) {
-                    moment_t_ = std::max(moment_t_, 7.f);  // (the music's moment: a real valley opening, not every dip)
+                if (arrived || truck_.p.y - ahead > 10 || reveal > 11) {
+                    moment_t_ = std::max(moment_t_, 7.f);  // (the music's moment: a summit, or a real valley opening, not every dip)
                 }
             }
         }

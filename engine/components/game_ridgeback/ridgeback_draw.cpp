@@ -1396,7 +1396,8 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                 // (a painter's distance: the further off, the bigger it stands over the haze, in height and breadth alike,
                 // from its true size at the land's edge to 1.65 times at 900 m: known from anywhere, still looming as you
                 // come, no jump where it is drawn as land)
-                const float big = sqrtf(d / 330), az = atan2f(dx, dz);
+                // (and past 800 m, a region's mark more again: a goal on the skyline, not a speck)
+                const float big = sqrtf(d / 330) * (L.marked ? 1 + 0.6f * smoothstep(800, 1200, d) : 1.f), az = atan2f(dx, dz);
                 const bool snow = L.region == SNOW && L.kind == 2;
                 // (a region's landmark stands clear of the far outline behind it, known from anywhere: that outline worked
                 // out here and now along its bearing, not the last pass's (which may be from another place); the lift fading
