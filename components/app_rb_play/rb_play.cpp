@@ -46,6 +46,7 @@ constexpr int TAP_MOVE = 18;
 constexpr float COUNTDOWN = 1.8f;      // the getting-ready count, s (the tilt levels as the board is held)
 constexpr uint8_t DEFAULT_IMU_MAP = 8; // Glimdock's mapping of the IMU's axes to the screen's (NVS mshell/imumap)
 constexpr int MINI_CX_FRAME = 31, MINI_CY_FRAME = 179;  // Ridgeback's minimap, in the frame's pixels (a tap there opens its map)
+constexpr int COMPASS_X_FRAME = 120, COMPASS_Y_FRAME = 78;  // and its compass (a tap there turns the view back behind the truck)
 
 const char *TOGGLE_NAMES[3] = {"Tilt", "Flip", "Sound"};
 
@@ -467,9 +468,10 @@ void game_task(void *)
                 return fabsf(v) < 0.12f ? 0.f : (v - (v > 0 ? 0.12f : -0.12f)) / 0.88f;
             };
             const float steer = dz(pad.lx), drive = pad.triggers ? pad.rt - pad.lt : -dz(pad.ly);
-            if (steer != 0 || fabsf(drive) > 0.05f || !S.prefs.tilt) {
+            if (steer != 0 || fabsf(drive) > 0.05f) {  // the sticks drive while they are moved (else touch or tilt does)
                 in.x = steer, in.y = drive, in.absolute = true;
             }
+            in.pad = true;
             if (fabsf(pad.rx) > 0.15f || fabsf(pad.ry) > 0.15f) {
                 in.look = true, in.look_x = pad.rx * 0.6f, in.look_y = -pad.ry * 0.8f;
             }
@@ -482,6 +484,12 @@ void game_task(void *)
                 }
                 if (pressed & RB_PAD_SELECT) {
                     in.tap_x = MINI_CX_FRAME, in.tap_y = MINI_CY_FRAME;  // the minimap: the map
+                }
+                if (pressed & RB_PAD_R1) {
+                    in.action = true;  // the tap: the camp's or the field's menu, right a rolled truck, start a trail
+                }
+                if (pressed & RB_PAD_L1) {
+                    in.tap_x = COMPASS_X_FRAME, in.tap_y = COMPASS_Y_FRAME;  // the view back behind the truck
                 }
                 if (pressed & RB_PAD_START) {
                     pause_tap = true;
