@@ -16,7 +16,7 @@ game has the board to itself: a locked 30 frames a second.
 - **Jobs that change the land.** Haul cargo, scout places, winch out trucks
   stuck in the mud, carry supplies until an old cabin opens again. The passes
   open with your reputation and a deed in the region before.
-- **Things to find.** Challenge trails marked by flags (they unlock two more
+- **Things to find.** Challenge trails marked by flags (they unlock four more
   trucks), meteorites that fall at night and glow from afar, crates of paint and
   spares, named places with a line of story for the logbook, and wildlife: deer,
   foxes, boar, jackrabbits, coyotes, goats and hares that bolt as you come.
