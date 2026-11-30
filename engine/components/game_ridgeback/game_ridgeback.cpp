@@ -52,7 +52,7 @@ constexpr int EXX = 46, EXZ = 72;  // the explored map: 20 m cells
 constexpr float EXC = 20;
 constexpr int EXPLORED_BYTES = (EXX * EXZ + 7) / 8;
 constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
-constexpr uint16_t SAVE_VERSION = 8;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen
+constexpr uint16_t SAVE_VERSION = 9;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed
 // How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
 // truck was left or the pin (the ground there may be a hill now): it starts at its camp.
 constexpr uint16_t WORLD_GEN = 18;
@@ -280,6 +280,7 @@ public:
             }
             gen = version >= 8 ? r.get<uint16_t>() : 0;
         }
+        const uint8_t lands = version >= 9 ? r.get<uint8_t>() : 0;  // (before 9: as the first, the way it was built)
         if (gen != WORLD_GEN) {  // (laid out by other rules: from its camp, no pin)
             have_spot = false, pin_on_ = false;
         }
@@ -289,8 +290,9 @@ public:
         ch_found_ = uint16_t(ch_found & 0xFFF), ch_done_ = uint16_t(ch_done & 0xFFF), crates_ = uint16_t(crates), anchors_ = std::min<int>(anchors, 9), meteors_got_ = meteors_got;
         vehicles_ = uint8_t((vehicles | 1) & ((1 << NTRUCKS) - 1));
         vehicle_ = vehicle < NTRUCKS && (vehicles_ >> vehicle & 1) ? vehicle : 0;
-        if (seed != world_.seed()) {
-            world_.build(seed);
+        lands_ = lands;
+        if (seed != world_.seed() || land_rough() != world_.rough()) {
+            world_.build(seed, land_rough());
             scenery_.build(world_);
             index_lines();
         }
@@ -429,6 +431,7 @@ public:
         w.put(pin_.x);
         w.put(pin_.z);
         w.put(WORLD_GEN);
+        w.put(uint8_t(lands_));
         return w.n <= cap ? w.n : 0;
     }
 
@@ -861,6 +864,7 @@ private:
     static constexpr bool prof_detail = true;
     // progress
     int marks_ = 0, lifetime_ = 0, rep_ = 0, livery_ = 0, owned_ = 1, cans_ = 1, camp_ = 0, jobs_done_ = 0;
+    int lands_ = 0;  // new lands crossed to with this garage: each rougher than the last (up to the fourth)
     uint8_t tiers_[NPARTS] = {};           // the parts on the truck driven
     uint8_t stash_[NTRUCKS][NPARTS] = {};  // each truck's own (tiers_ is copied back when it is parked)
     uint64_t found_ = 0;
@@ -897,6 +901,8 @@ private:
     int rattle_tip_ = 0;         // how often the rocks' warning was given (a few times, then the jolt alone)
     float rattle_wait_ = 0, rattle_t_[4] = {};  // until the warning, and each wheel's rattle, may come again
     bool locker_hint_ = false;   // the garage's lockers pointed out, once there are Marks for them
+    bool pennant_hint_ = false;  // what a red pennant means, said the first time one is in sight (none climbed to yet)
+    float pennant_wait_ = 0;     // until the next look for one
     int hit_tip_ = 0;                     // "hit hard" said (twice a session at most)
     float power_base_ = 0;                // the engine's power as fitted (damage takes some of it)
     static constexpr int LOCKER_PRICE = 300;  // (the garage's first lockers: PARTS)
@@ -992,6 +998,7 @@ private:
     // A new expedition: the first land (or a new one, by its seed), everything from the start.
     void new_expedition(uint32_t land = FIRST_LAND)
     {
+        lands_ = 0;
         world_.build(land);
         scenery_.build(world_);
         index_lines();
@@ -1039,8 +1046,10 @@ private:
     // trails, crates, cabins and reputation (so the passes) start over.
     void new_land()
     {
-        const uint32_t land = world_.seed() ^ (uint32_t(jobs_done_ + 7) * 2654435761u) ^ uint32_t(distance_);
-        world_.build(land);
+        lands_ = std::min(lands_ + 1, 200);
+        // (the count mixed in too: two new lands in a row with no job or distance between would cancel back to the first)
+        const uint32_t land = world_.seed() ^ (uint32_t(jobs_done_ + 7) * 2654435761u) ^ uint32_t(distance_) ^ (uint32_t(lands_) * 0x9E3779B9u);
+        world_.build(land, land_rough());
         scenery_.build(world_);
         index_lines();
         found_ = 0;
@@ -1058,9 +1067,19 @@ private:
         camp_ = world_.nearest_camp({0, 0, 30}, 0);
         fuel_ = tank(), condition_ = 1;
         spawn_at_camp(camp_);
-        toast("A new land: %s awaits", region_name(0));
+        if (lands_ <= 3) {
+            toast(lands_ == 1 ? "A new land, rougher going: %s awaits" : "A rougher land yet: %s awaits", region_name(0));
+        } else {
+            toast("A new land: %s awaits", region_name(0));
+        }
         events_ |= EV_SAVE | EV_LEVEL;
         refresh_hud_line();
+    }
+
+    // How rough this land is: the first 0, then rougher by the land crossed to, the fourth on as rough as it gets.
+    float land_rough() const
+    {
+        return std::min(1.f, float(lands_) * 0.34f);
     }
 
     void index_lines()
@@ -1818,6 +1837,32 @@ private:
         cam_.look_at(eye_, near + (far - near) * std::max(v, 0.35f * c));
     }
 
+    // A climb crate's pennant in sight, 35-140 m off and ahead, none of them climbed to yet (once one is, no need to say)
+    bool pennant_seen()
+    {
+        for (int i = 0; i < World::CRATES; ++i) {
+            if (world_.crate_climb(i) && (crates_ >> i & 1)) {
+                return false;
+            }
+        }
+        for (int i = 0; i < World::CRATES; ++i) {
+            const V3 top = world_.crate(i) + V3{0, 3.2f, 0};
+            const float d = flat_dist(top, cam_.pos);
+            if (!world_.crate_climb(i) || top.z >= BAND * float(world_.open_regions) || d < 35 || d > 140 || dot(norm(top - cam_.pos), cam_.fwd) < 0.85f) {
+                continue;
+            }
+            bool clear = true;
+            for (int k = 1; k < 8 && clear; ++k) {
+                const V3 q = cam_.pos + (top - cam_.pos) * (float(k) / 8);
+                clear = world_.ground(q.x, q.z) < q.y - 0.3f;
+            }
+            if (clear) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // ---- what happens as it drives -----------------------------------------------------------------
     void progress(float dt)
     {
@@ -1828,6 +1873,14 @@ private:
             if (camp >= 0 && world_.site(camp).kind == CAMP && flat_dist(world_.site(camp).p, truck_.p) < 30) {  // (a camp's garage: not a cabin's)
                 toast("%d Marks: lockers at the garage, and steep climbs go", LOCKER_PRICE);
                 locker_hint_ = true;
+            }
+        }
+        pennant_wait_ -= dt;
+        if (!pennant_hint_ && !demo_ && !bot_ && pennant_wait_ <= 0) {
+            pennant_wait_ = 0.5f;
+            pennant_hint_ = pennant_seen();
+            if (pennant_hint_) {
+                toast("A red pennant up there: a crate on a climb. Find a way up");
             }
         }
         moment_t_ = std::max(0.f, moment_t_ - dt);
@@ -2103,6 +2156,26 @@ private:
             if (!(crates_ >> i & 1) && world_.crate(i).z < BAND * float(world_.open_regions) &&
                     flat_dist(world_.crate(i), truck_.p) < (world_.crate_climb(i) ? 5.5f : 3.6f)) {  // (up a climb: the lip may stop the truck short)
                 crates_ = uint16_t(crates_ | 1 << i);
+                if (world_.crate_climb(i)) {  // a climber's cache: the next tier of a climbing part (to the second), else twice the Marks
+                    static const int CLIMBING[3] = {P_TYRES, P_SUSPENSION, P_LOCKERS};
+                    int part = -1;
+                    for (const int p : CLIMBING) {
+                        if (tiers_[p] < 2 && (part < 0 || PARTS[p].price[tiers_[p] + 1] < PARTS[part].price[tiers_[part] + 1])) {
+                            part = p;
+                        }
+                    }
+                    if (part >= 0) {
+                        ++tiers_[part];
+                        apply_parts();
+                        toast("A climber's cache! %s fitted", PARTS[part].what[tiers_[part]]);
+                    } else {
+                        const int pay = int(600 * REGION_PAY[region_at(world_.crate(i).z)]);
+                        earn(pay);
+                        toast("A climber's cache! Inside: %d Marks", pay);
+                    }
+                    events_ |= EV_PICKUP | EV_FANFARE | EV_SAVE;
+                    continue;
+                }
                 int got = 0;
                 for (int k = SHOP_LIVERIES; k < NLIVERIES; ++k) {
                     got += int(owned_ >> k & 1);

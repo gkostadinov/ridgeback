@@ -93,7 +93,13 @@ struct TreeSlot {
 
 class World : public VehicleWorld, public WheelFxWorld {
 public:
-    void build(uint32_t seed);
+    // A land from its seed. rough (0..1) grows with each new land the garage crosses to: more mud and rock on
+    // the trails, softer mud, deeper fords (0, the first land, as it always was).
+    void build(uint32_t seed, float rough = 0);
+    float rough() const
+    {
+        return rough_;
+    }
     uint32_t seed() const
     {
         return seed_;
@@ -174,7 +180,8 @@ public:
     uint32_t outer_colour(float x, float z, float h, uint32_t hash) const;
     // Crates hidden off the trails, four a region (paint, spares, Marks inside).
     static constexpr int CRATES = 4 * NREGIONS;
-    // a region's crate up a climb from a trail (tried for one of its later two), a pennant over it seen from afar
+    // a region's crate up a climb from a trail (tried for one of its later two; 5 m up and 14 degrees on the way, or
+    // failing that 4 m and 8.5), a pennant over it seen from afar
     static bool crate_climb_slot(int i)
     {
         return i >= 2 * NREGIONS && (i - 2 * NREGIONS) % 2 == 0;
@@ -268,6 +275,7 @@ private:
     uint32_t ground_colour(float x, float z, V3 n, float y, float hv, Mat m) const;  // the land's own colour there (as a cell has it)
     uint32_t seed_ = 1;
     uint32_t salt_ = 0;
+    float rough_ = 0;
     Landform landforms_[MAX_LANDFORMS];
     V3 path_[64];  // a summit track being laid (make_landforms' scratch)
     int n_landforms_ = 0;

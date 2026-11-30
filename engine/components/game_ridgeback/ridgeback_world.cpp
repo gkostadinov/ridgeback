@@ -336,9 +336,10 @@ void World::index_trails()
     }
 }
 
-void World::build(uint32_t seed)
+void World::build(uint32_t seed, float rough)
 {
     seed_ = seed;
+    rough_ = clampf(rough, 0, 1);
     salt_ = seed == FIRST_LAND ? 0 : (seed * 2654435761u) >> 4 | 1;
     far_h_.assign(size_t((FAR_NX + 1) * (FAR_NZ + 1)), 0);
     far_col_.assign(size_t(FAR_NX * FAR_NZ), 0);
@@ -496,8 +497,8 @@ void World::build(uint32_t seed)
         float score = -1e9f, score_climb = -1e9f;
         const bool climb = crate_climb_slot(i);
         crate_up_[i] = false;
-        float climb_fallback = -1e9f;  // (no climb to be had: the best height over distance, a pennant only for a real one)
-        V3 best_fallback{};
+        float climb_fallback = -1e9f, fallback_dh = 0;  // (no climb to be had: the best height over distance; a pennant if it is
+        V3 best_fallback{};                               // a lesser climb still, 4 m up and 8.5 degrees on the way)
         for (int tries = 0; tries < (climb ? 200 : 40); ++tries) {
             V3 p{rr.range(-HALF_W + 90, HALF_W - 90), 0, float(reg) * BAND + rr.range(40, BAND - 50)};
             if (climb && (tries & 1) && n_trail_ > 0) {  // (half of them up off a trail or a summit's track: where climbs are)
@@ -547,14 +548,15 @@ void World::build(uint32_t seed)
                     score_climb = c, best_climb = p;
                 }
                 if (dist > 30 && dist < 110 && passable && dh / dist > climb_fallback) {
-                    climb_fallback = dh / dist, best_fallback = p;
+                    climb_fallback = dh / dist, best_fallback = p, fallback_dh = dh;
                 }
             }
         }
         if (climb && score_climb > -1e8f) {
             best = best_climb, crate_up_[i] = true;
         } else if (climb && climb_fallback > 0.08f) {
-            best = best_fallback;  // (up something, at least: no pennant)
+            best = best_fallback;  // (up something, at least)
+            crate_up_[i] = fallback_dh > 4 && climb_fallback > 0.15f;
         }
         for (int pass = 0; pass < 3; ++pass) {  // out of any rock it landed in (it would hide inside)
             const int ci = int(floorf(best.x / CELL)), cj = int(floorf(best.z / CELL));
@@ -1415,12 +1417,12 @@ Mat World::material(float x, float z, float ny, float h) const
     }
     // (mud lies where water stands: on the flats and in the hollows, not on a slope; a trail's puddles on less than ~12 degrees)
     if (d < 2.3f) {  // (on a big landform, a summit's track: firm)
-        return soft > 0.66f && ny > 0.978f && vnoise(x / 2.5f, z / 2.5f, 45 + salt_) > 0.3f && landform_h(x, z) < 2 ? SOFT : TRAIL;
+        return soft > 0.66f - 0.07f * rough_ && ny > 0.978f - 0.01f * rough_ && vnoise(x / 2.5f, z / 2.5f, 45 + salt_) > 0.3f - 0.2f * rough_ && landform_h(x, z) < 2 ? SOFT : TRAIL;
     }
     if (ny < 0.8f) {
         return STONE;
     }
-    if (soft > 0.7f && ny > 0.96f) {
+    if (soft > 0.7f - 0.05f * rough_ && ny > 0.96f) {
         return SOFT;
     }
     return GROUND;
@@ -1446,10 +1448,10 @@ bool World::rock_in(int i, int j, Rock *out) const
     const float x = (float(i) + 0.2f + 0.6f * hash2(i, j, 78u + salt_)) * CELL, z = (float(j) + 0.2f + 0.6f * hash2(i, j, 79u + salt_)) * CELL;
     const float d = trail_distance(x, z);
     const int reg = region_at(z);
-    const bool field = vnoise(x / 40, z / 40, 77 + salt_) > 0.68f;
+    const bool field = vnoise(x / 40, z / 40, 77 + salt_) > 0.68f - 0.07f * rough_;
     float chance, r0, r1;
     if (field && d < 3.2f && landform_h(x, z) < 2) {
-        chance = 0.42f, r0 = 0.42f, r1 = 0.75f;  // a rock garden across the trail (not on a summit's climb: its grade is the challenge)
+        chance = 0.42f + 0.16f * rough_, r0 = 0.42f, r1 = 0.75f + 0.25f * rough_;  // a rock garden across the trail (not on a summit's climb: its grade is the challenge)
     } else if (d > 4.5f) {
         chance = field ? 0.18f : reg == DESERT ? 0.045f : 0.025f, r0 = 0.45f, r1 = reg == DESERT ? 1.8f : 1.4f;
     } else {
@@ -1657,7 +1659,7 @@ void World::far_block(int bi, int bj) const
                 const float forest = reg == DESERT ? 0 : smoothstep(0.55f, 0.68f, vnoise(x / 40, z / 40, 31 + salt_));
                 static const uint32_t CANOPY[NREGIONS] = {0x34603A, 0xD08A36, 0x5E8A4A, 0x2E4E3C};
                 col = mixhex(col, CANOPY[reg], forest * 0.8f);
-                col = mixhex(col, palette(reg).stone[0], 0.35f * smoothstep(0.66f, 0.74f, rockiness(x, z)));
+                col = mixhex(col, palette(reg).stone[0], 0.35f * smoothstep(0.66f - 0.07f * rough_, 0.74f - 0.07f * rough_, rockiness(x, z)));
             }
             if (fabsf(x) > HALF_W - 48 || z < 16 || z > WORLD_Z - 16) {
                 col = 0;  // the world's rim: not drawn from afar (the sky's far ridges stand there)
@@ -1772,7 +1774,7 @@ float World::sink_at(float x, float z, uint8_t surface) const
         return 0;
     }
     const float soft = softness(x, z);
-    const float packed = soft < 0.85f && trail_distance(x, z) < 2.6f ? 0.4f : 1.f;  // (a trail's puddles packed by use; a real bog stays a bog)
+    const float packed = soft < 0.85f && trail_distance(x, z) < 2.6f ? 0.4f + 0.3f * rough_ : 1.f;  // (a trail's puddles packed by use; a real bog stays a bog)
     return std::min(0.6f, packed * base * (1 + 2.2f * smoothstep(0.78f, 0.92f, soft)));
 }
 
