@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0
+// The game on the board: Ridgeback's loop (core 1), its title screen, pause,
+// HUD and menus, and the controls (tilt, two thumbs, drags, taps). Saves and
+// settings are written by the caller's task (a flash write needs an internal
+// stack): rb_play hands them over through the callbacks. See README.md.
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    bool tilt, flip, sound;  // the player's switches
+    uint32_t best;           // the best score kept
+} rb_prefs_t;
+
+typedef struct {
+    const uint8_t *save;  // the saved expedition (NVS games/save9), or NULL
+    int save_len;
+    rb_prefs_t prefs;
+    // Called from the game task; copy what you need and return at once.
+    void (*want_save)(const uint8_t *data, int len);
+    void (*want_prefs)(const rb_prefs_t *prefs);
+    void (*want_back)(void);  // the player asked to leave (to Vibe Mode)
+} rb_play_config_t;
+
+esp_err_t rb_play_start(const rb_play_config_t *config);
+
+#ifdef __cplusplus
+}
+#endif

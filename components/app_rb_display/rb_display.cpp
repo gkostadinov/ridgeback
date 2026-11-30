@@ -10,6 +10,7 @@
 // panel stays at rotation 0, so the write always runs down the rows, as the
 // scan does. That caps the glass at 30 frames a second (every other refresh).
 #include "rb_display.h"
+#include "rb_overlay.h"
 
 #include <string.h>
 
@@ -109,18 +110,57 @@ inline uint16_t dim(uint16_t c)  // a scanline row's pixel
     return uint16_t(r << 11 | g << 5 | b);
 }
 
+inline uint16_t swap1(uint16_t c)
+{
+    return uint16_t((c << 8) | (c >> 8));
+}
+inline uint16_t blend(uint16_t a, uint16_t b, int k)  // k 0..32: a to b
+{
+    const uint32_t x = (a | uint32_t(a) << 16) & 0x07E0F81Fu, y = (b | uint32_t(b) << 16) & 0x07E0F81Fu;
+    const uint32_t r = ((x * uint32_t(32 - k) + y * uint32_t(k)) >> 5) & 0x07E0F81Fu;
+    return uint16_t(r | r >> 16);
+}
+
+// One panel row from a frame row: doubled, dimmed on odd rows (scanlines), and
+// the HUD layer's row over it where it has anything.
+void panel_row(uint16_t *out, const uint16_t *s, int py, const rb_overlay_t *o)
+{
+    const bool odd = py & 1;
+    if (!o || !o->used[py]) {  // the usual row: two pixels a write
+        auto *d = reinterpret_cast<uint32_t *>(out);
+        if (odd) {
+            for (int x = 0; x < RB_FRAME_W; ++x) {
+                d[x] = swap_pair(dim(s[x]));
+            }
+        } else {
+            for (int x = 0; x < RB_FRAME_W; ++x) {
+                d[x] = swap_pair(s[x]);
+            }
+        }
+        return;
+    }
+    const uint16_t *oc = o->color + size_t(py) * PW;
+    const uint8_t *oa = o->alpha + size_t(py) * PW;
+    for (int x = 0; x < PW; ++x) {
+        uint16_t c = s[x >> 1];
+        if (odd) {
+            c = dim(c);
+        }
+        const int a = oa[x];
+        if (a) {
+            c = a >= 250 ? oc[x] : blend(c, oc[x], (a + 4) >> 3);
+        }
+        out[x] = swap1(c);
+    }
+}
+
 // ROWS frame rows from row r, doubled both ways into a chunk (2 x ROWS panel rows).
-void double_rows(uint8_t *dst, const uint16_t *src, int r, int rows)
+void double_rows(uint8_t *dst, const uint16_t *src, int r, int rows, const rb_overlay_t *o)
 {
     for (int k = 0; k < rows; ++k) {
         const uint16_t *s = src + size_t(r + k) * RB_FRAME_W;
-        auto *even = reinterpret_cast<uint32_t *>(dst + size_t(2 * k) * PW * 2);
-        auto *odd = reinterpret_cast<uint32_t *>(dst + size_t(2 * k + 1) * PW * 2);
-        for (int x = 0; x < RB_FRAME_W; ++x) {
-            const uint16_t c = s[x];
-            even[x] = swap_pair(c);
-            odd[x] = swap_pair(dim(c));
-        }
+        panel_row(reinterpret_cast<uint16_t *>(dst + size_t(2 * k) * PW * 2), s, 2 * (r + k), o);
+        panel_row(reinterpret_cast<uint16_t *>(dst + size_t(2 * k + 1) * PW * 2), s, 2 * (r + k) + 1, o);
     }
 }
 
@@ -153,6 +193,7 @@ void sender(void *)
         xSemaphoreTake(D.job, portMAX_DELAY);
         xSemaphoreTake(D.link, portMAX_DELAY);  // a panel command being sent finishes first
         follow_scan();
+        const rb_overlay_t *overlay = rb_overlay_front();  // the HUD layer for this whole frame
         const int64_t began = esp_timer_get_time();
         int inflight = 0, b = 0;
         for (int r = 0; r < RB_FRAME_H; r += ROWS) {
@@ -161,7 +202,7 @@ void sender(void *)
                 --inflight;
             }
             const int rows = std::min(ROWS, RB_FRAME_H - r);
-            double_rows(D.dma[b], D.src, r, rows);
+            double_rows(D.dma[b], D.src, r, rows, overlay);
             if (esp_lcd_panel_draw_bitmap(D.panel, 0, 2 * r, PW, 2 * (r + rows), D.dma[b]) == ESP_OK) {
                 ++inflight;
             }
@@ -196,11 +237,12 @@ esp_err_t shot_begin(const esp_iris_media_desc_t *, esp_iris_media_desc_t *actua
     if (!D.capture || !f) {
         return ESP_ERR_NO_MEM;
     }
+    const rb_overlay_t *o = rb_overlay_front();
     for (int y = 0; y < PH; ++y) {
-        const uint16_t *s = f + size_t(y >> 1) * RB_FRAME_W;
         uint16_t *d = D.capture + size_t(y) * PW;
+        panel_row(d, f + size_t(y >> 1) * RB_FRAME_W, y, o);
         for (int x = 0; x < PW; ++x) {
-            d[x] = (y & 1) ? dim(s[x >> 1]) : s[x >> 1];
+            d[x] = swap1(d[x]);  // (the panel's byte order back to native)
         }
     }
     D.capture_ready = true;

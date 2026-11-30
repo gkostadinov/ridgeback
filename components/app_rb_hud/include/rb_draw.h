@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+// Drawing on the HUD layer: filled and rounded rectangles, circles, text in
+// the baked Inter font (UTF-8; ASCII and a few marks). Colours are 0xRRGGBB;
+// alpha 0..255. Coordinates are panel pixels.
+#pragma once
+
+#include <stdint.h>
+
+#include "rb_overlay.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum { RB_TEXT_13, RB_TEXT_16, RB_TEXT_20, RB_TEXT_28, RB_TEXT_44, RB_TEXT_SIZES } rb_text_size_t;
+typedef enum { RB_ALIGN_LEFT, RB_ALIGN_CENTER, RB_ALIGN_RIGHT } rb_align_t;
+
+void rb_fill_round(rb_overlay_t *o, int x, int y, int w, int h, int r, uint32_t rgb, int alpha);
+void rb_fill_circle(rb_overlay_t *o, int cx, int cy, int r, uint32_t rgb, int alpha);
+// Text in the box x..x+w (aligned there), top at y. Returns the lines drawn
+// (wrap: break at spaces to fit w, at most max_lines; the last is cut with an
+// ellipsis).
+int rb_text(rb_overlay_t *o, rb_text_size_t size, int x, int y, int w, rb_align_t align, uint32_t rgb, int alpha, int wrap,
+            int max_lines, const char *utf8);
+int rb_text_width(rb_text_size_t size, const char *utf8);
+int rb_text_height(rb_text_size_t size);
+
+#ifdef __cplusplus
+}
+#endif
