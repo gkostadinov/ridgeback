@@ -381,7 +381,7 @@ struct Animal {
     V3 p{0, 0, 0};
     float yaw = 0, speed = 0, phase = 0, flee = 0, turn_wait = 0;
     uint8_t kind = 0;
-    bool on = false;
+    bool on = false, hinted = false;  // (hinted: the player told it can be photographed)
 };
 constexpr int MAX_ANIMALS = 6;
 const char *species_name(int k);  // "a red deer"
