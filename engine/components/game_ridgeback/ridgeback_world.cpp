@@ -777,7 +777,9 @@ void World::make_landforms()
                     }  // (a peak keeps its breadth: taller is steeper, and it finds room)
                 }
                 const float shrink = tries < (k == 0 ? 110 : 60) ? 1.f : tries < (k == 0 ? 140 : 110) ? 0.82f : 0.68f;  // no room: a smaller one (a landmark tries longer)
-                f.r *= shrink, f.len *= shrink, f.h *= kind == 1 ? 0.5f + 0.5f * shrink : shrink;  // (a hill or a peak keeps its slope)
+                // (a hill or a peak keeps its slope; a landmark peak keeps most of its height, steeper: the land's crown
+                // whatever room it finds, its track a spiral at a steady grade all the same)
+                f.r *= shrink, f.len *= shrink, f.h *= kind == 1 ? 0.5f + 0.5f * shrink : k == 0 && kind == 2 ? std::max(shrink, 0.92f) : shrink;
                 f.x = lr.range(-HALF_W + 120, HALF_W - 120), f.z = z0 + lr.range(75, BAND - 75);
                 if (k == 0) {  // (a landmark well inside its region: clear of the ridges and gates between)
                     const float reach = (kind == 2 ? 0.85f : 0.7f) * std::max(f.r, f.len) + 20;
