@@ -18,6 +18,7 @@
 #include "rb_display.h"
 #include "rb_input.h"
 #include "rb_net.h"
+#include "rb_pad.h"
 #include "rb_play.h"
 
 static const char *TAG = "ridgeback";
@@ -135,6 +136,7 @@ void app_main(void)
     /* Recovery must remain reachable even when the panel cannot start. */
     iris_ota_support_start();
     rb_net_start();
+    rb_pad_start();  // Bluetooth LE: a game controller, when one is near
     if (rb_display_start() != ESP_OK) {
         ESP_LOGE(TAG, "no panel; Recovery remains active");
         return;

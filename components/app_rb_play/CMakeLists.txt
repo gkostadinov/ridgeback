@@ -1,4 +1,4 @@
 idf_component_register(SRCS "rb_play.cpp"
     INCLUDE_DIRS "include"
     LDFRAGMENTS "linker.lf"
-    PRIV_REQUIRES game_ridgeback games_engine app_rb_display app_rb_hud app_rb_input app_rb_audio esp_timer log)
+    PRIV_REQUIRES game_ridgeback games_engine app_rb_display app_rb_hud app_rb_input app_rb_audio app_rb_pad esp_timer log)

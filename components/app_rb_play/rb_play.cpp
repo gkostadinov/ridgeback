@@ -22,6 +22,7 @@
 #include "rb_display.h"
 #include "rb_draw.h"
 #include "rb_input.h"
+#include "rb_pad.h"
 
 namespace {
 const char *TAG = "rb_play";
@@ -44,6 +45,7 @@ constexpr int64_t TAP_US = 260000;     // a tap: up within this, moved under TAP
 constexpr int TAP_MOVE = 18;
 constexpr float COUNTDOWN = 1.8f;      // the getting-ready count, s (the tilt levels as the board is held)
 constexpr uint8_t DEFAULT_IMU_MAP = 8; // Glimdock's mapping of the IMU's axes to the screen's (NVS mshell/imumap)
+constexpr int MINI_CX_FRAME = 31, MINI_CY_FRAME = 179;  // Ridgeback's minimap, in the frame's pixels (a tap there opens its map)
 
 const char *TOGGLE_NAMES[3] = {"Tilt", "Flip", "Sound"};
 
@@ -76,6 +78,9 @@ struct {
     games::Hud hud;
     games::Menu menu;
     int64_t toast_until = 0;
+    uint32_t pad_prev = 0;   // the controller's buttons last frame
+    int menu_sel = 0;        // the menu row a controller has picked out
+    bool pad_on = false;
     uint32_t toast_seq = 0;
     uint8_t save_buf[2048];
 } S;
@@ -165,6 +170,9 @@ void draw_menu(rb_overlay_t *o, const games::Menu &m)
         }
         const int y = ROW_Y0 + i * (ROW_H + ROW_GAP);
         const int alpha = m.enabled[i] ? 255 : 110;
+        if (S.pad_on && i == S.menu_sel) {  // a controller's pick: a ring round it
+            rb_fill_round(o, ROW_X - 3, y - 3, ROW_W + 6, ROW_H + 6, 14, GLOW, 255);
+        }
         rb_fill_round(o, ROW_X, y, ROW_W, ROW_H, 12, ROW_BG, 240);
         const int note_w = m.note[i][0] ? std::min(140, rb_text_width(RB_TEXT_13, m.note[i]) + 4) : 0;
         rb_text(o, RB_TEXT_16, ROW_X + 14, y + 8, ROW_W - 28 - note_w - 8, RB_ALIGN_LEFT, TEXT, alpha, 0, 1, m.row[i]);
@@ -238,7 +246,7 @@ bool update_hud(int64_t now)
              int(h.meter * 60), int(h.meter2 * 60), h.meter_color != 0xFF6A3A, h.line, int(h.toast[0] && now < S.toast_until), h.toast,
              h.button[0].on, h.button[1].on, h.button[2].on, h.button[3].on, h.button[0].label, h.button[1].label, h.button[2].label,
              h.button[3].label, unsigned(m.seq), int(m.open), unsigned(S.prefs.best), S.prefs.tilt, S.prefs.flip, S.prefs.sound,
-             unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color));
+             unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000);
     if (!strcmp(key, S.drawn)) {
         return false;
     }
@@ -446,6 +454,44 @@ void game_task(void *)
         // a tap on the menu card, the title screen or the pause card (by where the finger went down)
         const int tx = S.f[0].sx, ty = S.f[0].sy;
         games::Input in = read_controls(touch, now, &pause_tap, &title_tap);
+        // a Bluetooth controller: sticks and triggers drive, buttons press the HUD's, d-pad and buttons work the menus
+        rb_pad_t pad;
+        rb_pad_read(&pad);
+        S.pad_on = pad.connected;
+        const uint32_t pressed = pad.connected ? pad.buttons & ~S.pad_prev : 0;
+        S.pad_prev = pad.connected ? pad.buttons : 0;
+        if (pad.connected) {
+            auto dz = [](float v) {
+                return fabsf(v) < 0.12f ? 0.f : (v - (v > 0 ? 0.12f : -0.12f)) / 0.88f;
+            };
+            const float steer = dz(pad.lx), drive = pad.triggers ? pad.rt - pad.lt : -dz(pad.ly);
+            if (steer != 0 || fabsf(drive) > 0.05f || !S.prefs.tilt) {
+                in.x = steer, in.y = drive, in.absolute = true;
+            }
+            if (fabsf(pad.rx) > 0.15f || fabsf(pad.ry) > 0.15f) {
+                in.look = true, in.look_x = pad.rx * 0.6f, in.look_y = -pad.ry * 0.8f;
+            }
+            static const uint32_t FACE[4] = {RB_PAD_B1, RB_PAD_B2, RB_PAD_B3, RB_PAD_B4};
+            if (S.mode == Mode::Play && !S.menu.open) {
+                for (int b = 0; b < 4; ++b) {
+                    if (pressed & FACE[b]) {
+                        in.button = b;
+                    }
+                }
+                if (pressed & RB_PAD_SELECT) {
+                    in.tap_x = MINI_CX_FRAME, in.tap_y = MINI_CY_FRAME;  // the minimap: the map
+                }
+                if (pressed & RB_PAD_START) {
+                    pause_tap = true;
+                }
+            } else if (S.mode == Mode::Title && (pressed & (RB_PAD_START | RB_PAD_B1))) {
+                start_play(true);
+            } else if (S.mode == Mode::Paused && (pressed & (RB_PAD_START | RB_PAD_B1))) {
+                start_play(false);
+            } else if (S.mode == Mode::Paused && (pressed & RB_PAD_B2)) {
+                start_title();
+            }
+        }
         bool left = false, right = false;
         if (rb_input_buttons(&left, &right)) {  // the Interaction module: pedals (the game asks for them)
             in.module = true, in.module_left = left, in.module_right = right;
@@ -482,11 +528,34 @@ void game_task(void *)
                 keep_save();
                 break;
             }
-            if (S.menu.open) {  // the card takes the taps
+            if (S.menu.open) {  // the card takes the taps (and a controller's d-pad and buttons)
                 in = games::Input{};
                 in.choice = tapped ? menu_choice(tx, ty) : -1;
-                if (in.choice == -1 && tapped) {
-                    in.choice = -1;
+                if (pad.connected) {
+                    int rows[games::MENU_ROWS], n = 0;
+                    for (int i = 0; i < games::MENU_ROWS; ++i) {
+                        if (S.menu.row[i][0] && S.menu.enabled[i]) {
+                            rows[n++] = i;
+                        }
+                    }
+                    int at = 0;
+                    while (at < n && rows[at] != S.menu_sel) {
+                        ++at;
+                    }
+                    if (at >= n) {
+                        at = 0;
+                    }
+                    if (pressed & RB_PAD_DOWN) {
+                        at = n ? (at + 1) % n : 0;
+                    } else if (pressed & RB_PAD_UP) {
+                        at = n ? (at + n - 1) % n : 0;
+                    }
+                    S.menu_sel = n ? rows[at] : 0;
+                    if ((pressed & RB_PAD_B1) && n) {
+                        in.choice = S.menu_sel;
+                    } else if (pressed & (RB_PAD_B2 | RB_PAD_START)) {
+                        in.choice = -2;
+                    }
                 }
             }
             S.game->step(dt, in);
