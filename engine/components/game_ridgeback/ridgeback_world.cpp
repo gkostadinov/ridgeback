@@ -508,7 +508,14 @@ void World::build(uint32_t seed)
             if (near_site < 45 || trail_distance(p.x, p.z) < 18 || water(p.x, p.z, &level) || crowded) {
                 continue;
             }
-            const float sc = rockiness(p.x, p.z) + vnoise(p.x / 40, p.z / 40, 31 + salt_) + rr.f() * 0.3f;  // a rock field or a wood
+            float sc = rockiness(p.x, p.z) + vnoise(p.x / 40, p.z / 40, 31 + salt_) + rr.f() * 0.3f;  // a rock field or a wood
+            if (i >= 2 * NREGIONS && (i - 2 * NREGIONS) % 2 == 0) {  // (one a region up on a rocky rise: seen from below, a climb to get to)
+                float ring = 0;
+                for (int k = 0; k < 6; ++k) {
+                    ring += height_fn(p.x + 30 * cosf(float(k) * TAU / 6), p.z + 30 * sinf(float(k) * TAU / 6)) / 6;
+                }
+                sc = rockiness(p.x, p.z) + 0.08f * std::clamp(height_fn(p.x, p.z) - ring, 0.f, 14.f) + rr.f() * 0.2f;
+            }
             if (sc > score) {
                 score = sc, best = p;
             }
