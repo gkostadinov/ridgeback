@@ -312,10 +312,11 @@ void World::index_trails()
     }
     int sum = 0;
     for (int b = 0; b < BX * BZ; ++b) {
-        bucket_first_[b] = uint16_t(std::min(sum, int(MAX_TRAIL * 2)));
+        bucket_first_[b] = uint16_t(sum);
         sum += counts[size_t(b)];
     }
-    bucket_first_[BX * BZ] = uint16_t(std::min(sum, int(MAX_TRAIL * 2)));
+    bucket_first_[BX * BZ] = uint16_t(sum);
+    bucket_items_.assign(size_t(sum), 0);
     std::vector<uint16_t> fill(bucket_first_, bucket_first_ + BX * BZ);
     for (int i = 0; i < n_trail_; ++i) {
         each(i, [&](int b) {

@@ -39,7 +39,7 @@ struct Site {
     uint8_t kind, region;
     uint8_t name;  // index into the name list
 };
-constexpr int MAX_SITES = 48, MAX_TRAIL = 1400;
+constexpr int MAX_SITES = 48, MAX_TRAIL = 2400;
 constexpr uint32_t FIRST_LAND = 0x2B1D9E5u;  // the first expedition's land (the title screen's too): its ground, places and names never change
 // Challenge trails: routes through hard ground marked by flag posts, from a
 // trailhead (flag 0) to a finish (the last flag); three a region.
@@ -262,7 +262,7 @@ private:
     static constexpr float BUCKET = 32;
     static constexpr int BX = int(2 * HALF_W / BUCKET) + 2, BZ = int(WORLD_Z / BUCKET) + 2;
     uint16_t bucket_first_[BX * BZ + 1];
-    uint16_t bucket_items_[MAX_TRAIL * 2];
+    std::vector<uint16_t> bucket_items_;  // (as many as the trails need: a segment lies in several buckets)
     CellCache<CellInfo> cells_;
     CellCache<TreeSlot, 32> trees_;
     void add_trail(V3 a, V3 b, uint32_t seed, bool wiggle = true);
