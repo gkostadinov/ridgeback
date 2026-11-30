@@ -38,7 +38,7 @@ const PartInfo PARTS[NPARTS] = {
     {"Armour", 4, {0, 300, 850, 2000}, {"None", "Skid plate", "Sliders", "Full armour"}},
     {"Rack", 4, {0, 250, 700, 1600}, {"1 crate", "Rack, 2 crates", "3 crates", "4 crates"}},
 };
-const int REP_GATE[NREGIONS] = {0, 120, 400, 900};  // reputation that opens each region (with a deed in the one before: region_done)
+const int REP_GATE[NREGIONS] = {0, 120, 400, 750};  // reputation that opens each region (with a deed in the one before: region_done)
 const float REGION_PAY[NREGIONS] = {1, 1.3f, 1.6f, 1.95f};
 const int LIVERY_PRICE = 150;
 const char *const SURFACE_NAMES[NMATS][NREGIONS] = {
@@ -316,6 +316,9 @@ public:
                 truck_.step(STEP, world_);
             }
             truck_.v = truck_.w = {0, 0, 0};
+            for (VehicleWheel &wh : truck_.wheel) {  // (left in a bog: still dug in)
+                wh.sink = wh.contact ? 0.8f * world_.sink_at(wh.cp.x, wh.cp.z, wh.surface) : 0.f;
+            }
             eye_set_ = false;
             region_ = last_region_ = region_at(truck_.p.z);
             chase(1, Input{});
@@ -1196,6 +1199,11 @@ private:
         s.far_hills = mixc(c3(mixp(a.far_hills, b.far_hills)), c3(0x283252), night * 0.85f);
         s.near_hills = mixc(c3(mixp(a.near_hills, b.near_hills)), c3(0x1E2640), night * 0.85f);
         s.cloud = mixc(mixc(c3(mixp(a.cloud, b.cloud)), c3(0xB8BEC6), overcast * 0.5f), c3(0x3A4462), night);
+        if (vista_cam_ > 0.01f) {  // the view: the haze thinner, the far ridges deeper (layers, not one pale band)
+            l.fog1 *= 1 + 0.3f * vista_cam_;
+            s.near_hills = mixc(s.near_hills, s.near_hills * 0.62f, 0.8f * vista_cam_);
+            s.far_hills = mixc(s.far_hills, s.far_hills * 0.8f, 0.7f * vista_cam_);
+        }
         const float snow = (B.a == SNOW ? 1 - B.k : 0) + (B.b == SNOW ? B.k : 0);
         const float desert = (B.a == DESERT ? 1 - B.k : 0) + (B.b == DESERT ? B.k : 0);
         s.snow_caps = snow;
@@ -1404,7 +1412,7 @@ private:
         crawl_ += ((low_ && fabsf(truck_.speed()) < 3.5f ? 1.f : 0.f) - crawl_) * std::min(1.f, dt * 2);
         // the view: stopped up high (or just on a summit), the camera draws back and up and looks out to the
         // horizon; any pedal, steer or drag brings it back
-        const bool still = fabsf(truck_.speed()) < 0.8f && fabsf(in.y) < 0.1f && fabsf(in.x) < 0.15f && !in.look && truck_.by.y > 0.7f;
+        const bool still = fabsf(truck_.speed()) < 0.8f && fabsf(in.y) < 0.1f && fabsf(in.x) < 0.15f && truck_.by.y > 0.7f;  // (a drag turns the view)
         rest_t_ = still ? rest_t_ + dt : 0.f;
         if ((high_wait_ -= dt) <= 0) {  // how far it stands above the land round it (now and then)
             high_wait_ = 0.5f;
@@ -1414,7 +1422,14 @@ private:
             }
             high_ = truck_.p.y - around / 8;
         }
-        const bool view = still && (summit_view_ > 0 || (rest_t_ > 1.5f && high_ > 9));
+        bool lookout = false;  // at a summit's top or an overlook
+        for (int i = 0; i < world_.landform_count() && !lookout; ++i) {
+            lookout = flat_dist(world_.summit(i), truck_.p) < 22;
+        }
+        for (int s = 0; s < world_.site_count() && !lookout; ++s) {
+            lookout = (world_.site(s).kind == OVERLOOK || world_.site(s).kind == TOWER) && flat_dist(world_.site(s).p, truck_.p) < 20;
+        }
+        const bool view = still && (summit_view_ > 0 || (lookout && rest_t_ > 1.2f) || (rest_t_ > 3 && high_ > 12));
         summit_view_ = std::max(0.f, summit_view_ - dt);
         vista_cam_ += ((view ? 1.f : 0.f) - vista_cam_) * std::min(1.f, dt * (view ? 0.8f : 3.f));
         const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 6.f * vista_cam_,
@@ -1556,7 +1571,7 @@ private:
                 } else {
                     const int pay = int(150 * REGION_PAY[site.region]);  // (finding pays: as much as a short job)
                     earn(pay);
-                    rep_ += 2;
+                    rep_ += 5;
                     events_ |= EV_PICKUP | EV_DISCOVER;
                     if (site.kind == TOWER || site.kind == OVERLOOK) {
                         reveal(site.p, 200);  // from up there you see far
@@ -1612,7 +1627,7 @@ private:
                 summits_ = uint16_t(summits_ | 1 << i);
                 const int pay = int(260 * REGION_PAY[world_.landform(i).region]);
                 earn(pay);
-                rep_ += 8;
+                rep_ += 20;
                 reveal(top, 320);
                 toast("%s: the summit! +%d Marks, the land below mapped", world_.summit_name(i), pay);
                 summit_view_ = 8;
@@ -2995,6 +3010,9 @@ private:
                 if (camp >= 0) {
                     const int cost = int(80 + 0.2f * flat_dist(world_.site(camp).p, truck_.p));
                     spend(cost);
+                    if (job_.kind == J_DELIVER && job_.value > 0.5f) {
+                        job_.value *= 0.5f;  // (the cargo rode on the tow truck: half pay, if it is delivered that way)
+                    }
                     camp_ = camp;
                     if (fuel_ < 5) {
                         fuel_ = 5;
@@ -3075,11 +3093,11 @@ private:
     {
         snprintf(toast_, sizeof(toast_), "%s", text);
         ++toast_seq_;
-        toast_left_ = 2.4f;
+        toast_left_ = 2.f + 0.035f * float(strlen(text));  // (as long as it takes to read: 2.5 s to 5 s)
     }
     void toasts(float dt)
     {
-        if ((toast_left_ -= dt * (1 + 0.4f * float(n_queued_))) <= 0 && n_queued_ > 0) {  // a queue moves faster: none waits long
+        if ((toast_left_ -= dt * (1 + 0.25f * float(n_queued_))) <= 0 && n_queued_ > 0) {  // a queue moves a little faster: none waits long
             show_toast(queued_[0]);
             for (int i = 1; i < n_queued_; ++i) {
                 snprintf(queued_[i - 1], sizeof(queued_[0]), "%s", queued_[i]);
