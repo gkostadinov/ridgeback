@@ -15,6 +15,7 @@
 #include "iris_ota_support.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "rb_audio.h"
 #include "rb_display.h"
 #include "rb_input.h"
 #include "rb_net.h"
@@ -135,8 +136,22 @@ void app_main(void)
     }
     /* Recovery must remain reachable even when the panel cannot start. */
     iris_ota_support_start();
+    // The speaker first: its DMA and task need internal RAM, which the radios and the panel take a lot of.
+    int volume = 30;  // Glimdock's sound volume (its "display" settings), as it plays the games
+    nvs_handle_t h;
+    if (nvs_open("display", NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v;
+        if (nvs_get_u8(h, "volume", &v) == ESP_OK) {
+            volume = v > 100 ? 100 : v;
+        }
+        nvs_close(h);
+    }
+    rb_audio_start(volume);
+    const size_t ram0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     rb_net_start();
+    const size_t ram1 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     rb_pad_start();  // Bluetooth LE: a game controller, when one is near
+    const size_t ram2 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     if (rb_display_start() != ESP_OK) {
         ESP_LOGE(TAG, "no panel; Recovery remains active");
         return;
@@ -144,19 +159,13 @@ void app_main(void)
     if (rb_input_start() != ESP_OK) {
         ESP_LOGW(TAG, "no input");
     }
+    ESP_LOGI(TAG, "internal RAM free: %u after the speaker, %u after the network, %u after Bluetooth, %u after the panel", (unsigned)ram0,
+             (unsigned)ram1, (unsigned)ram2, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     M.save = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
     M.loaded = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
     rb_play_config_t play = {0};
     load_saved(&play.prefs);
-    play.volume = 30;  // Glimdock's sound volume (its "display" settings), as it plays the games
-    nvs_handle_t h;
-    if (nvs_open("display", NVS_READONLY, &h) == ESP_OK) {
-        uint8_t v;
-        if (nvs_get_u8(h, "volume", &v) == ESP_OK) {
-            play.volume = v > 100 ? 100 : v;
-        }
-        nvs_close(h);
-    }
+    play.volume = volume;
     play.save = M.loaded_len > 0 ? M.loaded : NULL;
     play.save_len = M.loaded_len;
     play.want_save = want_save;
@@ -174,7 +183,8 @@ void app_main(void)
     }
     vTaskDelay(pdMS_TO_TICKS(1500));
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_iris_mark_healthy());
-    ESP_LOGI(TAG, "running, network %s: healthy", rb_net_up() ? "up" : "down");
+    ESP_LOGI(TAG, "running, network %s: healthy; internal RAM free %u (least %u)", rb_net_up() ? "up" : "down",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     for (;;) {  // app_main's internal stack: everything that writes flash
         uint32_t asks = 0;
         xTaskNotifyWait(0, UINT32_MAX, &asks, portMAX_DELAY);

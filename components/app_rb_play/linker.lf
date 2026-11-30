@@ -1,5 +1,6 @@
 # The engine's hottest code in internal RAM (IRAM): the polygon, span and line
-# fillers, the camera's projection and clipping, the terrain cells and the sky.
+# fillers, the camera's projection and clipping, the terrain cells, the sky and
+# the sound mixer's sample loop (the audio task's, on the other core).
 # Code otherwise runs from PSRAM through a 16 KB instruction cache, and per-call
 # cost, not pixels, bounds the drawing.
 [mapping:games_engine_iram]
@@ -9,3 +10,4 @@ entries:
     games_3d (noflash)
     games_terrain (noflash)
     games_sky (noflash)
+    games_audio (noflash)

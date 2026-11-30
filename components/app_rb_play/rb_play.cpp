@@ -70,6 +70,7 @@ struct {
     bool level_now = true;
     // touch
     Finger f[2];
+    int tap_sx = -1, tap_sy = -1;  // the last tap: where its finger went down (panel pixels)
     int prev_n = 0;
     float look_x = 0, look_y = 0;
     bool looking = false;
@@ -199,7 +200,7 @@ void draw_title(rb_overlay_t *o)
     rb_text(o, RB_TEXT_13, 70, 146, PW - 140, RB_ALIGN_CENTER, TEXT2, 255, 1, 2,
             "Haul cargo through four wild regions, find what's out there, kit out the truck.");
     char s[40];
-    snprintf(s, sizeof(s), "Best  %u", unsigned(S.prefs.best));
+    snprintf(s, sizeof(s), "Earned  %u Marks", unsigned(S.prefs.best));
     rb_text(o, RB_TEXT_16, 0, 196, PW, RB_ALIGN_CENTER, TEXT, 255, 0, 1, s);
     const bool v[3] = {S.prefs.tilt, S.prefs.flip, S.prefs.sound};
     for (int i = 0; i < 3; ++i) {
@@ -339,6 +340,7 @@ games::Input read_controls(const rb_touch_t &t, int64_t now, bool *pause_tap, in
             in.button = f.button;
         } else if (tap) {
             in.tap_x = f.sx / 2, in.tap_y = f.sy / 2;  // in the frame's pixels
+            S.tap_sx = f.sx, S.tap_sy = f.sy;          // (the panel's: the cards hit-test where this finger went down)
             if (S.mode == Mode::Title) {
                 *title_tap = 0;
             } else if ((f.sx - PAUSE_X) * (f.sx - PAUSE_X) + (f.sy - PAUSE_Y) * (f.sy - PAUSE_Y) < (PAUSE_R + 8) * (PAUSE_R + 8)) {
@@ -451,9 +453,9 @@ void game_task(void *)
         read_tilt(motion);
         bool pause_tap = false;
         int title_tap = -1;
-        // a tap on the menu card, the title screen or the pause card (by where the finger went down)
-        const int tx = S.f[0].sx, ty = S.f[0].sy;
         games::Input in = read_controls(touch, now, &pause_tap, &title_tap);
+        // a tap on the menu card, the title screen or the pause card: where the lifted finger went down
+        const int tx = S.tap_sx, ty = S.tap_sy;
         // a Bluetooth controller: sticks and triggers drive, buttons press the HUD's, d-pad and buttons work the menus
         rb_pad_t pad;
         rb_pad_read(&pad);
@@ -575,17 +577,18 @@ void game_task(void *)
         const games::Menu *m = S.game->menu();
         S.menu = m ? *m : games::Menu{};
         const uint32_t ev = S.game->take_events();
-        if (S.prefs.sound && S.mode == Mode::Play) {  // one sound a frame, the weightiest; the engine's hum under them
+        if (S.prefs.sound && S.mode == Mode::Play) {  // two sounds a frame (the mixer's two voices), the weightiest first
             static const struct {
                 uint32_t bit;
                 rb_sound_t sound;
-            } ORDER[] = {{games::EV_OVER, RB_SOUND_OVER}, {games::EV_HIT, RB_SOUND_HIT}, {games::EV_LEVEL, RB_SOUND_LEVEL},
-                         {games::EV_POWER, RB_SOUND_POWER}, {games::EV_PICKUP, RB_SOUND_PICKUP}, {games::EV_SPLASH, RB_SOUND_SPLASH},
-                         {games::EV_WARN, RB_SOUND_WARN}};
+            } ORDER[] = {{games::EV_OVER, RB_SOUND_OVER},   {games::EV_HIT, RB_SOUND_HIT},       {games::EV_LEVEL, RB_SOUND_LEVEL},
+                         {games::EV_THUD, RB_SOUND_THUD},   {games::EV_CLUNK, RB_SOUND_CLUNK},   {games::EV_POWER, RB_SOUND_POWER},
+                         {games::EV_PICKUP, RB_SOUND_PICKUP}, {games::EV_SPLASH, RB_SOUND_SPLASH}, {games::EV_WARN, RB_SOUND_WARN}};
+            int played = 0;
             for (const auto &o : ORDER) {
-                if (ev & o.bit) {
+                if ((ev & o.bit) && played < 2) {
                     rb_audio_effect(o.sound);
-                    break;
+                    ++played;
                 }
             }
         }
@@ -598,14 +601,21 @@ void game_task(void *)
             if (S.hud.engine >= 0 && !S.menu.open) {
                 rb_audio_engine(S.hud.engine, S.hud.engine_load, S.hud.engine_whine, S.hud.engine_slip);
             }
-            if (!S.menu.open && S.hud.ambient_wind + S.hud.ambient_rain + S.hud.ambient_birds + S.hud.ambient_crickets > 0) {
-                rb_audio_ambient(S.hud.ambient_wind, S.hud.ambient_rain, S.hud.ambient_birds, S.hud.ambient_crickets);
+            if (S.hud.ambient_wind + S.hud.ambient_rain + S.hud.ambient_birds + S.hud.ambient_crickets > 0) {  // the land goes on under a card, softer
+                const float k = S.menu.open ? 0.6f : 1.f;
+                rb_audio_ambient(S.hud.ambient_wind * k, S.hud.ambient_rain * k, S.hud.ambient_birds * k, S.hud.ambient_crickets * k);
+            }
+            if (S.hud.music || S.hud.crunch > 0 || S.hud.wade > 0 || S.hud.reel > 0 || S.hud.strain > 0) {  // round the truck, and the music (on under a card)
+                const bool still = S.menu.open;
+                rb_audio_world(still ? 0 : S.hud.crunch, S.hud.ground, still ? 0 : S.hud.wade, still ? 0 : S.hud.reel, still ? 0 : S.hud.strain,
+                               S.hud.music, S.hud.key);
             }
         }
         if ((ev & games::EV_SAVE) && S.mode != Mode::Title) {
             keep_save();
-            if (S.hud.score > 0 && uint32_t(S.hud.score) > S.prefs.best) {
-                S.prefs.best = uint32_t(S.hud.score);
+            const int earned = S.hud.lifetime > 0 ? S.hud.lifetime : S.hud.score;  // all the Marks ever earned
+            if (earned > 0 && uint32_t(earned) > S.prefs.best) {
+                S.prefs.best = uint32_t(earned);
                 if (S.cfg.want_prefs) {
                     S.cfg.want_prefs(&S.prefs);
                 }

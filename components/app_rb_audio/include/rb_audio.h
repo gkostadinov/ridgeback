@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// The speaker (ES8311, 48 kHz): the game's effects mixed over its engine hum,
-// on a worker task. Calls from any task return at once. See README.md.
+// The speaker (ES8311, 48 kHz): the engine's mixer (games_audio.h) on a worker
+// task: the game's effects over its engine, the ground under the tyres, the
+// winch, the world's sound bed and a sparse music. Calls from any task return
+// at once. See README.md.
 #pragma once
 
 #include <stdbool.h>
@@ -11,8 +13,12 @@
 extern "C" {
 #endif
 
-// The game's effects (games::EV_* order as Glimdock's games_sound_t).
-typedef enum { RB_SOUND_PICKUP, RB_SOUND_HIT, RB_SOUND_LEVEL, RB_SOUND_OVER, RB_SOUND_POWER, RB_SOUND_WARN, RB_SOUND_START, RB_SOUND_SPLASH, RB_SOUND_COUNT } rb_sound_t;
+// The game's effects (games::EV_* order, as games_audio.h's games::Sound).
+typedef enum {
+    RB_SOUND_PICKUP, RB_SOUND_HIT, RB_SOUND_LEVEL, RB_SOUND_OVER, RB_SOUND_POWER, RB_SOUND_WARN, RB_SOUND_START, RB_SOUND_SPLASH,
+    RB_SOUND_CLUNK, RB_SOUND_THUD,  // (games::Sound order)
+    RB_SOUND_COUNT
+} rb_sound_t;
 
 // volume 0..100 (Glimdock's sound volume; 0 is silent).
 esp_err_t rb_audio_start(int volume);
@@ -23,6 +29,10 @@ void rb_audio_engine(float revs, float load, float whine, float slip);
 // The world's sound bed (wind, rain, birds, crickets, 0..1): about every frame
 // while it plays; it fades out soon after the last call.
 void rb_audio_ambient(float wind, float rain, float birds, float crickets);
+// Round the truck, about every frame while it plays (it fades soon after the last call): the tyres
+// rolling (crunch) on ground (games::AudioState::ground), water at the wheels, a winch reeling and its
+// cable's strain (0..1 each); the music's mood (0 none, 1 open land, 2 camp, 3 night) and key (0..3).
+void rb_audio_world(float crunch, int ground, float wade, float reel, float strain, int music, int key);
 
 #ifdef __cplusplus
 }
