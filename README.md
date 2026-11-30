@@ -17,7 +17,8 @@ panel's limit); the scene draws in about 20-23 ms.
 
 ## Build and install
 
-From an esp-mosaico-vibe workspace (this folder in its `projects/`), with
+From an esp-mosaico-vibe workspace (this folder in its `projects/`, with the
+glimdock-games repository beside it: the games engine and Ridgeback), with
 ESP-IDF at the workspace's pinned revision:
 
 ```sh
@@ -35,7 +36,6 @@ python ../../mosaico.py iris app-update --project . --skip-build --timeout 300
 | `components/app_rb_net` | Wi-Fi (Vibe Mode's network) |
 | `components/app_rb_play` | The game's loop, controls, title, pause, HUD and menus |
 | `components/app_rb_audio` | The speaker: hum, sound bed, effects |
-| `components/app_rb_engine` | The games engine and Ridgeback (copied from Glimdock by `tools/sync_engine.py`) |
 | `components/app_rb_hud` | Drawing on the HUD layer; the font (Inter, baked by `tools/make_font.py`) |
 | `components/app_config` | Vibe Mode's shared settings (from the template) |
 | `components/esp_driver_i2c` | ESP-IDF's I2C master with Glimdock's probe fix |

@@ -15,16 +15,13 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "game_ridgeback.h"
 #include "games_common.h"
 #include "games_engine.h"
 #include "rb_audio.h"
 #include "rb_display.h"
 #include "rb_draw.h"
 #include "rb_input.h"
-
-namespace games {
-std::unique_ptr<Game> make_ridgeback();
-}
 
 namespace {
 const char *TAG = "rb_play";

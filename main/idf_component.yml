@@ -7,6 +7,13 @@ dependencies:
   mosaico_module_interact:
     version: "*"
     override_path: "../../../submodule/esp-mosaico-bsp/components/mosaico_module_interact"
+  # The games engine and Ridgeback (the glimdock-games repository, beside this one).
+  games_engine:
+    version: "*"
+    override_path: "../../glimdock-games/components/games_engine"
+  game_ridgeback:
+    version: "*"
+    override_path: "../../glimdock-games/components/game_ridgeback"
   esp_iris:
     version: "*"
     override_path: "../../../submodule/esp-mosaico-utils/ESP-Iris/components/esp_iris"
