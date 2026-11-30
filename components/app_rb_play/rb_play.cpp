@@ -154,6 +154,10 @@ void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
     if (h.meter2_name[0]) {
         draw_meter(o, 74, h.meter2_name, h.meter2, h.meter2_color);
     }
+    if (h.line[0]) {  // (a soft shade under the status line: readable over a bright cloud)
+        const int lw = std::min(PW - 72, rb_text_width(RB_TEXT_13, h.line) + 24), ly = h.meter2_name[0] ? 86 : 72;
+        rb_fill_round(o, (PW - lw) / 2, ly - 2, lw, 20, 10, BLACK, 110);
+    }
     rb_text(o, RB_TEXT_13, 40, h.meter2_name[0] ? 86 : 72, PW - 80, RB_ALIGN_CENTER, TEXT, 255, 1, 1, h.line);  // (too long: an ellipsis)
     rb_fill_circle(o, PAUSE_X, PAUSE_Y, PAUSE_R, BLACK, 120);  // pause: two bars
     rb_fill_round(o, PAUSE_X - 7, PAUSE_Y - 9, 5, 18, 2, TEXT, 255);

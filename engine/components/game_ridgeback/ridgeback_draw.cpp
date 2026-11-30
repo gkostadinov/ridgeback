@@ -1417,7 +1417,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                         const float dh = w.coarse_h(x, z) + 3 - sky_at_.y;
                         far = std::max(far, dh / sqrtf(fd * fd + dh * dh));
                     }
-                    clear = far + 0.016f * (1 + smoothstep(520, 1000, d));  // (a wider margin far off: still a shape, not a sliver)
+                    clear = far + 0.016f * (1 + smoothstep(520, 700, d));  // (a wider margin far off: still a shape, not a sliver)
                 }
                 const float own = elev(L.top - L.h + L.h * big, d), foot = elev(L.top - L.h, d);
                 const float top = own + std::max(0.f, clear - own) * smoothstep(330, 520, d);

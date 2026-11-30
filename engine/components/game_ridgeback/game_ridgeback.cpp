@@ -200,6 +200,7 @@ public:
 
     bool load(const uint8_t *d, int size) override
     {
+        last_top_ = -1;  // (a load: no summit just topped)
         if (demo_ || !d || size < 12) {
             return false;
         }
@@ -1188,6 +1189,7 @@ private:
     // Where a camp's spot to park is: in front of its workshop, facing out.
     void spawn_at_camp(int c)
     {
+        last_top_ = -1;  // (somewhere new: no summit just topped)
         for (Animal &a : animals_) {
             a.on = false;
         }
@@ -1697,6 +1699,7 @@ private:
             // (on reaching a summit's top: its moment, a mesa's flat one too; once, until the truck has been 80 m off it)
             if (last_top_ >= 0 && flat_dist(world_.summit(last_top_), truck_.p) > 80) {
                 last_top_ = -1;
+                crest_wait_ = std::min(crest_wait_, 5.f);  // (off it: the land beyond may open again soon)
             }
             const bool arrived = top >= 0 && top != last_top_;
             if (top >= 0) {
