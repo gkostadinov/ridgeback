@@ -504,8 +504,8 @@ public:
         v.look = &look_;
         v.found = found_;
         v.restored = restored_;
-        v.beacon_on = job_.kind != J_NONE && !(job_.kind == J_RECOVER && flat_dist(stranded_, truck_.p) < 30);
-        v.beacon_at = job_spot();
+        v.beacon_on = pin_on_ || (job_.kind != J_NONE && !(job_.kind == J_RECOVER && flat_dist(stranded_, truck_.p) < 30));
+        v.beacon_at = pin_on_ ? pin_ : job_spot();
         v.stranded_on = job_.kind == J_RECOVER || stranded_leave_ > 0, v.stranded = stranded_, v.stranded_yaw = stranded_yaw_;
         v.trail = ch_, v.trail_next = ch_next_, v.trails_done = ch_done_;
         v.meteors = meteors_;
@@ -751,6 +751,8 @@ private:
     float knock_wait_ = 0, flipped_for_ = 0, explore_wait_ = 0, low_fuel_warned_ = 0, gate_wait_ = 0, deep_wait_ = 0, save_wait_ = 0;
     bool rolled_ = false, in_hit_ = false, in_thud_ = false;
     uint16_t summits_ = 0;  // the summits reached (by landform)
+    bool pin_on_ = false;   // a place pinned on the map: the compass and the beam point at it till it is reached
+    V3 pin_{0, 0, 0};
     Animal animals_[MAX_ANIMALS];
     uint8_t species_ = 0;  // the kinds of animal seen in this land (by Species)
     float animal_wait_ = 2;
@@ -832,6 +834,7 @@ private:
         memset(explored_, 0, sizeof(explored_));
         distance_ = 0;
         job_ = Job{};
+        pin_on_ = false;
         ch_found_ = ch_done_ = crates_ = summits_ = species_ = 0, ch_ = -1, ch_next_ = 0, anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
         restored_ = 0;
         memset(supplies_, 0, sizeof(supplies_));
@@ -867,6 +870,7 @@ private:
         found_ = 0;
         memset(explored_, 0, sizeof(explored_));
         job_ = Job{};
+        pin_on_ = false;
         ch_found_ = ch_done_ = crates_ = summits_ = species_ = 0, ch_ = -1, ch_next_ = 0, opened_ = 1, rep_ = 0;
         restored_ = 0;
         memset(supplies_, 0, sizeof(supplies_));
@@ -1598,6 +1602,10 @@ private:
         challenges(dt);
         meteorites(dt);
         wildlife(dt);
+        if (pin_on_ && flat_dist(pin_, truck_.p) < 15) {
+            pin_on_ = false;
+            toast("Here: the pin is off the map");
+        }
         for (int i = 0; i < world_.landform_count(); ++i) {  // a summit reached: the view, the map below, a reward
             const V3 top = world_.summit(i);
             if (!(summits_ >> i & 1) && world_.landform(i).region < world_.open_regions && flat_dist(top, truck_.p) < 14 && truck_.p.y > top.y - 4) {
@@ -3401,6 +3409,10 @@ private:
             *t = world_.challenge(ch_).flag[ch_next_];
             return true;
         }
+        if (pin_on_) {
+            *t = pin_;
+            return true;
+        }
         if (job_.kind != J_NONE) {
             *t = job_spot();
             return true;
@@ -3509,21 +3521,38 @@ private:
                 bd = d, best = 1000 + c;
             }
         }
+        for (int i = 0; i < world_.landform_count(); ++i) {
+            if (world_.landform(i).region < world_.open_regions && at(world_.summit(i), &d) && d < bd) {
+                bd = d, best = 2000 + i;
+            }
+        }
         if (best < 0) {
             return false;
         }
+        // tapped: pinned (the compass and the beam point at it), or unpinned if it already was
+        const V3 where = best >= 2000 ? world_.summit(best - 2000) : best >= 1000 ? world_.challenge(best - 1000).flag[0] : world_.site(best).p;
+        if (pin_on_ && flat_dist(pin_, where) < 2) {
+            pin_on_ = false;
+            toast("Pin taken off");
+            return true;
+        }
+        pin_on_ = true, pin_ = where;
+        if (best >= 2000) {
+            toast("Pinned %s, a summit%s: %d m", world_.summit_name(best - 2000), summits_ >> (best - 2000) & 1 ? " (reached)" : "", int(flat_dist(where, truck_.p)));
+            return true;
+        }
         if (best >= 1000) {
             const Challenge &c = world_.challenge(best - 1000);
-            toast("%s: a %s trail, %d m away%s", challenge_name(best - 1000), c.level == 1 ? "easy" : c.level == 2 ? "hard" : "brutal",
+            toast("Pinned %s: a %s trail, %d m away%s", challenge_name(best - 1000), c.level == 1 ? "easy" : c.level == 2 ? "hard" : "brutal",
                   int(flat_dist(c.flag[0], truck_.p)), ch_done_ >> (best - 1000) & 1 ? ", done" : "");
         } else {
             const Site &site = world_.site(best);
             const int dist = int(flat_dist(site.p, truck_.p));
             if (found_ >> best & 1 || site.kind == CAMP) {
-                toast("%s, a %s%s: %d m", site_name(site.name), site.kind == CABIN && (restored_ >> best & 1) ? "cabin, open" : KIND[site.kind],
+                toast("Pinned %s, a %s%s: %d m", site_name(site.name), site.kind == CABIN && (restored_ >> best & 1) ? "cabin, open" : KIND[site.kind],
                       site.kind == CABIN && !(restored_ >> best & 1) ? " (needs supplies)" : "", dist);
             } else {
-                toast("A place not yet visited: %d m", dist);
+                toast("Pinned a place not yet visited: %d m", dist);
             }
         }
         return true;
@@ -3620,6 +3649,17 @@ private:
                 px(fb, int(sx) + e, int(sy) + 4, c);
                 px(fb, int(sx) - 4, int(sy) + e, c);
                 px(fb, int(sx) + 4, int(sy) + e, c);
+            }
+        }
+        if (pin_on_) {  // the pin: a blue diamond
+            float sx, sy;
+            to_px(pin_.x, pin_.z, &sx, &sy);
+            for (int e = 0; e <= 5; ++e) {
+                for (int q = -(5 - e); q <= 5 - e; ++q) {
+                    if (abs(q) == 5 - e) {
+                        px(fb, int(sx) + q, int(sy) - e, rgb(120, 190, 255)), px(fb, int(sx) + q, int(sy) + e, rgb(120, 190, 255));
+                    }
+                }
             }
         }
         float tx, ty;
