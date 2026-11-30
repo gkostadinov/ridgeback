@@ -104,7 +104,7 @@ int button_count(const games::Hud &h)
 int button_at(const games::Hud &h, int x, int y)
 {
     const int n = button_count(h);
-    if (y < BTN_Y - 6 || y > BTN_Y + BTN_H + 6) {
+    if (y < BTN_Y - 6 || y > BTN_Y + BTN_H + 6 || h.cinematic > 0.5f) {  // (a view: no buttons, a tap is the game's)
         return -1;
     }
     for (int i = 0, k = 0; i < games::HUD_BUTTONS; ++i) {
@@ -132,6 +132,17 @@ void draw_meter(rb_overlay_t *o, int y, const char *name, float v, uint32_t colo
 
 void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
 {
+    if (h.cinematic > 0.5f) {  // a view seen bare: its name in the top bar, a line in the bottom one (the game draws the bars)
+        const int a = std::clamp(int((h.cinematic - 0.5f) * 2 * 255), 0, 255);
+        rb_text(o, RB_TEXT_28, 0, 8, PW, RB_ALIGN_CENTER, TEXT, uint8_t(a), 1, 1, h.title);
+        rb_text(o, RB_TEXT_16, 0, 446, PW, RB_ALIGN_CENTER, TEXT, uint8_t(a * 3 / 4), 1, 1, h.subtitle);
+        if (h.toast[0] && now < S.toast_until) {
+            const int wmax = PW - 48;
+            rb_fill_round(o, (PW - wmax) / 2, 176, wmax, 58, 20, BLACK, 170);
+            rb_text(o, RB_TEXT_16, (PW - wmax) / 2 + 18, 182, wmax - 36, RB_ALIGN_CENTER, TEXT, 255, 1, 2, h.toast);
+        }
+        return;
+    }
     char s[24];
     snprintf(s, sizeof(s), "%d", h.score);
     rb_text(o, RB_TEXT_28, 0, 8, PW, RB_ALIGN_CENTER, TEXT, 255, 0, 1, s);
