@@ -10,6 +10,11 @@
   truck; finding places, summits, crates and animals pays well.
 - Deep bogs in the softest mud: low range, lockers and air let down get you out.
 - Every new land is its own: ground, mud, rocks, woods, places and names.
+- A new truck comes with an electric winch, a snorkel, a light bar and a rack.
+  Lockers cost 300 Marks, tyres and suspension now help on climbs, and the
+  tank holds 50 L.
+- Fire lookouts and overlooks stand on knolls of their own; at a lookout the
+  view rises to the tower's cab.
 - Sound: the ground under the tyres, the winch, landings, a quiet music with a
   drone under it and a motif for each region, and stingers for discoveries,
   meteorites and big steps.

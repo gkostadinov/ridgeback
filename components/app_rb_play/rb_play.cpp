@@ -84,6 +84,8 @@ struct {
     int menu_sel = 0;        // the menu row a controller has picked out
     bool pad_on = false;
     uint32_t toast_seq = 0;
+    uint32_t card_seq = 0;   // the message showing when the card came up (only newer ones go on the card)
+    bool card_up = false;
     uint8_t save_buf[2048];
 } S;
 
@@ -266,6 +268,9 @@ bool update_hud(int64_t now)
         S.toast_seq = h.toast_seq;
         S.toast_until = now + 2000000 + 35000 * int64_t(strlen(h.toast));  // (as long as it takes to read, as the game times it)
     }
+    if (m.open != S.card_up) {
+        S.card_up = m.open, S.card_seq = h.toast_seq;
+    }
     char key[512];  // everything shown, as text: redraw only when it differs
     snprintf(key, sizeof(key), "%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s", int(S.mode), h.score,
              int(h.meter * 60), int(h.meter2 * 60), h.meter_color != 0xFF6A3A, h.line, int(h.toast[0] && now < S.toast_until), h.toast,
@@ -289,7 +294,7 @@ bool update_hud(int64_t now)
         break;
     case Mode::Play:
         if (m.open) {
-            draw_menu(o, m, h.toast[0] && now < S.toast_until ? h.toast : nullptr);
+            draw_menu(o, m, h.toast[0] && now < S.toast_until && h.toast_seq != S.card_seq ? h.toast : nullptr);
         } else {
             draw_play_hud(o, h, now);
         }
