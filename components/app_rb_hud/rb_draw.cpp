@@ -154,6 +154,24 @@ void rb_fill_circle(rb_overlay_t *o, int cx, int cy, int r, uint32_t rgb, int al
     rb_fill_round(o, cx - r, cy - r, 2 * r, 2 * r, r, rgb, alpha);
 }
 
+void rb_bitmap(rb_overlay_t *o, int x, int y, int scale, const char *const *rows, int n_rows, uint32_t rgb, uint32_t rgb2, int alpha)
+{
+    const uint16_t c = to565(rgb), c2 = to565(rgb2);
+    for (int j = 0; j < n_rows; ++j) {
+        for (int i = 0; rows[j][i]; ++i) {
+            const char ch = rows[j][i];
+            if (ch != '#' && ch != '+') {
+                continue;
+            }
+            for (int v = 0; v < scale; ++v) {
+                for (int u = 0; u < scale; ++u) {
+                    plot(o, x + i * scale + u, y + j * scale + v, ch == '#' ? c : c2, alpha);
+                }
+            }
+        }
+    }
+}
+
 int rb_text_width(rb_text_size_t size, const char *utf8)
 {
     return width_of(font(size), utf8, utf8 + strlen(utf8));

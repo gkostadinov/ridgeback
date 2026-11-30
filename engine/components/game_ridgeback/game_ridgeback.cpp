@@ -38,6 +38,14 @@ const PartInfo PARTS[NPARTS] = {
     {"Armour", 4, {0, 300, 850, 2000}, {"None", "Skid plate", "Sliders", "Full armour"}},
     {"Rack", 4, {0, 250, 700, 1600}, {"1 crate", "Rack, 2 crates", "3 crates", "4 crates"}},
 };
+// what each part does, and its picture (the garage's rows)
+const char *const PART_FOR[NPARTS] = {
+    "Power up climbs and through deep mud", "Grip on mud, rock and snow", "Lift: clears rocks, wheels stay down",
+    "Both wheels pull; then lower gears", "Pulls the truck free from farther off", "Wades deeper water",
+    "Farther between camps; a second can", "Sees farther down the trail at night", "Rocks and knocks do less harm",
+    "Carries more crates on a job",
+};
+const uint8_t PART_ICON[NPARTS] = {ICON_ENGINE, ICON_TYRE, ICON_SPRING, ICON_LOCK, ICON_HOOK, ICON_WATER, ICON_CAN, ICON_LAMP, ICON_SHIELD, ICON_CRATE};
 const int REP_GATE[NREGIONS] = {0, 120, 400, 750};  // reputation that opens each region (with a deed in the one before: region_done)
 const float REGION_PAY[NREGIONS] = {1, 1.3f, 1.6f, 1.95f};
 const int LIVERY_PRICE = 150;
@@ -456,8 +464,9 @@ public:
                 view_off_ = true, summit_view_ = 0;  // the view: a tap ends it (the HUD comes back)
             } else if (map_open_ && tapped && map_tap(input.tap_x, input.tap_y)) {
                 // a place on the map: its name said, the map stays
-            } else if (map_open_ && (input.action || tapped)) {  // any other tap closes the map
-                map_open_ = false;
+            } else if (map_open_ && (input.action || tapped)) {
+                // (a tap on the map's open ground: nothing. It closes by its own button, so a finger that pans it, or
+                // misses a place by a little, never shuts it)
             } else if (tapped && !menu_.open && mx * mx + my * my < float((MINI_R + 6) * (MINI_R + 6)) && (tilt_ || pad_ || fabsf(truck_.speed()) < 1.5f)) {
                 open_map();  // a tap on the minimap: the whole map (with two thumbs only when stopped: the steering thumb rests there)
             } else if (tapped && !menu_.open && abs(input.tap_x - W / 2) < 24 && abs(input.tap_y - COMPASS_Y) < 13 && (look_yaw_goal_ != 0 || look_pitch_goal_ != 0)) {
@@ -703,9 +712,11 @@ public:
         static const char *const MAP_LABELS[HUD_BUTTONS] = {"Zoom in", "Zoom out", "Truck", "Close"};  // (over the map: its own)
         const bool on[HUD_BUTTONS] = {low_, lock_, aired_, truck_.winch_on};
         out->map = map_open_;
+        static const uint8_t ICONS[HUD_BUTTONS] = {ICON_COG, ICON_LOCK, ICON_TYRE, ICON_HOOK}, MAP_ICONS[HUD_BUTTONS] = {ICON_ZOOM_IN, ICON_ZOOM_OUT, ICON_TRUCK, ICON_CLOSE};
         for (int i = 0; i < HUD_BUTTONS; ++i) {
             snprintf(out->button[i].label, sizeof(out->button[i].label), "%s", map_open_ ? MAP_LABELS[i] : labels[i]);
             out->button[i].on = !map_open_ && on[i];
+            out->button[i].icon = map_open_ ? MAP_ICONS[i] : ICONS[i];
         }
         snprintf(out->toast, sizeof(out->toast), "%s", toast_);
         out->toast_seq = toast_seq_;
@@ -3187,6 +3198,13 @@ private:
         menu_.enabled[i] = enabled;
         menu_.rows = std::max(menu_.rows, i + 1);
     }
+    // A row's picture, and a second line saying what it is for (and its tiers, as pips).
+    void deco(int i, uint8_t icon, const char *sub = "", int have = -1, int of = 0)
+    {
+        menu_.icon[i] = icon;
+        snprintf(menu_.sub[i], sizeof(menu_.sub[i]), "%s", sub);
+        menu_.pips[i] = have >= 0 ? uint8_t(std::min(have, 15) | std::min(of, 15) << 4) : 0;
+    }
 
     void open_menu(MenuKind k)
     {
@@ -3220,7 +3238,9 @@ private:
             }
             make_offers(camp_);
             anchors_ = std::max(anchors_, 2), jacks_ = 2, boards_ = 2;  // the camp's workshop: stakes, jacks and boards back in the truck, free
+            menu_.title_icon = ICON_TENT;
             row(0, true, job_.kind ? "in hand" : "3 jobs", "Job board");
+            deco(0, ICON_JOB, "Deliveries, scouting, recoveries");
             {
                 // fuel, cans and repairs in one stop
                 const int cost = service_cost();
@@ -3233,8 +3253,10 @@ private:
                     snprintf(note, sizeof(note), "%d Marks", cost);
                 }
                 row(1, cost > 0 && (marks_ > 0 || help), note, "Refuel and repair");
+                deco(1, ICON_WRENCH, "A full tank, cans and the truck mended");
             }
             row(2, c.kind == CAMP, c.kind == CAMP ? "parts, paint" : "at camps", "Garage");
+            deco(2, ICON_COG, "Parts, paint and other trucks");
             {
                 int n = 0;
                 for (int s = 0; s < world_.site_count(); ++s) {
@@ -3242,10 +3264,12 @@ private:
                 }
                 snprintf(note, sizeof(note), "%d to go to", n);
                 row(3, n > 0, note, "Travel to a camp or cabin");
+                deco(3, ICON_SIGN, "Paid up front, by the distance");
             }
             {
                 const bool night = dusk() > 0.3f || tod_ > 0.62f;
                 row(4, true, night ? "till dawn" : "till dusk", "%s", night ? "Rest until morning" : "Rest until evening");
+                deco(4, ICON_MOON, night ? "Sleep through the dark" : "Wait for the lamps and stars");
             }
             int have = 0, all = 0;
             for (int s = 0; s < world_.site_count(); ++s) {
@@ -3255,12 +3279,14 @@ private:
             }
             snprintf(note, sizeof(note), "%d of %d", have, all);
             row(5, true, note, "Logbook");
+            deco(5, ICON_BOOK, "Places, trails, summits and the album");
             snprintf(menu_.close, sizeof(menu_.close), "Drive on");
             events_ |= EV_SAVE;  // a camp is a good place to keep things
             break;
         }
         case M_JOBS: {
             snprintf(menu_.title, sizeof(menu_.title), "Job board");
+            menu_.title_icon = ICON_JOB;
             if (job_.kind != J_NONE) {
                 char d[48], n[24];
                 describe(job_, d, sizeof(d), n, sizeof(n));
@@ -3273,13 +3299,22 @@ private:
                 char d[40], n[20];
                 if (offers_[i].kind == J_NONE) {
                     row(i, false, "", "No work here");
+                    deco(i, ICON_JOB);
                     continue;
                 }
                 describe(offers_[i], d, sizeof(d), n, sizeof(n));
                 row(i, job_.kind == J_NONE, n, "%s", d);
+                {
+                    static const uint8_t JOB_ICON[5] = {ICON_JOB, ICON_CRATE, ICON_PIN, ICON_FLAG, ICON_HOOK};
+                    static const char *const JOB_FOR[5] = {"", "Crates to carry there: drive gently", "Find the place and come back",
+                                                           "", "A truck stuck out there: winch it free"
+                                                          };
+                    deco(i, JOB_ICON[offers_[i].kind % 5], JOB_FOR[offers_[i].kind % 5]);
+                }
             }
             if (job_.kind != J_NONE) {
                 row(4, true, "-2 rep", "Abandon the job in hand");
+                deco(4, ICON_CLOSE, "The pay is lost, and a little trust");
             }
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
@@ -3287,7 +3322,8 @@ private:
         case M_GARAGE:
         case M_GARAGE2: {
             snprintf(menu_.title, sizeof(menu_.title), "Garage  ·  %d Marks", marks_);
-            snprintf(menu_.body, sizeof(menu_.body), "Tap a part to fit its next tier.");
+            snprintf(menu_.body, sizeof(menu_.body), "Tap a part to fit its next tier (twice: to be sure). The pips: what is fitted now.");
+            menu_.title_icon = ICON_COG;
             const int first = k == M_GARAGE ? 0 : 5;
             for (int i = 0; i < 5; ++i) {
                 const int p = first + i, t = tiers_[p];
@@ -3297,8 +3333,10 @@ private:
                     snprintf(note, sizeof(note), "%d", PARTS[p].price[t + 1]);
                     row(i, marks_ >= PARTS[p].price[t + 1], note, "%s: %s", PARTS[p].name, PARTS[p].what[t + 1]);
                 }
+                deco(i, PART_ICON[p], PART_FOR[p], t, 3);
             }
             row(5, true, "", "%s", k == M_GARAGE ? "More parts" : "The first parts");
+            deco(5, k == M_GARAGE ? ICON_NEXT : ICON_BACK, k == M_GARAGE ? "Snorkel, tank, lights, armour, rack" : "Engine, tyres, suspension, lockers, winch");
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
         }
@@ -3318,8 +3356,12 @@ private:
                     snprintf(note, sizeof(note), "in a crate");
                 }
                 row(r, i != livery_ && (own || (shop && marks_ >= LIVERY_PRICE)), note, "%s", livery(i).name);
+                deco(r, ICON_PAINT, i == livery_ ? "On the truck now" : own ? "Yours: free to wear" : shop ? "From the shop" : "Found only in crates");
+                menu_.swatch[r] = 0xFF000000u | livery(i).mid;
             }
+            menu_.title_icon = ICON_PAINT;
             row(5, true, "", "%s", k == M_PAINT ? "More colours" : "The first colours");
+            deco(5, k == M_PAINT ? ICON_NEXT : ICON_BACK);
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
         }
@@ -3347,15 +3389,20 @@ private:
                     snprintf(note, sizeof(note), "a deed in %s", r > 0 ? region_name(r - 1) : "");
                 }
                 row(r, r < world_.open_regions, note, "%s", region_name(r));
+                deco(r, ICON_PEAK, r < world_.open_regions ? "Its places and trails" : "Past a pass not yet open");
             }
+            menu_.title_icon = ICON_BOOK;
             snprintf(note, sizeof(note), "%d of %d", popcount(photos_), int(NSPECIES));
             row(4, true, note, "Album: the animals");
+            deco(4, ICON_CAMERA, "Seen and photographed");
             row(5, true, "", "Start a new expedition");
+            deco(5, ICON_FLAG, "A new land, rougher: or all from scratch");
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
         }
         case M_ALBUM: {  // the animals by name, two a row: seen, photographed, or not yet
             snprintf(menu_.title, sizeof(menu_.title), "Album");
+            menu_.title_icon = ICON_CAMERA;
             snprintf(menu_.body, sizeof(menu_.body), "%d of %d seen, %d photographed. Centre one in the view and tap for its photo. Tap a row: where they live",
                      popcount(species_), int(NSPECIES), popcount(photos_));
             for (int r = 0; r < (NSPECIES + 1) / 2; ++r) {
@@ -3369,8 +3416,10 @@ private:
                 if (b < NSPECIES) {
                     snprintf(note, sizeof(note), "%s · %s", state(a), state(b));
                     row(r, true, note, "%s  ·  %s", name(a), name(b));
+                    deco(r, ICON_PAW);
                 } else {
                     row(r, true, state(a), "%s", name(a));
+                    deco(r, ICON_PAW);
                 }
             }
             snprintf(menu_.close, sizeof(menu_.close), "Back");
@@ -3385,6 +3434,7 @@ private:
                 }
             }
             snprintf(menu_.title, sizeof(menu_.title), "%s", site_name(site.name));
+            menu_.title_icon = ICON_PIN;
             if (site.kind == CABIN && !(restored_ >> found_site_ & 1)) {
                 snprintf(menu_.body, sizeof(menu_.body), "%s\n+%d Marks  ·  %d loads of supplies would open it again", site_lore(site.name), found_pay_,
                          CABIN_LOADS);
@@ -3397,6 +3447,7 @@ private:
         case M_LOGR: {  // a region's page: its places (or ??? for those not found) and its trails
             const int r = log_region_;
             snprintf(menu_.title, sizeof(menu_.title), "%s", region_name(r));
+            menu_.title_icon = ICON_PEAK;
             int places[8], n = 0, trails = 0, trails_all = 0;
             for (int s = 0; s < world_.site_count() && n < 8; ++s) {
                 if (world_.site(s).region == r && world_.site(s).kind != CAMP) {
@@ -3413,6 +3464,7 @@ private:
                 const bool a = found_ >> places[k] & 1, b = found_ >> places[k + 1] & 1;
                 snprintf(note, sizeof(note), "%d of 2", int(a) + int(b));
                 row(k / 2, false, note, "%s  ·  %s", a ? site_name(world_.site(places[k]).name) : "???", b ? site_name(world_.site(places[k + 1]).name) : "???");
+                deco(k / 2, ICON_PIN);
             }
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
@@ -3426,22 +3478,31 @@ private:
             } else {
                 snprintf(menu_.body, sizeof(menu_.body), "No job in hand: camps have work.\nFuel %d L  ·  Truck %d%%", int(fuel_), int(condition_ * 100 + 0.5f));
             }
+            menu_.title_icon = ICON_PEAK;
             row(0, true, "", "Map");
+            deco(0, ICON_PIN, "Places found, trails, the pin");
             snprintf(note, sizeof(note), "%d left", cans_);
             row(1, cans_ > 0 && fuel_ < tank() - 2, note, "Pour a jerry can (+10 L)");
+            deco(1, ICON_CAN, "Camps fill them again");
             const int c = nearest_base(truck_.p);
             const int tow = c >= 0 ? int(80 + 0.2f * flat_dist(world_.site(c).p, truck_.p)) : 0;
             snprintf(note, sizeof(note), "%d Marks", tow);
             row(2, true, note, "Tow to the nearest camp");
+            deco(2, ICON_TRUCK, "Stuck for good: a tow truck comes");
             snprintf(note, sizeof(note), "%d left", anchors_);
             row(3, anchors_ > 0 && !truck_.winch_on, note, "Drive a stake in and winch");
+            deco(3, ICON_STAKE, "No tree or rock in reach: a stake ahead");
             if (ch_ >= 0) {
                 row(4, true, "", "Leave the trail");
+                deco(4, ICON_CLOSE, "It can be run again later");
                 row(5, ch_next_ > 1, "", "Back to the last flag");
+                deco(5, ICON_FLAG, "Try the stretch again");
             } else {
                 row(4, job_.kind != J_NONE, job_.kind ? "-2 rep" : "", "Abandon the job");
+                deco(4, ICON_CLOSE, job_.kind ? "The pay is lost, and a little trust" : "");
                 snprintf(note, sizeof(note), "%d left", kits_);
                 row(5, kits_ > 0 && condition_ < 0.97f, note, "Patch it up: a repair kit (+25%%)");
+                deco(5, ICON_WRENCH, "Camps hand out new kits");
             }
             snprintf(menu_.close, sizeof(menu_.close), "Drive on");
             break;
@@ -3449,14 +3510,20 @@ private:
         case M_HUB:
             snprintf(menu_.title, sizeof(menu_.title), "Garage  ·  %d Marks", marks_);
             snprintf(menu_.body, sizeof(menu_.body), "Parts are fitted to the truck you drive. Trucks open up as you finish challenge trails.");
-            row(0, true, "engine to lockers", "Fit parts");
-            row(1, true, "winch to rack", "More parts");
-            row(2, true, "liveries", "Paint shop");
+            menu_.title_icon = ICON_COG;
+            row(0, true, "", "Fit parts");
+            deco(0, ICON_ENGINE, "Engine, tyres, suspension, lockers, winch");
+            row(1, true, "", "More parts");
+            deco(1, ICON_WATER, "Snorkel, tank, lights, armour, rack");
+            row(2, true, "", "Paint shop");
+            deco(2, ICON_PAINT, "Colours to buy, and ones from crates");
             row(3, true, TRUCKS[vehicle_].name, "Change truck");
+            deco(3, ICON_TRUCK, "Each its own grip, power and weight");
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
         case M_TRUCKS: {
             snprintf(menu_.title, sizeof(menu_.title), "Trucks \xC2\xB7 %d Marks", marks_);
+            menu_.title_icon = ICON_TRUCK;
             if (truck_peek_ >= 0 && truck_peek_ < NTRUCKS && truck_peek_ != vehicle_) {  // (a row tapped once: that truck, before it is bought or driven)
                 const TruckInfo &T = TRUCKS[truck_peek_];
                 const int len = snprintf(menu_.body, sizeof(menu_.body), "The %s: %s.", T.name, T.what);
@@ -3486,12 +3553,14 @@ private:
                     snprintf(note, sizeof(note), "%s", have ? "Tap again: drive" : "Tap again: buy");
                 }
                 row(t, t != vehicle_, note, "%s%s", TRUCKS[t].name, have || marks_ < TRUCKS[t].price ? "" : ": buy it");  // (any other: a tap tells of it)
+                deco(t, ICON_TRUCK, TRUCKS[t].what);
             }
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
         }
         case M_TRAVEL: {
             snprintf(menu_.title, sizeof(menu_.title), "Travel");
+            menu_.title_icon = ICON_SIGN;
             const bool cargo = job_.kind != J_NONE;  // (no shortcut to a job's end: it pays for the drive)
             snprintf(menu_.body, sizeof(menu_.body), "%s", cargo ? "Not with a job under way: drive it there." : "To a camp or cabin you have found. A couple of hours pass on the way.");
             n_travel_ = 0;
@@ -3500,6 +3569,7 @@ private:
                     const int fare = int(20 + 0.1f * flat_dist(world_.site(s).p, world_.site(camp_).p));
                     snprintf(note, sizeof(note), "%d Marks", fare);
                     row(n_travel_, !cargo && marks_ >= fare, note, "%s", site_name(world_.site(s).name));
+                    deco(n_travel_, world_.site(s).kind == CAMP ? ICON_TENT : ICON_PIN, region_name(world_.site(s).region));
                     travel_[n_travel_++] = s;
                 }
             }
@@ -3509,8 +3579,11 @@ private:
         case M_CONFIRM:
             snprintf(menu_.title, sizeof(menu_.title), "A new expedition?");
             snprintf(menu_.body, sizeof(menu_.body), "A new land to cross: new places, trails, crates and cabins, the passes closed again.");
+            menu_.title_icon = ICON_FLAG;
             row(0, true, "keep the garage", "A new land, same trucks");
+            deco(0, ICON_PEAK, "Rougher than this one");
             row(1, true, "everything", "Start over from scratch");
+            deco(1, ICON_CLOSE, "The garage and Marks go too");
             snprintf(menu_.close, sizeof(menu_.close), "Keep playing");
             break;
         default:

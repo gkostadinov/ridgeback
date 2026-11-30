@@ -105,6 +105,7 @@ void worker(void *)
         A.live.store(true);
         bool ok = true;
         int idle = 0;
+        int64_t worst = 0, log_at = esp_timer_get_time() + 60000000;  // (the mix's longest, a minute at a time: what the panel's sender waits)
         while (ok) {
             while (xQueueReceive(A.queue, &cue, 0) == pdTRUE) {
                 if (cue == WAKE) {
@@ -118,9 +119,16 @@ void worker(void *)
             if (idle > 120) {  // about 0.6 s of quiet: close
                 break;
             }
+            const int64_t t0 = esp_timer_get_time();
             A.mixer.mix(A.mono, BLOCK);
             for (int i = 0; i < BLOCK; ++i) {
                 A.pcm[2 * i] = A.pcm[2 * i + 1] = A.mono[i];
+            }
+            const int64_t t1 = esp_timer_get_time();
+            worst = std::max(worst, t1 - t0);
+            if (t1 >= log_at) {
+                ESP_LOGI(TAG, "mix: worst %d us a block of %d", int(worst), BLOCK);
+                worst = 0, log_at = t1 + 60000000;
             }
             ok = esp_codec_dev_write(A.speaker, A.pcm, int(sizeof(A.pcm))) == ESP_CODEC_DEV_OK;  // paced by the speaker's DMA
         }
@@ -155,7 +163,9 @@ esp_err_t rb_audio_start(int volume)
     A.mixer.init(A.amp);
     A.speaker = bsp_audio_codec_speaker_init();
     A.queue = A.speaker ? xQueueCreate(8, 1) : nullptr;
-    if (!A.queue || xTaskCreatePinnedToCore(worker, "rb_audio", 4096, nullptr, 5, nullptr, 0) != pdPASS) {
+    // (over the panel's sender, 8, on the same core: a block's mix is short and the DMA holds ~30 ms, but a card over the
+    // whole screen makes every sender chunk a blend, long enough to starve a lower task: the engine's note broke up)
+    if (!A.queue || xTaskCreatePinnedToCore(worker, "rb_audio", 4096, nullptr, 9, nullptr, 0) != pdPASS) {
         ESP_LOGW(TAG, "speaker unavailable");
         return ESP_FAIL;
     }
