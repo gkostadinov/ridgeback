@@ -86,6 +86,8 @@ const TruckInfo TRUCKS[NTRUCKS] = {
 
 const char *const SPECIES_SHORT[NSPECIES] = {"Red deer", "Fox", "Wild boar", "Jackrabbit", "Coyote", "Mountain goat", "Snow hare"};
 
+const float WFORCE[4] = {5500, 9000, 13000, 18000};  // the garage's winches' pull, N (a truck's own winch times it)
+
 enum JobKind : uint8_t { J_NONE, J_DELIVER, J_SCOUT, J_OLD_TRIAL, J_RECOVER };  // (a trial in an old save is dropped)
 struct Job {
     uint8_t kind = J_NONE, from = 0, to = 0, crates = 0;
@@ -605,7 +607,7 @@ public:
                 }
             }
         }
-        for (int y = 0; y < 50 && bare < 0.5f; ++y) {  // a darker band under the HUD's words (to the status line), fading out below
+        for (int y = 0; y < 50 && bare < 0.5f && !demo_; ++y) {  // a darker band under the HUD's words (to the status line), fading out below
             const int k = y < 40 ? 14 : int(14 * (1 - float(y - 40) / 10));
             for (uint16_t *p = fb + y * W, *e = p + W; p < e; ++p) {
                 *p = mix565(*p, 0, k);
@@ -614,7 +616,7 @@ public:
         prof_.mark(0);
         if (map_open_) {
             draw_map(fb);
-        } else if (bare < 0.5f) {
+        } else if (bare < 0.5f && !demo_) {  // (the title's demo: no minimap under the title's toggles)
             draw_minimap(fb);
             draw_compass(fb);
             draw_tilt(fb);
@@ -629,7 +631,7 @@ public:
             if (!resting && far_ > FAR_MAX) {
                 far_ = std::max(FAR_MAX, far_ - 4);  // (off again: back to the driving reach)
             }
-            if (render_avg_ > FAR_OFF_MS) {
+            if (render_avg_ > (resting ? FAR_SLOW_MS + 14 : FAR_OFF_MS)) {  // (still, it steps back first: off only past 40 ms)
                 far_ = 0, far_wait_ = 150;
             } else if (resting ? render_avg_ > FAR_SLOW_MS + 7 : render_avg_ > FAR_SLOW_MS || dt_avg_ > 1.f / 27.5f) {
                 far_ = std::max(FAR_MIN, far_ - 2);
@@ -835,6 +837,7 @@ private:
     float view_rim_ = 0;                 // how far out toward the edge the camera floats (a mesa's broad top: out to its rim)
     bool view_off_ = false;  // a tap ended the view: none again until it moves
     float moment_t_ = 0;     // a moment's music still to play (a cabin reopened)
+    float spin_tip_t_ = 0;   // until the open-axle advice may come again
     char view_title_[32] = "", view_sub_[48] = "";  // what the view is of (a summit's name, an overlook's)
     int far_wait_ = 0;
     float ch_lost_wait_ = 0;
@@ -952,7 +955,6 @@ private:
         static const float RADIUS[4] = {0.5f, 0.52f, 0.55f, 0.58f}, GRIP[4] = {1, 1.06f, 1.12f, 1.18f};
         static const float EXT[4] = {0.5f, 0.6f, 0.7f, 0.8f}, SPRING[4] = {19000, 17000, 15500, 14500}, ARB[4] = {8000, 7000, 5500, 4500};
         static const float LOW[4] = {1.8f, 1.8f, 2.1f, 2.5f}, LOWV[4] = {0.42f, 0.42f, 0.36f, 0.3f};
-        static const float WFORCE[4] = {5500, 9000, 13000, 18000};
         const TruckInfo &T = TRUCKS[vehicle_];
         s.power = POWER[tiers_[P_ENGINE]] * T.power, s.drive = DRIVE[tiers_[P_ENGINE]] * T.drive, s.top_speed = TOP[tiers_[P_ENGINE]] * T.top;
         top_base_ = s.top_speed;
@@ -1578,9 +1580,21 @@ private:
         // (or the pedal down and going nowhere at all: bellied in mud, the light wheel of an open axle idling)
         stuck_t_ = fabsf(truck_.ctl.throttle) > 0.3f && (fabsf(truck_.speed()) < 0.3f || (fabsf(truck_.speed()) < 0.7f && spinning > 0.8f)) ? stuck_t_ + dt
                    : std::max(0.f, stuck_t_ - dt * 0.5f);
-        if (stuck_t_ > 2.5f && stuck_t_ - dt <= 2.5f && boards_ > 0 && boards_t_ <= 0) {
-            toast("Stuck? %s to lay traction boards (%d left)", act(false), boards_);
+        if (stuck_t_ > 2.5f && stuck_t_ - dt <= 2.5f) {  // stuck: what would help, the likeliest first
+            float free = 0;
+            for (const VehicleWheel &wh : truck_.wheel) {
+                free = std::max(free, wh.contact ? wh.free_spin : 0.f);
+            }
+            if (free > 0.5f && !lock_ && tiers_[P_LOCKERS] > 0) {
+                toast("A wheel spins on its own: tap Lock to drive both sides");
+            } else if (free > 0.5f && !lock_ && spin_tip_t_ <= 0) {
+                toast("A wheel spins on its own (open axles): winch up, or fit lockers at a camp's garage");
+                spin_tip_t_ = 90;
+            } else if (boards_ > 0 && boards_t_ <= 0) {
+                toast("Stuck? %s to lay traction boards (%d left)", act(false), boards_);
+            }
         }
+        spin_tip_t_ = std::max(0.f, spin_tip_t_ - dt);
         boards_t_ = std::max(0.f, boards_t_ - dt);
         if (boards_t_ > 0) {  // (on the boards: out of the ruts)
             for (VehicleWheel &wh : truck_.wheel) {
@@ -1726,7 +1740,7 @@ private:
             static const float AT[4] = {25, 70, 125, 190};
             static const char *const TIP[4] = {
                 "Tip: the blue flags on hilltops are summits. Open the map and tap one to pin it",
-                "Tip: the ??? on the map are places worth finding. Each pays, and goes in the logbook",
+                "Tip: the grey dots on the map are places not yet found. Each pays, and goes in the logbook",
                 "Tip: jobs from a camp's board open old cabins and, with your reputation, the passes",
                 "Tip: stuck? Low range, lockers and letting air out first; then the winch, or boards",
             };
@@ -1891,7 +1905,7 @@ private:
             Meteorite &m = meteors_[hooked_];
             if (!truck_.winch_on || !m.on) {
                 hooked_ = -1;
-            } else if (float(tiers_[P_WINCH] + 1) < m.size) {
+            } else if (truck_.winch_force < 0.99f * WFORCE[std::clamp(int(ceilf(m.size)) - 1, 0, 3)]) {  // (the Ox's winch pulls one size up)
                 toast("Too heavy for this winch: fit a stronger one");
                 truck_.winch_on = truck_.reeling = false;
                 hooked_ = -1;
@@ -3268,7 +3282,7 @@ private:
         va_start(ap, fmt);
         vsnprintf(text, sizeof(text), fmt, ap);
         va_end(ap);
-        if (toast_left_ <= 0 && n_queued_ == 0) {
+        if ((toast_left_ <= 0 && n_queued_ == 0) || menu_.open) {  // (a card's answer is shown at once: it answers a tap)
             show_toast(text);
         } else if (n_queued_ < 4) {
             snprintf(queued_[n_queued_++], sizeof(queued_[0]), "%s", text);
