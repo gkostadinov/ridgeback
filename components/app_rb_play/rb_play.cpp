@@ -223,7 +223,7 @@ void draw_title(rb_overlay_t *o)
     rb_fill_fade(o, 330, 150, 0, 150);
     rb_text(o, RB_TEXT_44, 0, 84, PW, RB_ALIGN_CENTER, HI, 255, 0, 1, "Ridgeback");
     rb_text(o, RB_TEXT_13, 70, 146, PW - 140, RB_ALIGN_CENTER, TEXT2, 255, 1, 2,
-            "Haul cargo through four wild regions, find what's out there, kit out the truck.");
+            "Four wild regions in a 4x4: crest the hills, find what's out there, winch on through.");
     char s[40];
     snprintf(s, sizeof(s), "Earned  %u Marks", unsigned(S.prefs.best));
     rb_text(o, RB_TEXT_16, 0, 196, PW, RB_ALIGN_CENTER, TEXT, 255, 0, 1, s);

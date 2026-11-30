@@ -22,11 +22,18 @@
   deep.
 - Views by night are moonlit; what a view names is marked in it with a pennant,
   and its message waits until the view has settled, low in the frame.
-- When stuck, the game first suggests low range and letting the air down.
+- When stuck, the game first suggests low range and letting the air down, and
+  after a long while the winch and the boards.
+- Each region has a landmark: a hill, ridge, mesa or peak half as high again
+  as the rest. Crest a rise with a valley opening ahead and the camera draws
+  back for a moment and the music swells.
+- A lifted truck on big tyres still stands on a steep side slope; summit ways
+  keep clear of places' buildings; mesa ramps stay drivable; easy trails never
+  cross a bog.
 - Summit tracks spiral up round their hills at a steady grade, with no
   hairpins; big hills' slopes are smoother; the pickup's open diffs pass a
   little more drive. The sky's gradient is dithered, a view's pennants are
-  coloured by kind (summit blue, camp green, a place to find orange), and a
+  coloured by kind (summit blue, camp white, a place to find orange), and a
   summit's height is how far it stands above the land round it.
 - Challenge trails keep to their grade (easy ones stay drivable on the truck
   as it comes), steer clear of trees and finish at a place.
