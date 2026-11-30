@@ -1715,6 +1715,8 @@ private:
                 crest_t_ = 4.f, crest_wait_ = last_top_ >= 0 ? 90.f : 30.f;  // (round a summit just topped: its rims are no news)
                 if (arrived || truck_.p.y - ahead > 10 || reveal > 11) {
                     moment_t_ = std::max(moment_t_, 7.f);  // (the music's moment: a summit, or a real valley opening, not every dip)
+                } else if (truck_.p.y - ahead > 8 || reveal > 9) {
+                    moment_t_ = std::max(moment_t_, 3.5f);  // (a lesser opening on the way: a short swell of it)
                 }
             }
         }
@@ -3659,6 +3661,7 @@ private:
                     truck_.winch_on = false;
                     eye_set_ = false;
                     ch_clean_ = false;
+                    last_top_ = -1, crest_wait_ = crest_t_ = crest_ = 0;  // (set down again: no crest held off)
                     toast("Back at flag %d", ch_next_ - 1);
                 }
                 break;

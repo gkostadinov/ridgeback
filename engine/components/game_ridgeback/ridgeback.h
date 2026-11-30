@@ -174,10 +174,14 @@ public:
     uint32_t outer_colour(float x, float z, float h, uint32_t hash) const;
     // Crates hidden off the trails, four a region (paint, spares, Marks inside).
     static constexpr int CRATES = 4 * NREGIONS;
-    // a region's crate up a climb from a trail (one of its later two), a pennant over it seen from afar
-    static bool crate_climb(int i)
+    // a region's crate up a climb from a trail (tried for one of its later two), a pennant over it seen from afar
+    static bool crate_climb_slot(int i)
     {
         return i >= 2 * NREGIONS && (i - 2 * NREGIONS) % 2 == 0;
+    }
+    bool crate_climb(int i) const
+    {
+        return i >= 0 && i < CRATES && crate_up_[i];
     }
     V3 crate(int i) const
     {
@@ -293,6 +297,7 @@ private:
     static constexpr int RIVER_N = int(2 * HALF_W / 2) + 2;
     float river_lv_[NREGIONS][RIVER_N];  // each region's river level every 2 m across
     V3 crates_[CRATES] = {};
+    bool crate_up_[CRATES] = {};  // it stands up a real climb (its pennant)
     int n_challenges_ = 0;
     void make_challenges(Rng &r);
     void index_trails();

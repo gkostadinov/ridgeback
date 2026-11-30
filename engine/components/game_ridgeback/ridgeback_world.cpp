@@ -494,9 +494,20 @@ void World::build(uint32_t seed)
         Rng &rr = i < 2 * NREGIONS ? r : cr;
         V3 best{0, 0, float(reg) * BAND + 180}, best_climb{};
         float score = -1e9f, score_climb = -1e9f;
-        const bool climb = crate_climb(i);
-        for (int tries = 0; tries < (climb ? 160 : 40); ++tries) {
-            const V3 p{rr.range(-HALF_W + 90, HALF_W - 90), 0, float(reg) * BAND + rr.range(40, BAND - 50)};
+        const bool climb = crate_climb_slot(i);
+        crate_up_[i] = false;
+        float climb_fallback = -1e9f;  // (no climb to be had: the best height over distance, a pennant only for a real one)
+        V3 best_fallback{};
+        for (int tries = 0; tries < (climb ? 200 : 40); ++tries) {
+            V3 p{rr.range(-HALF_W + 90, HALF_W - 90), 0, float(reg) * BAND + rr.range(40, BAND - 50)};
+            if (climb && (tries & 1) && n_trail_ > 0) {  // (half of them up off a trail or a summit's track: where climbs are)
+                const V3 t = trail_[size_t(rr.range(0, float(n_trail_) - 0.01f))];
+                const float a = rr.range(0, TAU), r = rr.range(30, 110);
+                p = V3{t.x + sinf(a) * r, 0, t.z + cosf(a) * r};
+                if (region_at(p.z) != reg || fabsf(p.x) > HALF_W - 90 || p.z < float(reg) * BAND + 40 || p.z > float(reg + 1) * BAND - 50) {
+                    continue;
+                }
+            }
             float near_site = 1e9f;
             for (int s = 0; s < n_sites_; ++s) {
                 near_site = std::min(near_site, length(V3{sites_[s].p.x - p.x, 0, sites_[s].p.z - p.z}));
@@ -523,14 +534,27 @@ void World::build(uint32_t seed)
                     }
                 }
                 const float dist = sqrtf(bd), dh = height_fn(p.x, p.z) - height_fn(tp.x, tp.z);
+                // (passable, if hard: no step on the straight way up steeper than ~42 degrees, nor the spot itself)
+                float worst = 0, h0 = height_fn(tp.x, tp.z);
+                for (int k = 1; k <= 12; ++k) {
+                    const float u = float(k) / 12, h = height_fn(tp.x + (p.x - tp.x) * u, tp.z + (p.z - tp.z) * u);
+                    worst = std::max(worst, fabsf(h - h0) / std::max(0.5f, dist / 12));
+                    h0 = h;
+                }
+                const bool passable = worst < 0.9f && terrain(p.x, p.z).n.y > 0.75f;
                 const float c = rockiness(p.x, p.z) + 0.05f * dh + rr.f() * 0.2f;
-                if (dist > 30 && dist < 110 && dh > 5 && dh > 0.25f * dist && c > score_climb) {
+                if (dist > 30 && dist < 110 && dh > 5 && dh > 0.25f * dist && passable && c > score_climb) {
                     score_climb = c, best_climb = p;
+                }
+                if (dist > 30 && dist < 110 && passable && dh / dist > climb_fallback) {
+                    climb_fallback = dh / dist, best_fallback = p;
                 }
             }
         }
         if (climb && score_climb > -1e8f) {
-            best = best_climb;
+            best = best_climb, crate_up_[i] = true;
+        } else if (climb && climb_fallback > 0.08f) {
+            best = best_fallback;  // (up something, at least: no pennant)
         }
         for (int pass = 0; pass < 3; ++pass) {  // out of any rock it landed in (it would hide inside)
             const int ci = int(floorf(best.x / CELL)), cj = int(floorf(best.z / CELL));

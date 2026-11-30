@@ -585,7 +585,7 @@ void Scenery::draw_crate(uint16_t *fb, const Camera &cam, World &w, const View &
             line(fb, s.x, s.y - 3, s.x, s.y + 3, g);
         }
     }
-    if (World::crate_climb(i)) {
+    if (w.crate_climb(i)) {
         draw_pennant(fb, cam, w, v, i, dist);
     }
 }
@@ -599,10 +599,11 @@ void Scenery::draw_pennant(uint16_t *fb, const Camera &cam, World &w, const View
     if (!cam.screen(base, &a) || !cam.screen(base + V3{0, 3.2f, 0}, &b)) {
         return;
     }
-    const float fog = v.light.fog(dist);
-    const uint16_t pole = to565(mixc(C3{230, 224, 210}, c3(v.light.haze), fog)), flag = to565(mixc(C3{255, 128, 40}, c3(v.light.haze), fog));
+    // (red, to stand out from sand and grass alike; dimmed at night as the land is; never less than ~3 px)
+    const float fog = v.light.fog(dist), dark = 1 - 0.6f * v.dusk;
+    const uint16_t pole = to565(mixc(C3{236, 232, 222} * dark, c3(v.light.haze), fog)), flag = to565(mixc(C3{232, 44, 40} * dark, c3(v.light.haze), fog));
     line(fb, a.x, a.y, b.x, b.y, pole);
-    const float h = std::max(2.f, (a.y - b.y) * 0.3f), sway = sinf(v.time * 2.1f + float(i)) * h * 0.25f;
+    const float h = std::max(3.f, (a.y - b.y) * 0.3f), sway = sinf(v.time * 2.1f + float(i)) * h * 0.25f;
     for (int r = 0; r < int(h); ++r) {  // (a small triangle off the pole's top)
         const float k = 1 - float(r) / h;
         line(fb, b.x + 1, b.y + float(r), b.x + 1 + k * h * 1.6f + sway * k, b.y + float(r) + sway * 0.2f, flag);
@@ -1821,7 +1822,8 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         }
         if (in_view(cam, w.crate(i) + V3{0, 0.3f, 0}, 0.6f, std::min(reach, 26.f), &d)) {
             scene_.add(d, K_CRATE, i);
-        } else if (World::crate_climb(i) && in_view(cam, w.crate(i) + V3{0, 1.5f, 0}, 1.6f, 140, &d) && d > 26) {  // up a climb: its pennant
+        } else if (w.crate_climb(i) && in_view(cam, w.crate(i) + V3{0, 1.5f, 0}, 1.6f, 140, &d) && d > 26 &&
+                   !hidden(w.crate(i) + V3{0, 3.2f, 0}, sqrtf((w.crate(i).x - cam.pos.x) * (w.crate(i).x - cam.pos.x) + (w.crate(i).z - cam.pos.z) * (w.crate(i).z - cam.pos.z)))) {  // up a climb: its pennant
             scene_.add(d, K_CRATE, i, 2);
         } else if (in_view(cam, w.crate(i) + V3{0, 0.5f, 0}, 0.6f, 70, &d) && d > 26) {  // farther: now and then a glint off it
             scene_.add(d, K_CRATE, i, 1);
