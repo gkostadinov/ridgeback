@@ -773,6 +773,9 @@ private:
     bool rolled_ = false, in_hit_ = false, in_thud_ = false;
     uint16_t summits_ = 0;  // the summits reached (by landform)
     bool pin_on_ = false;   // a place pinned on the map: the compass and the beam point at it till it is reached
+    int hint_ = 0;           // the first session's tips given so far
+    int confirm_menu_ = -1, confirm_row_ = -1;  // a dear purchase waiting for its second tap, and when the first was
+    float confirm_at_ = -100, wall_ = 0;  // (wall_: seconds since start, menus and maps included)
     V3 pin_{0, 0, 0};
     Animal animals_[MAX_ANIMALS];
     uint8_t species_ = 0, photos_ = 0;  // the kinds of animal seen in this land, and photographed (by Species)
@@ -1642,6 +1645,18 @@ private:
         challenges(dt);
         meteorites(dt);
         wildlife(dt);
+        if (!demo_ && !bot_ && jobs_done_ < 3 && hint_ < 4) {  // a new driver's tips, a minute or so apart
+            static const float AT[4] = {25, 70, 125, 190};
+            static const char *const TIP[4] = {
+                "Tip: the blue flags on hilltops are summits. Open the map and tap one to pin it",
+                "Tip: the ??? on the map are places worth finding. Each pays, and goes in the logbook",
+                "Tip: jobs from a camp's board open old cabins and, with your reputation, the passes",
+                "Tip: stuck? Low range, lockers and letting air out first; then the winch, or boards",
+            };
+            if (time_ > AT[hint_]) {
+                toast("%s", TIP[hint_++]);
+            }
+        }
         if (pin_on_ && flat_dist(pin_, truck_.p) < 15) {
             pin_on_ = false;
             toast("Here: the pin is off the map");
@@ -2927,6 +2942,10 @@ private:
             }
             if (c >= 0 && c < 5) {
                 const int p = (k == M_GARAGE ? 0 : 5) + c, t = tiers_[p];
+                if (t < 3 && marks_ >= PARTS[p].price[t + 1] && !confirmed(k, c, PARTS[p].price[t + 1], PARTS[p].what[t + 1])) {
+                    open_menu(k);
+                    return;
+                }
                 if (t < 3 && marks_ >= PARTS[p].price[t + 1]) {
                     marks_ -= PARTS[p].price[t + 1];
                     ++tiers_[p];
@@ -2977,6 +2996,10 @@ private:
             open_menu(c == 0 ? M_GARAGE : c == 1 ? M_GARAGE2 : c == 2 ? M_PAINT : c == 3 ? M_TRUCKS : M_HUB);
             return;
         case M_TRUCKS:
+            if (c >= 0 && c < NTRUCKS && !(vehicles_ >> c & 1) && marks_ >= TRUCKS[c].price && !confirmed(k, c, TRUCKS[c].price, TRUCKS[c].name)) {
+                open_menu(M_TRUCKS);
+                return;
+            }
             if (c >= 0 && c < NTRUCKS && !(vehicles_ >> c & 1) && marks_ >= TRUCKS[c].price) {  // bought: in the garage, ready
                 marks_ -= TRUCKS[c].price;
                 vehicles_ = uint8_t(vehicles_ | 1 << c);
@@ -3106,6 +3129,19 @@ private:
         }
     }
 
+    // A dear thing (1000 Marks or more) is bought on a second tap of its row within a few seconds: the first says
+    // what it costs. True: go ahead.
+    bool confirmed(int menu, int row, int price, const char *what)
+    {
+        if (price < 1000 || (confirm_menu_ == menu && confirm_row_ == row && wall_ - confirm_at_ < 5)) {
+            confirm_menu_ = -1;
+            return true;
+        }
+        confirm_menu_ = menu, confirm_row_ = row, confirm_at_ = wall_;
+        toast("%s for %d Marks: tap it again to buy", what, price);
+        return false;
+    }
+
     // A message: shown now, or after the ones before it (each for a moment).
     void toast(const char *fmt, ...) __attribute__((format(printf, 2, 3)))
     {
@@ -3130,6 +3166,7 @@ private:
     }
     void toasts(float dt)
     {
+        wall_ += dt;
         if ((toast_left_ -= dt * (1 + 0.25f * float(n_queued_))) <= 0 && n_queued_ > 0) {  // a queue moves a little faster: none waits long
             show_toast(queued_[0]);
             for (int i = 1; i < n_queued_; ++i) {
