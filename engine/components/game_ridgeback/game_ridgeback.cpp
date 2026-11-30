@@ -1464,7 +1464,7 @@ private:
             for (const int k : near) {
                 if (k >= 0) {
                     const float flick = 0.93f + 0.07f * sinf(time_ * 7.3f + float(k)) * sinf(time_ * 3.1f + float(k));
-                    l.add_glow(world_.site(k).p + V3{0, 3.f, 0}, C3{255, 178, 96}, world_.site(k).kind == CAMP ? 20.f : 13.f, lamps * 0.95f * flick);
+                    l.add_glow(world_.site(k).p + V3{0, 3.f, 0}, C3{255, 178, 96}, world_.site(k).kind == CAMP ? 18.f : 12.f, lamps * 0.7f * flick);
                 }
             }
             for (const Meteorite &m : meteors_) {

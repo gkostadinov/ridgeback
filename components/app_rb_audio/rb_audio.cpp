@@ -21,7 +21,7 @@
 
 namespace {
 const char *TAG = "rb_audio";
-constexpr int RATE = 48000, BLOCK = 256;
+constexpr int RATE = 48000, BLOCK = 128;  // (2.7 ms a block: short bursts over the panel's sender, which runs below it)
 constexpr uint8_t WAKE = 0x60;  // a queue item: something started (else an effect's index)
 
 uint32_t byte(float v)
@@ -116,7 +116,7 @@ void worker(void *)
             }
             A.mixer.set(state());
             idle = A.mixer.busy() ? 0 : idle + 1;
-            if (idle > 120) {  // about 0.6 s of quiet: close
+            if (idle > int(RATE * 0.6f) / BLOCK) {  // about 0.6 s of quiet: close
                 break;
             }
             const int64_t t0 = esp_timer_get_time();
