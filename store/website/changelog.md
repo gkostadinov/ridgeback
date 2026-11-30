@@ -12,7 +12,12 @@
 - Sound: the ground under the tyres, the winch, landings, a quiet music with a
   drone under it and a motif for each region, and stingers for discoveries,
   meteorites and big steps.
-- Messages wrap to two lines.
+- Messages wrap to two lines, and stay up as long as they take to read.
+- Pin a place, trail or summit on the map: the compass and a beam lead there.
+- Photograph an animal by centring it and tapping; each region has two tunes of
+  its own.
+- Five trucks: the Jackal (a light pickup on tall tyres) and the Ox (a crawler
+  that pulls anything) join the Ridgeback, the Burro and the Bison.
 - A parked truck holds on a slope; recovery jobs and meteorites always finish;
   reloading a save keeps what happened (a roll, deep water, fuel, jacks).
 - A Bluetooth controller's R1 acts and L1 turns the view back; a gauge warns
