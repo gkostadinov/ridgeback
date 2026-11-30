@@ -146,6 +146,15 @@ void app_main(void)
     M.loaded = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
     rb_play_config_t play = {0};
     load_saved(&play.prefs);
+    play.volume = 30;  // Glimdock's sound volume (its "display" settings), as it plays the games
+    nvs_handle_t h;
+    if (nvs_open("display", NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v;
+        if (nvs_get_u8(h, "volume", &v) == ESP_OK) {
+            play.volume = v > 100 ? 100 : v;
+        }
+        nvs_close(h);
+    }
     play.save = M.loaded_len > 0 ? M.loaded : NULL;
     play.save_len = M.loaded_len;
     play.want_save = want_save;

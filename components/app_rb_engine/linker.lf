@@ -1,0 +1,11 @@
+# The engine's hottest code in internal RAM (IRAM): the polygon, span and line
+# fillers, the camera's projection and clipping, the terrain cells and the sky.
+# Code otherwise runs from PSRAM through a 16 KB instruction cache, and per-call
+# cost, not pixels, bounds the drawing.
+[mapping:app_rb_engine]
+archive: libapp_rb_engine.a
+entries:
+    games_common (noflash)
+    games_3d (noflash)
+    games_terrain (noflash)
+    games_sky (noflash)

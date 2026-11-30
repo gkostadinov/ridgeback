@@ -20,10 +20,12 @@ esp_err_t rb_overlay_init(void)
     for (rb_overlay_t &l : layer) {
         l.color = static_cast<uint16_t *>(heap_caps_malloc(N * 2, MALLOC_CAP_SPIRAM));
         l.alpha = static_cast<uint8_t *>(heap_caps_calloc(N, 1, MALLOC_CAP_SPIRAM));
-        l.used = static_cast<uint8_t *>(heap_caps_calloc(RB_OVERLAY_H, 1, MALLOC_CAP_SPIRAM));
-        if (!l.color || !l.alpha || !l.used) {
+        l.blocks = static_cast<uint16_t *>(heap_caps_calloc(RB_OVERLAY_H, sizeof(uint16_t), MALLOC_CAP_INTERNAL));
+        l.shade = static_cast<uint8_t *>(heap_caps_malloc(RB_OVERLAY_H, MALLOC_CAP_INTERNAL));
+        if (!l.color || !l.alpha || !l.blocks || !l.shade) {
             return ESP_ERR_NO_MEM;
         }
+        memset(l.shade, 32, RB_OVERLAY_H);
     }
     return ESP_OK;
 }
@@ -37,11 +39,12 @@ void rb_overlay_clear(void)
 {
     rb_overlay_t &l = layer[back];
     for (int y = 0; y < RB_OVERLAY_H; ++y) {
-        if (l.used[y]) {
+        if (l.blocks[y]) {
             memset(l.alpha + size_t(y) * RB_OVERLAY_W, 0, RB_OVERLAY_W);
-            l.used[y] = 0;
+            l.blocks[y] = 0;
         }
     }
+    memset(l.shade, 32, RB_OVERLAY_H);
 }
 
 void rb_overlay_swap(void)

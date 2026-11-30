@@ -17,6 +17,9 @@ typedef enum { RB_ALIGN_LEFT, RB_ALIGN_CENTER, RB_ALIGN_RIGHT } rb_align_t;
 
 void rb_fill_round(rb_overlay_t *o, int x, int y, int w, int h, int r, uint32_t rgb, int alpha);
 void rb_fill_circle(rb_overlay_t *o, int cx, int cy, int r, uint32_t rgb, int alpha);
+// The game darkened in a band, from dark_top to dark_bottom (0..255) down its
+// height: shade under words. Applied as the rows are sent, almost free.
+void rb_fill_fade(rb_overlay_t *o, int y, int h, int dark_top, int dark_bottom);
 // Text in the box x..x+w (aligned there), top at y. Returns the lines drawn
 // (wrap: break at spaces to fit w, at most max_lines; the last is cut with an
 // ellipsis).

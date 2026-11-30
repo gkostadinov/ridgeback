@@ -42,6 +42,7 @@ constexpr int SCANLINE = 26;               // odd panel rows at 26/32: the scanl
 struct {
     esp_lcd_panel_handle_t panel = nullptr;
     uint16_t *frame[2] = {};
+    uint16_t *render = nullptr;            // the game draws here: internal RAM (copied to frame[] at present), or null
     uint8_t *dma[2] = {};
     int back = 0;                          // the frame the game draws into
     const uint16_t *src = nullptr;         // the frame going out
@@ -104,11 +105,6 @@ inline uint32_t swap_pair(uint16_t c)  // one frame pixel as two panel pixels, i
     const uint32_t s = uint32_t(uint16_t((c << 8) | (c >> 8)));
     return s | s << 16;
 }
-inline uint16_t dim(uint16_t c)  // a scanline row's pixel
-{
-    const uint32_t r = (c >> 11) * SCANLINE >> 5, g = ((c >> 5) & 63) * SCANLINE >> 5, b = (c & 31) * SCANLINE >> 5;
-    return uint16_t(r << 11 | g << 5 | b);
-}
 
 inline uint16_t swap1(uint16_t c)
 {
@@ -121,41 +117,61 @@ inline uint16_t blend(uint16_t a, uint16_t b, int k)  // k 0..32: a to b
     return uint16_t(r | r >> 16);
 }
 
-// One panel row from a frame row: doubled, dimmed on odd rows (scanlines), and
-// the HUD layer's row over it where it has anything.
-void panel_row(uint16_t *out, const uint16_t *s, int py, const rb_overlay_t *o)
+inline uint16_t scale(uint16_t c, int k)  // brightness k/32
 {
-    const bool odd = py & 1;
-    if (!o || !o->used[py]) {  // the usual row: two pixels a write
-        auto *d = reinterpret_cast<uint32_t *>(out);
-        if (odd) {
-            for (int x = 0; x < RB_FRAME_W; ++x) {
-                d[x] = swap_pair(dim(s[x]));
-            }
-        } else {
-            for (int x = 0; x < RB_FRAME_W; ++x) {
-                d[x] = swap_pair(s[x]);
-            }
-        }
-        return;
+    const uint32_t r = (c >> 11) * k >> 5, g = ((c >> 5) & 63) * k >> 5, b = (c & 31) * k >> 5;
+    return uint16_t(r << 11 | g << 5 | b);
+}
+
+// One panel row from a frame row: doubled, dimmed on odd rows (scanlines) and
+// where the HUD layer shades the game, and the layer's pixels over it in the
+// 32-pixel blocks that hold anything (the sender must prepare a 16-row chunk
+// in less time than the panel takes to receive one, ~0.8 ms).
+IRAM_ATTR void panel_row(uint16_t *out, const uint16_t *s, int py, const rb_overlay_t *o)  // (in IRAM: the sender's per-pixel loop)
+{
+    int k = (py & 1) ? SCANLINE : 32;
+    uint16_t blocks = 0;
+    if (o) {
+        k = k * o->shade[py] >> 5;
+        blocks = o->blocks[py];
     }
-    const uint16_t *oc = o->color + size_t(py) * PW;
-    const uint8_t *oa = o->alpha + size_t(py) * PW;
-    for (int x = 0; x < PW; ++x) {
-        uint16_t c = s[x >> 1];
-        if (odd) {
-            c = dim(c);
+    auto *d = reinterpret_cast<uint32_t *>(out);
+    constexpr int PAIRS = RB_OVERLAY_BLOCK / 2;  // frame pixels in a block
+    for (int blk = 0; blk < PW / RB_OVERLAY_BLOCK; ++blk) {
+        const uint16_t *sb = s + blk * PAIRS;
+        uint32_t *db = d + blk * PAIRS;
+        if (!(blocks >> blk & 1)) {  // nothing over it: two panel pixels a write
+            if (k >= 32) {
+                for (int x = 0; x < PAIRS; ++x) {
+                    db[x] = swap_pair(sb[x]);
+                }
+            } else {
+                for (int x = 0; x < PAIRS; ++x) {
+                    db[x] = swap_pair(scale(sb[x], k));
+                }
+            }
+            continue;
         }
-        const int a = oa[x];
-        if (a) {
-            c = a >= 250 ? oc[x] : blend(c, oc[x], (a + 4) >> 3);
+        const int px0 = blk * RB_OVERLAY_BLOCK;
+        const uint16_t *oc = o->color + size_t(py) * PW + px0;
+        const uint8_t *oa = o->alpha + size_t(py) * PW + px0;
+        uint16_t *ob = out + px0;
+        for (int x = 0; x < RB_OVERLAY_BLOCK; ++x) {
+            uint16_t c = sb[x >> 1];
+            if (k < 32) {
+                c = scale(c, k);
+            }
+            const int a = oa[x];
+            if (a) {
+                c = a >= 250 ? oc[x] : blend(c, oc[x], (a + 4) >> 3);
+            }
+            ob[x] = swap1(c);
         }
-        out[x] = swap1(c);
     }
 }
 
 // ROWS frame rows from row r, doubled both ways into a chunk (2 x ROWS panel rows).
-void double_rows(uint8_t *dst, const uint16_t *src, int r, int rows, const rb_overlay_t *o)
+IRAM_ATTR void double_rows(uint8_t *dst, const uint16_t *src, int r, int rows, const rb_overlay_t *o)
 {
     for (int k = 0; k < rows; ++k) {
         const uint16_t *s = src + size_t(r + k) * RB_FRAME_W;
@@ -285,8 +301,16 @@ esp_err_t rb_display_start(void)
         return err != ESP_OK ? err : ESP_ERR_INVALID_STATE;
     }
     esp_lcd_panel_disp_on_off(D.panel, true);
-    for (auto &f : D.frame) {  // (PSRAM for now: M3 moves the frames into internal RAM)
+    for (auto &f : D.frame) {  // the frames the sender reads (PSRAM)
         f = static_cast<uint16_t *>(heap_caps_aligned_alloc(64, FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
+    // The frame the game draws into, in internal RAM when there is room: every
+    // fill and span hits SRAM instead of PSRAM line fills and write-backs (the
+    // frame is bigger than the 64 KB data cache). One copy into a PSRAM frame at
+    // present hands it to the sender.
+    D.render = static_cast<uint16_t *>(heap_caps_aligned_alloc(64, FRAME_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    if (D.render) {
+        memset(D.render, 0, FRAME_BYTES);
     }
     for (auto &d : D.dma) {
         d = static_cast<uint8_t *>(heap_caps_aligned_alloc(64, CHUNK_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
@@ -320,13 +344,13 @@ esp_err_t rb_display_start(void)
     if (esp_iris_screen_register(&backend) != ESP_OK) {
         ESP_LOGW(TAG, "screenshots unavailable");
     }
-    ESP_LOGI(TAG, "panel up: 240x240 doubled, sent behind the TE scan");
+    ESP_LOGI(TAG, "panel up: 240x240 doubled, sent behind the TE scan; drawn in %s", D.render ? "internal RAM" : "PSRAM");
     return ESP_OK;
 }
 
 uint16_t *rb_display_back(void)
 {
-    return D.frame[D.back];
+    return D.render ? D.render : D.frame[D.back];
 }
 
 void rb_display_present(void)
@@ -339,6 +363,9 @@ void rb_display_present(void)
     taskENTER_CRITICAL(&D.stats_lock);
     D.wait_total += waited;
     taskEXIT_CRITICAL(&D.stats_lock);
+    if (D.render) {  // drawn in internal RAM: into the PSRAM frame the sender is done with
+        memcpy(D.frame[D.back], D.render, FRAME_BYTES);
+    }
     D.src = D.frame[D.back];
     D.back ^= 1;
     D.busy = true;

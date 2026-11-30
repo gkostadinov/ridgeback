@@ -23,6 +23,7 @@ typedef struct {
     const uint8_t *save;  // the saved expedition (NVS games/save9), or NULL
     int save_len;
     rb_prefs_t prefs;
+    int volume;           // Glimdock's sound volume, 0..100
     // Called from the game task; copy what you need and return at once.
     void (*want_save)(const uint8_t *data, int len);
     void (*want_prefs)(const rb_prefs_t *prefs);

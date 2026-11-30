@@ -17,6 +17,7 @@
 #include "freertos/task.h"
 #include "games_common.h"
 #include "games_engine.h"
+#include "rb_audio.h"
 #include "rb_display.h"
 #include "rb_draw.h"
 #include "rb_input.h"
@@ -187,6 +188,8 @@ void draw_toggle(rb_overlay_t *o, int x, const char *name, bool on)
 
 void draw_title(rb_overlay_t *o)
 {
+    rb_fill_fade(o, 0, 250, 175, 0);  // shade under the words, as Glimdock's title does
+    rb_fill_fade(o, 330, 150, 0, 150);
     rb_text(o, RB_TEXT_44, 0, 84, PW, RB_ALIGN_CENTER, HI, 255, 0, 1, "Ridgeback");
     rb_text(o, RB_TEXT_13, 70, 146, PW - 140, RB_ALIGN_CENTER, TEXT2, 255, 1, 2,
             "Haul cargo through four wild regions, find what's out there, kit out the truck.");
@@ -206,7 +209,7 @@ void draw_title(rb_overlay_t *o)
 
 void draw_paused(rb_overlay_t *o)
 {
-    rb_fill_round(o, 0, 0, PW, PH, 0, BLACK, 150);
+    rb_fill_fade(o, 0, PH, 150, 150);
     rb_text(o, RB_TEXT_28, 0, 132, PW, RB_ALIGN_CENTER, TEXT, 255, 0, 1, "Paused");
     rb_fill_round(o, 140, 204, 200, 54, 27, GLOW, 255);
     rb_text(o, RB_TEXT_20, 140, 218, 200, RB_ALIGN_CENTER, 0x1A1408, 255, 0, 1, "Resume");
@@ -401,6 +404,9 @@ void start_title()
 
 void start_play(bool fresh)
 {
+    if (S.prefs.sound) {
+        rb_audio_effect(RB_SOUND_START);
+    }
     if (fresh) {
         S.game->reset(uint32_t(esp_timer_get_time()) ^ 0x5A5A1234u, false);
         if (S.cfg.save && S.cfg.save_len > 0) {
@@ -498,6 +504,22 @@ void game_task(void *)
         const games::Menu *m = S.game->menu();
         S.menu = m ? *m : games::Menu{};
         const uint32_t ev = S.game->take_events();
+        if (S.prefs.sound && S.mode == Mode::Play) {  // one sound a frame, the weightiest; the engine's hum under them
+            static const struct {
+                uint32_t bit;
+                rb_sound_t sound;
+            } ORDER[] = {{games::EV_OVER, RB_SOUND_OVER}, {games::EV_HIT, RB_SOUND_HIT}, {games::EV_LEVEL, RB_SOUND_LEVEL},
+                         {games::EV_POWER, RB_SOUND_POWER}, {games::EV_PICKUP, RB_SOUND_PICKUP}, {games::EV_WARN, RB_SOUND_WARN}};
+            for (const auto &o : ORDER) {
+                if (ev & o.bit) {
+                    rb_audio_effect(o.sound);
+                    break;
+                }
+            }
+            if (S.hud.engine >= 0 && !S.menu.open) {
+                rb_audio_engine(S.hud.engine, S.hud.engine_load, S.hud.engine_whine, S.hud.engine_slip);
+            }
+        }
         if ((ev & games::EV_SAVE) && S.mode != Mode::Title) {
             keep_save();
             if (S.hud.score > 0 && uint32_t(S.hud.score) > S.prefs.best) {
@@ -529,6 +551,7 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
     games::clock_us = [] {
         return int64_t(esp_timer_get_time());
     };
+    rb_audio_start(config->volume);
     if (rb_overlay_init() != ESP_OK) {
         return ESP_ERR_NO_MEM;
     }

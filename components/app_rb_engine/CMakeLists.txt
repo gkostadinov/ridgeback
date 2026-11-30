@@ -6,6 +6,7 @@ set(srcs src/games_common.cpp src/games_3d.cpp src/games_light.cpp src/games_fx.
     src/ridgeback_draw.cpp src/game_ridgeback.cpp)
 idf_component_register(SRCS ${srcs}
     INCLUDE_DIRS "src"
+    LDFRAGMENTS "linker.lf"
     PRIV_REQUIRES log esp_timer)
 # The drawing is the hot loop: full optimisation, relaxed float rules.
 set_source_files_properties(${srcs} PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math")

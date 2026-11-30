@@ -34,7 +34,7 @@ inline void plot(rb_overlay_t *o, int x, int y, uint16_t c, int cov)
         o->color[i] = mix(o->color[i], c, cov >> 3);
     }
     o->alpha[i] = uint8_t(std::min(255, a + cov - a * cov / 255));
-    o->used[y] = 1;
+    o->blocks[y] |= uint16_t(1u << (x / RB_OVERLAY_BLOCK));
 }
 
 const rb_font_t &font(rb_text_size_t s)
@@ -134,6 +134,17 @@ void rb_fill_round(rb_overlay_t *o, int x, int y, int w, int h, int r, uint32_t 
                 }
             }
             plot(o, x + i, py, c, cov);
+        }
+    }
+}
+
+void rb_fill_fade(rb_overlay_t *o, int y, int h, int dark_top, int dark_bottom)
+{
+    for (int j = 0; j < h; ++j) {  // the game's rows darkened as they are sent (no pixels drawn)
+        const float t = float(j) / float(std::max(1, h - 1)), e = t * t * (3 - 2 * t);
+        const int dark = int(float(dark_top) + float(dark_bottom - dark_top) * e);
+        if (unsigned(y + j) < RB_OVERLAY_H) {
+            o->shade[y + j] = uint8_t(std::min<int>(o->shade[y + j], std::clamp(32 - dark * 32 / 255, 0, 32)));
         }
     }
 }

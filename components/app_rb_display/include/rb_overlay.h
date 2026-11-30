@@ -17,10 +17,13 @@ extern "C" {
 #define RB_OVERLAY_W 480
 #define RB_OVERLAY_H 480
 
+#define RB_OVERLAY_BLOCK 32  // the sender blends only the 32-pixel blocks of a row that hold anything
+
 typedef struct {
-    uint16_t *color;  // RB_OVERLAY_W x RB_OVERLAY_H, RGB565
-    uint8_t *alpha;   // coverage, 0 (game shows) .. 255 (overlay shows)
-    uint8_t *used;    // per row: anything drawn in it
+    uint16_t *color;   // RB_OVERLAY_W x RB_OVERLAY_H, RGB565
+    uint8_t *alpha;    // coverage, 0 (game shows) .. 255 (overlay shows)
+    uint16_t *blocks;  // per row: a bit for each RB_OVERLAY_BLOCK pixels that hold anything
+    uint8_t *shade;    // per row: the game's brightness under the layer, 0..32 (32: as drawn)
 } rb_overlay_t;
 
 esp_err_t rb_overlay_init(void);
