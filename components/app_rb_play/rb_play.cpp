@@ -152,8 +152,8 @@ void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
             rb_fill_round(o, (PW - w) / 2, 112, w, 34, 17, BLACK, 170);
             rb_text(o, RB_TEXT_16, (PW - w) / 2 + 18, 118, w - 36, RB_ALIGN_CENTER, TEXT, 255, 0, 1, h.toast);
         } else {
-            rb_fill_round(o, (PW - wmax) / 2, 108, wmax, 58, 20, BLACK, 170);
-            rb_text(o, RB_TEXT_16, (PW - wmax) / 2 + 18, 114, wmax - 36, RB_ALIGN_CENTER, TEXT, 255, 1, 2, h.toast);
+            rb_fill_round(o, (PW - wmax) / 2, 176, wmax, 58, 20, BLACK, 170);  // (below the compass)
+            rb_text(o, RB_TEXT_16, (PW - wmax) / 2 + 18, 182, wmax - 36, RB_ALIGN_CENTER, TEXT, 255, 1, 2, h.toast);
         }
     }
     const int n = button_count(h);
@@ -247,7 +247,7 @@ bool update_hud(int64_t now)
     const games::Menu &m = S.menu;
     if (h.toast_seq != S.toast_seq) {
         S.toast_seq = h.toast_seq;
-        S.toast_until = now + 2400000;
+        S.toast_until = now + 2000000 + 35000 * int64_t(strlen(h.toast));  // (as long as it takes to read, as the game times it)
     }
     char key[512];  // everything shown, as text: redraw only when it differs
     snprintf(key, sizeof(key), "%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d", int(S.mode), h.score,
