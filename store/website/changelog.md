@@ -23,6 +23,11 @@
 - Views by night are moonlit; what a view names is marked in it with a pennant,
   and its message waits until the view has settled, low in the frame.
 - When stuck, the game first suggests low range and letting the air down.
+- Summit tracks spiral up round their hills at a steady grade, with no
+  hairpins; big hills' slopes are smoother; the pickup's open diffs pass a
+  little more drive. The sky's gradient is dithered, a view's pennants are
+  coloured by kind (summit blue, camp green, a place to find orange), and a
+  summit's height is how far it stands above the land round it.
 - Challenge trails keep to their grade (easy ones stay drivable on the truck
   as it comes), steer clear of trees and finish at a place.
 - Fewer nags: fuel warnings come once at each step, tips only for a new
