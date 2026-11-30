@@ -141,14 +141,20 @@ void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
     if (h.meter2_name[0]) {
         draw_meter(o, 74, h.meter2_name, h.meter2, h.meter2_color);
     }
-    rb_text(o, RB_TEXT_13, 60, h.meter2_name[0] ? 86 : 72, PW - 120, RB_ALIGN_CENTER, TEXT, 255, 0, 1, h.line);
+    rb_text(o, RB_TEXT_13, 40, h.meter2_name[0] ? 86 : 72, PW - 80, RB_ALIGN_CENTER, TEXT, 255, 1, 1, h.line);  // (too long: an ellipsis)
     rb_fill_circle(o, PAUSE_X, PAUSE_Y, PAUSE_R, BLACK, 120);  // pause: two bars
     rb_fill_round(o, PAUSE_X - 7, PAUSE_Y - 9, 5, 18, 2, TEXT, 255);
     rb_fill_round(o, PAUSE_X + 2, PAUSE_Y - 9, 5, 18, 2, TEXT, 255);
-    if (h.toast[0] && now < S.toast_until) {
-        const int w = std::min(PW - 40, rb_text_width(RB_TEXT_16, h.toast) + 36);
-        rb_fill_round(o, (PW - w) / 2, 112, w, 34, 17, BLACK, 170);
-        rb_text(o, RB_TEXT_16, (PW - w) / 2 + 18, 118, w - 36, RB_ALIGN_CENTER, TEXT, 255, 0, 1, h.toast);
+    if (h.toast[0] && now < S.toast_until) {  // one line, or two in a taller pill
+        const int tw = rb_text_width(RB_TEXT_16, h.toast), wmax = PW - 48;
+        if (tw + 36 <= wmax) {
+            const int w = tw + 36;
+            rb_fill_round(o, (PW - w) / 2, 112, w, 34, 17, BLACK, 170);
+            rb_text(o, RB_TEXT_16, (PW - w) / 2 + 18, 118, w - 36, RB_ALIGN_CENTER, TEXT, 255, 0, 1, h.toast);
+        } else {
+            rb_fill_round(o, (PW - wmax) / 2, 108, wmax, 58, 20, BLACK, 170);
+            rb_text(o, RB_TEXT_16, (PW - wmax) / 2 + 18, 114, wmax - 36, RB_ALIGN_CENTER, TEXT, 255, 1, 2, h.toast);
+        }
     }
     const int n = button_count(h);
     for (int i = 0, k = 0; i < games::HUD_BUTTONS; ++i) {
