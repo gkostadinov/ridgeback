@@ -1051,6 +1051,7 @@ private:
     float tow_pull_ = 0, tow_yaw_ = 0, tow_leave_at_ = -100;  // how far out of the ground it is; its heading; a tap to leave it
     V3 tow_p_{0, 0, 0}, tow_from_{0, 0, 0};  // where it is now; where it lay
     bool salvage_hint_ = false;
+    float tow_cam_ = 0;                  // the camera stood back and up for a tow (0..1)
     float cargo_lost_ = 0, cargo_wait_ = 0;  // the load's worth lost since last told; until it may be told again
     char done_prize_[48] = "";           // a salvage's find (a paint, a part), for its card
     char done_news_[40] = "", done_news_sub_[48] = "";  // what a job opened (a pass, a cabin, supplies in), for its card
@@ -1299,6 +1300,12 @@ private:
     // Where a camp's spot to park is: in front of its workshop, facing out.
     void spawn_at_camp(int c)
     {
+        if (tow_ >= 0) {  // (set down somewhere else, a wreck on the strap stays behind: back where it lay)
+            if (tow_free_) {
+                toast("The wreck stays behind: it is back where it lay");
+            }
+            tow_ = -1, tow_free_ = false;
+        }
         last_top_ = -1;  // (somewhere new: no summit just topped, no crest under way)
         crest_wait_ = crest_t_ = crest_ = 0;
         for (Animal &a : animals_) {
@@ -1985,8 +1992,9 @@ private:
         const float yaw = chase_yaw + angle_diff(chase_yaw, out_yaw) * v;
         const V3 vd{sinf(yaw), 0, cosf(yaw)}, side{vd.z, 0, -vd.x};
         const float c = smoothstep(0, 1, crest_) * (1 - v);  // (a crest: back and up, looking out; not in a view)
-        const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 3.f * v + 3.5f * c,
-              up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + (5.f + 7.f * view_tower_) * v + 2.4f * c;  // (from a tower: up at its cab)
+        tow_cam_ += ((tow_ >= 0 && tow_free_ ? 1.f : 0.f) - tow_cam_) * std::min(1.f, dt * 1.2f);  // (towing: back and up, the haul in view)
+        const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 3.f * v + 3.5f * c + 8.f * tow_cam_,
+              up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + (5.f + 7.f * view_tower_) * v + 2.4f * c + 4.5f * tow_cam_;  // (from a tower: up at its cab)
         V3 want = truck_.p + vd * (view_rim_ * v) - vd * back + side * (6.f * v) + V3{0, std::max(0.9f, up), 0};
         {
             // (a building between the truck and the camera, or round it: the camera comes in to stand before it, higher)
@@ -2318,7 +2326,14 @@ private:
             toast("%s", region_name(region_));
             last_region_ = region_;
         }
-        world_.open_regions = open_regions();
+        {
+            const int open = open_regions();
+            if (open > world_.open_regions && !demo_) {  // (reputation from salvage, a trail, a place: a pass opens; said)
+                toast("The pass to %s is open!", region_name(open - 1));
+                events_ |= EV_FANFARE;
+            }
+            world_.open_regions = open;
+        }
         // the map fills in round the truck
         explore_wait_ -= dt;
         if (explore_wait_ <= 0) {
@@ -2834,8 +2849,7 @@ private:
                 toast("%s done%s +%d Marks, +%d rep", challenge_name(ch_), first && ch_clean_ ? ", clean!" : "!", pay, rep);
                 unlock_trucks();
                 events_ |= EV_LEVEL | EV_FANFARE | EV_SAVE;
-                ch_ = -1;
-                world_.open_regions = open_regions();
+                ch_ = -1;  // (a pass it opened: said as the next frame finds it open)
                 return;
             }
             events_ |= EV_PICKUP;  // (the flag's count is on the status line: a chime, no message)
@@ -3529,17 +3543,6 @@ private:
     // you drive away from the anchor: a belay down a slope); tap: unhook.
     void winch()
     {
-        if (tow_ >= 0 && tow_free_) {  // towing: a tap warns, a second within 4 s leaves the wreck (back where it lay)
-            if (wall_ - tow_leave_at_ < 4) {
-                tow_ = -1, tow_free_ = false;
-                toast("Left the wreck: it is back where it lay");
-                events_ |= EV_CLUNK;
-            } else {
-                tow_leave_at_ = wall_;
-                toast("Towing: take it to a camp. Tap Winch again to leave it");
-            }
-            return;
-        }
         if (truck_.winch_on && truck_.reeling && !pulling()) {
             truck_.reeling = false;
             events_ |= EV_CLUNK;
@@ -3842,7 +3845,11 @@ private:
             } else {
                 snprintf(what, sizeof(what), "You found %s", site_name(to.name));
             }
-            snprintf(menu_.body, sizeof(menu_.body), "%s.\nJobs done: %d  ·  Marks now %d", what, jobs_done_, marks_);
+            if (done_.kind == 5) {
+                snprintf(menu_.body, sizeof(menu_.body), "%s.\n+%d rep  ·  Marks now %d", what, done_rep_, marks_);
+            } else {
+                snprintf(menu_.body, sizeof(menu_.body), "%s.\nJobs done: %d  ·  Marks now %d", what, jobs_done_, marks_);
+            }
             snprintf(note, sizeof(note), "+%d", done_pay_);
             row(0, false, note, "Paid in Marks");  // (a receipt: drawn plain, a tap does nothing)
             menu_.plain[0] = true;
@@ -3940,7 +3947,12 @@ private:
             snprintf(note, sizeof(note), "%d left", anchors_);
             row(3, anchors_ > 0 && !truck_.winch_on, note, "Drive a stake in and winch");
             deco(3, ICON_STAKE, "No tree or rock in reach: a stake ahead");
-            if (ch_ >= 0) {
+            if (tow_ >= 0 && tow_free_) {  // (towing a wreck: leaving it here is this row's)
+                row(4, true, "", "Leave the wreck");
+                deco(4, ICON_CLOSE, "It goes back where it lay");
+                row(5, false, "", "Towing: to a camp to salvage it");
+                deco(5, ICON_TRUCK, "The compass shows the way");
+            } else if (ch_ >= 0) {
                 row(4, true, "", "Leave the trail");
                 deco(4, ICON_CLOSE, "It can be run again later");
                 row(5, ch_next_ > 1, "", "Back to the last flag");
@@ -4290,7 +4302,11 @@ private:
                 }
                 break;
             case 4:
-                if (ch_ >= 0) {
+                if (tow_ >= 0 && tow_free_) {
+                    tow_ = -1, tow_free_ = false;
+                    toast("Left the wreck: it is back where it lay");
+                    events_ |= EV_CLUNK;
+                } else if (ch_ >= 0) {
                     toast("Left %s", challenge_name(ch_));
                     ch_ = -1;
                 } else if (job_.kind != J_NONE) {
@@ -4301,6 +4317,9 @@ private:
                 }
                 break;
             case 5:  // back to the last flag passed, facing the next (off a trail: a repair kit)
+                if (tow_ >= 0 && tow_free_) {
+                    break;
+                }
                 if (ch_ < 0 && kits_ > 0) {
                     --kits_;
                     condition_ = std::min(1.f, condition_ + 0.25f);
@@ -5097,6 +5116,9 @@ private:
             const int top = toast_left_ > 0 ? 132 : 44;  // (clear of its buttons, the pause, and a message showing)
             if (tone == 2 || tone == 3) {  // (the job and the pin: off what is shown, held at its edge, the way to them)
                 x = std::clamp(x, 24, 456), y = std::clamp(y, top + 4, 392);
+                if (x > 400 && y < 76) {  // (not under the pause: just below it)
+                    y = 76;
+                }
             }
             if (out->map_marks >= MAP_MARKS || x < 8 || x > 472 || y < top || y > 400 || (x > 400 && y < 76)) {
                 return;
