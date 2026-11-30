@@ -770,6 +770,7 @@ void World::make_landforms()
                     f.h = lr.range(24, 29), f.r = lr.range(104, 116), f.len = f.r;
                 }
                 if (k == 0) {  // the region's landmark: half as high again and more, seen from all over (a mesa's ramp would run too long)
+                    f.landmark = true;
                     f.h *= kind == 1 ? 1.35f : 1.8f;
                     if (kind == 0) {
                         f.r = std::max(f.r, 1.9f * f.h), f.len = reg == PINE ? std::max(f.len, 1.3f * f.r) : std::max(f.len, f.r);
@@ -1154,6 +1155,12 @@ float World::landform_h(float x, float z) const
                 m = std::max(m, smoothstep(L, 0.36f * L, u) * smoothstep(wide + 22, wide, fabsf(v)));
             }
             add += f.h * m + (m > 0.98f ? 0.6f * vnoise(x / 9, z / 9, 37 + salt_) : 0);
+            if (f.landmark) {  // (a butte at the back of the top: its outline known from across the desert)
+                const float su = u + 0.55f * f.len, d2 = su * su + v * v;
+                if (d2 < 17 * 17) {
+                    add += 0.5f * f.h * smoothstep(17, 8.5f, sqrtf(d2));
+                }
+            }
         } else {  // a peak: a broad bell, a rounded top
             const float q2 = (u * u + v * v) / (f.r * f.r);
             if (q2 < 1) {
