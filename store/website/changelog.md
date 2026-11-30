@@ -26,6 +26,20 @@
   lay, clear of trees: no free climb up a bank, no drop off a cliff.
 - The land past the far edge shows its woods, snow and water.
 - A quicker night sky; the sunset's last glow fades under the stars.
+- Volume on the title screen and the pause card: a minus, ten steps and a
+  plus (or the d-pad), heard at once and kept.
+- Taller landmarks: a butte on Red Mesa's, and Frost Pass's peak keeps its
+  height.
+- The headlamps light rocks, trees and walls too.
+- The map has its own buttons (zoom in and out, back to the truck, close), a
+  finger anywhere drags it, a controller's stick moves it, and a held board's
+  tilt no longer drifts it. The truck falls quiet while it is up.
+- Each truck climbs its own way: the Burro is now the best climber, the Ox
+  creeps up on its crawler gears. A truck sliding back on a climb keeps
+  pulling, and the throttle only eases when the front really lifts.
+- Engines sound fuller on the board's speaker, idle included; the sound goes
+  on through the resume countdown.
+- Hits to the wheels cost the same at any frame rate.
 
 - Big hills, ridges, mesas and peaks in every region, a track up to every
   summit, and the view from the top: stop on a summit or an overlook and the
