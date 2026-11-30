@@ -137,11 +137,10 @@ void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
     if (h.cinematic > 0.5f) {  // a view seen bare: its name in the top bar, a line in the bottom one (the game draws the bars)
         const int a = std::clamp(int((h.cinematic - 0.5f) * 2 * 255), 0, 255);
         rb_text(o, RB_TEXT_28, 0, 8, PW, RB_ALIGN_CENTER, TEXT, uint8_t(a), 1, 1, h.title);
-        rb_text(o, RB_TEXT_16, 0, 446, PW, RB_ALIGN_CENTER, TEXT, uint8_t(a * 3 / 4), 1, 1, h.subtitle);
-        if (h.toast[0] && now < S.toast_until) {
-            const int wmax = PW - 48;
-            rb_fill_round(o, (PW - wmax) / 2, 176, wmax, 58, 20, BLACK, 170);
-            rb_text(o, RB_TEXT_16, (PW - wmax) / 2 + 18, 182, wmax - 36, RB_ALIGN_CENTER, TEXT, 255, 1, 2, h.toast);
+        if (h.toast[0] && now < S.toast_until) {  // a message: in the bottom bar in the line's place, off the view's horizon
+            rb_text(o, RB_TEXT_13, 24, 436, PW - 48, RB_ALIGN_CENTER, HI, 255, 1, 2, h.toast);
+        } else {
+            rb_text(o, RB_TEXT_16, 0, 446, PW, RB_ALIGN_CENTER, TEXT, uint8_t(a * 3 / 4), 1, 1, h.subtitle);
         }
         return;
     }

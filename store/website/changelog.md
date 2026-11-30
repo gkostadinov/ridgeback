@@ -17,7 +17,12 @@
   view rises to the tower's cab. A view names what is in sight: camps, summits
   not yet climbed, and how many places are left to find, and which way.
 - Trails drive better: mud lies on the flats, not on slopes; a dug-in wheel
-  keeps its load; short steep pitches are eased. Deep bogs stay deep.
+  keeps its load; short steep pitches are eased; trails go round the big hills'
+  shoulders rather than over them, and fords have gentler banks. Deep bogs stay
+  deep.
+- Views by night are moonlit; what a view names is marked in it with a pennant,
+  and its message waits until the view has settled, low in the frame.
+- When stuck, the game first suggests low range and letting the air down.
 - Challenge trails keep to their grade (easy ones stay drivable on the truck
   as it comes), steer clear of trees and finish at a place.
 - Fewer nags: fuel warnings come once at each step, tips only for a new
