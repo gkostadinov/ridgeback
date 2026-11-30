@@ -132,11 +132,12 @@ void worker(void *)
     }
 }
 
-// The level for a volume: even steps of loudness (about 2.4 dB a tenth, 24 dB from a tenth to full), 0 silent.
+// The level for a volume: even steps of loudness (1.5 dB a tenth, 13.5 dB from a tenth to full; at 30, Glimdock's
+// usual, as loud as it always was), 0 silent.
 int amp_of(int volume)
 {
     volume = std::clamp(volume, 0, 100);
-    return volume == 0 ? 0 : int(18000.f * powf(10.f, -1.2f * (1 - float(volume) / 100)));
+    return volume == 0 ? 0 : int(18000.f * powf(10.f, -0.75f * (1 - float(volume) / 100)));
 }
 }  // namespace
 
