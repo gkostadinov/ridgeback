@@ -178,11 +178,17 @@ void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
     }
 }
 
-void draw_menu(rb_overlay_t *o, const games::Menu &m)
+// notice: a message from the game while the card is up, over the card's words (else none)
+void draw_menu(rb_overlay_t *o, const games::Menu &m, const char *notice)
 {
     rb_fill_round(o, CARD_X, CARD_Y, CARD_W, CARD_H, 24, PANEL_BG, 238);
     rb_text(o, RB_TEXT_20, CARD_X + 20, CARD_Y + 18, CARD_W - 40, RB_ALIGN_LEFT, HI, 255, 0, 1, m.title);
-    rb_text(o, RB_TEXT_13, CARD_X + 20, CARD_Y + 52, CARD_W - 40, RB_ALIGN_LEFT, TEXT2, 255, 1, 4, m.body);
+    if (notice) {
+        rb_fill_round(o, CARD_X + 12, CARD_Y + 46, CARD_W - 24, 72, 14, 0x3A2E12, 250);
+        rb_text(o, RB_TEXT_16, CARD_X + 26, CARD_Y + 52, CARD_W - 52, RB_ALIGN_CENTER, HI, 255, 1, 3, notice);
+    } else {
+        rb_text(o, RB_TEXT_13, CARD_X + 20, CARD_Y + 52, CARD_W - 40, RB_ALIGN_LEFT, TEXT2, 255, 1, 4, m.body);
+    }
     for (int i = 0; i < games::MENU_ROWS; ++i) {
         if (!m.row[i][0]) {
             continue;
@@ -261,11 +267,12 @@ bool update_hud(int64_t now)
         S.toast_until = now + 2000000 + 35000 * int64_t(strlen(h.toast));  // (as long as it takes to read, as the game times it)
     }
     char key[512];  // everything shown, as text: redraw only when it differs
-    snprintf(key, sizeof(key), "%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d", int(S.mode), h.score,
+    snprintf(key, sizeof(key), "%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s", int(S.mode), h.score,
              int(h.meter * 60), int(h.meter2 * 60), h.meter_color != 0xFF6A3A, h.line, int(h.toast[0] && now < S.toast_until), h.toast,
              h.button[0].on, h.button[1].on, h.button[2].on, h.button[3].on, h.button[0].label, h.button[1].label, h.button[2].label,
              h.button[3].label, unsigned(m.seq), int(m.open), unsigned(S.prefs.best), S.prefs.tilt, S.prefs.flip, S.prefs.sound,
-             unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000);
+             unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000,
+             int(h.cinematic * 10), h.title, h.subtitle);  // (a bare view: its fade in steps, its words)
     if (!strcmp(key, S.drawn)) {
         return false;
     }
@@ -282,7 +289,7 @@ bool update_hud(int64_t now)
         break;
     case Mode::Play:
         if (m.open) {
-            draw_menu(o, m);
+            draw_menu(o, m, h.toast[0] && now < S.toast_until ? h.toast : nullptr);
         } else {
             draw_play_hud(o, h, now);
         }
