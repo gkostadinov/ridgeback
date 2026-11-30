@@ -2286,16 +2286,16 @@ private:
         switch (j.kind) {
         case J_DELIVER:
             if (world_.site(j.to).kind == CABIN && !(restored_ >> j.to & 1)) {
-                snprintf(out, size_t(cap), "Supplies to %s (%d of %d)", to, supplies_[j.to] + 1, CABIN_LOADS);
+                snprintf(out, size_t(cap), "Supplies %d/%d: %s", supplies_[j.to] + 1, CABIN_LOADS, to);  // (short: a row shows ~30 letters)
             } else {
-                snprintf(out, size_t(cap), "%s %d crate%s to %s", j.fragile ? "Fragile:" : "Deliver", j.crates, j.crates > 1 ? "s" : "", to);
+                snprintf(out, size_t(cap), "%s%d crate%s: %s", j.fragile ? "Fragile " : "", j.crates, j.crates > 1 ? "s" : "", to);
             }
             break;
         case J_SCOUT:
             snprintf(out, size_t(cap), "Scout %s", to);
             break;
         case J_RECOVER:
-            snprintf(out, size_t(cap), "Winch out a truck stuck near %s", to);
+            snprintf(out, size_t(cap), "Stuck truck: %s", to);
             break;
         default:
             snprintf(out, size_t(cap), "No job");
