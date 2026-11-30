@@ -1396,8 +1396,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                 // (a painter's distance: the further off, the bigger it stands over the haze, in height and breadth alike,
                 // from its true size at the land's edge to 1.65 times at 900 m: known from anywhere, still looming as you
                 // come, no jump where it is drawn as land)
-                // (and past 800 m, a region's mark more again: a goal on the skyline, not a speck)
-                const float big = sqrtf(d / 330) * (L.marked ? 1 + 0.6f * smoothstep(800, 1200, d) : 1.f), az = atan2f(dx, dz);
+                // (and past 700 m a region's mark keeps the size it has there, whatever the distance: a goal on the skyline,
+                // not a speck, and one that only grows as you come)
+                const float big = L.marked && d > 700 ? sqrtf(700.f / 330) * d / 700 : sqrtf(d / 330), az = atan2f(dx, dz);
                 const bool snow = L.region == SNOW && L.kind == 2;
                 // (a region's landmark stands clear of the far outline behind it, known from anywhere: that outline worked
                 // out here and now along its bearing, not the last pass's (which may be from another place); the lift fading
@@ -1416,7 +1417,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                         const float dh = w.coarse_h(x, z) + 3 - sky_at_.y;
                         far = std::max(far, dh / sqrtf(fd * fd + dh * dh));
                     }
-                    clear = far + 0.012f * (1 + smoothstep(520, 1000, d));  // (a wider margin far off: still a shape, not a sliver)
+                    clear = far + 0.016f * (1 + smoothstep(520, 1000, d));  // (a wider margin far off: still a shape, not a sliver)
                 }
                 const float own = elev(L.top - L.h + L.h * big, d), foot = elev(L.top - L.h, d);
                 const float top = own + std::max(0.f, clear - own) * smoothstep(330, 520, d);

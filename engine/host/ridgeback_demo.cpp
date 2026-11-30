@@ -49,7 +49,7 @@ int main(int argc, char **argv)
         game->render(frame.data());
         draw_us += double(now_us() - b), step_us += double(b - a);
         if (t >= next) {
-            char name[64];
+            char name[512];
             snprintf(name, sizeof(name), "%s-%02d.ppm", out.c_str(), shots++);
             write_ppm(name, frame.data());
             next += every;

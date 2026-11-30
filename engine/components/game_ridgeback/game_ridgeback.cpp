@@ -936,7 +936,7 @@ private:
     float view_tower_ = 0;               // 1: the view is from a fire lookout's cab
     float crest_ = 0, crest_t_ = 0, crest_wait_ = 0;  // a crest's camera (0..1), how long it lasts, until another may come
     uint8_t seen_ago_[2] = {};  // how much of the land ahead was in sight a second and half a second ago (0..15)
-    bool at_top_ = false;       // near a summit's top (a crest may come on reaching it)
+    int last_top_ = -1;         // the summit whose top's moment came last (again only once 80 m off it)
     V3 seen_at_{1e9f, 0, 1e9f};  // where the truck was at the last look ahead
     float insight_wait_ = 0;             // until the view says what is in sight
     V3 marks_at_[4];                     // what it named, marked in the frame while the view lasts
@@ -1686,22 +1686,28 @@ private:
                     climbing = world_.coarse_h(truck_.p.x + sinf(a) * 30 * float(r), truck_.p.z + cosf(a) * 30 * float(r)) > truck_.p.y + 2.5f;
                 }
             }
-            bool top = false;
-            for (int i = 0; i < world_.landform_count() && !top; ++i) {
+            int top = -1;
+            for (int i = 0; i < world_.landform_count(); ++i) {
                 const V3 s = world_.summit(i);
                 const float sd = flat_dist(s, truck_.p);
-                top = sd < 30 && truck_.p.y > s.y - 1.5f;  // (on it, not passing round it)
+                top = top < 0 && sd < 30 && truck_.p.y > s.y - 1.5f ? i : top;  // (on it, not passing round it)
                 // (winding up round it: its top still over the truck, whichever way the track turns, is still a climb)
                 climbing = climbing || (sd < 60 && s.y > truck_.p.y + 2.5f);
             }
-            const bool arrived = top && !at_top_;  // (on reaching a summit's top: its moment, a mesa's flat one too)
-            at_top_ = top;
+            // (on reaching a summit's top: its moment, a mesa's flat one too; once, until the truck has been 80 m off it)
+            if (last_top_ >= 0 && flat_dist(world_.summit(last_top_), truck_.p) > 80) {
+                last_top_ = -1;
+            }
+            const bool arrived = top >= 0 && top != last_top_;
+            if (top >= 0) {
+                last_top_ = top;
+            }
             if (arrived) {
                 crest_wait_ = 0;
             }
             if (((truck_.speed() > 2 && !climbing && ((truck_.p.y - near_ring > 2.5f && truck_.p.y - ahead > 6) || opened)) ||
                     (arrived && truck_.speed() > 1)) && crest_wait_ <= 0 && vista_cam_ < 0.1f) {
-                crest_t_ = 4.f, crest_wait_ = 30;
+                crest_t_ = 4.f, crest_wait_ = last_top_ >= 0 ? 90.f : 30.f;  // (round a summit just topped: its rims are no news)
                 if (arrived || truck_.p.y - ahead > 10 || reveal > 11) {
                     moment_t_ = std::max(moment_t_, 7.f);  // (the music's moment: a summit, or a real valley opening, not every dip)
                 }
