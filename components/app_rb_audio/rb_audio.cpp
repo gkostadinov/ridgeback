@@ -41,7 +41,81 @@ struct Effect {
     const Note *notes;
     int count;
 };
-constexpr Effect EFFECTS[RB_SOUND_COUNT] = {{FX_PICKUP, 2}, {FX_HIT, 2}, {FX_LEVEL, 4}, {FX_OVER, 4}, {FX_POWER, 1}, {FX_WARN, 3}, {FX_START, 3}};
+constexpr Note FX_SPLASH[] = {{0, 0, 50, 100, true}, {0, 0, 90, 55, true}, {0, 0, 140, 25, true}};
+constexpr Effect EFFECTS[RB_SOUND_COUNT] = {{FX_PICKUP, 2}, {FX_HIT, 2}, {FX_LEVEL, 4}, {FX_OVER, 4}, {FX_POWER, 1}, {FX_WARN, 3}, {FX_START, 3}, {FX_SPLASH, 3}};
+// The world's sound bed under a game (wind with its gusts, rain, birds,
+// crickets), from noise and the sine table: integer maths, a few operations a
+// sample. q packs the levels (wind, rain, birds, crickets: 0..255 each);
+// chunk() eases toward them every 512 samples, sample() gives one sample at
+// the effects' peak amp (the bed sits well under it).
+struct Bed {
+    uint32_t rnd = 0x9E3779B9u;
+    int32_t lp1 = 0, lp2 = 0, gain = 0;  // gain 0..4096 (fades in and out)
+    int32_t wind = 0, rain = 0, birds = 0, crickets = 0, gust = 128, gust_to = 128, gust_wait = 0;
+    int chirps = 0, note_len = 0, note_t = 0, gap = 0;
+    uint32_t chirp_phase = 0, f0 = 0, f1 = 0, cricket_t = 0, cricket_phase = 0;
+    const int16_t *sine = nullptr;  // the mixer's table (one turn, 256 steps)
+    uint32_t next()
+    {
+        rnd ^= rnd << 13, rnd ^= rnd >> 17, rnd ^= rnd << 5;
+        return rnd;
+    }
+    void chunk(uint32_t q, bool on)
+    {
+        wind += (int32_t(q >> 24) - wind) / 4, rain += (int32_t(q >> 16 & 0xFF) - rain) / 4;
+        birds += (int32_t(q >> 8 & 0xFF) - birds) / 4, crickets += (int32_t(q & 0xFF) - crickets) / 4;
+        if (--gust_wait <= 0) {  // a gust now and then: the wind rises and falls
+            gust_to = 70 + int32_t(next() % 186), gust_wait = 80 + int32_t(next() % 220);
+        }
+        gust += (gust_to - gust) / 20;
+        if (on && !chirps && birds && int32_t(next() % 1000) < birds / 5) {  // a bird: a phrase of 2-5 notes
+            chirps = 2 + int(next() % 4), note_t = 0, gap = 0;
+            note_len = 1700 + int(next() % 1200);
+            f0 = 2600 + next() % 1500, f1 = 2400 + next() % 1900;
+        }
+        (void)on;
+    }
+    int32_t sample(int amp, bool on)
+    {
+        gain += gain < (on ? 4096 : 0) ? 1 : gain > (on ? 4096 : 0) ? -1 : 0;  // about 85 ms in or out
+        if (!gain) {
+            return 0;
+        }
+        const int32_t n = int32_t(next() >> 16) - 32768;
+        lp1 += (n - lp1) >> 3;    // about 1 kHz
+        lp2 += (lp1 - lp2) >> 5;  // about 240 Hz
+        int32_t s = 0;
+        if (wind) {  // a band of noise, 240 Hz-1 kHz: a whoosh
+            s += ((lp1 - lp2) * (amp * wind / 255 * gust / 255) >> 15) * 3 / 8;
+        }
+        if (rain) {  // what's above 1 kHz: a hiss
+            s += ((n - lp1) * (amp * rain / 255) >> 15) / 5;
+        }
+        if (chirps) {
+            if (gap > 0) {
+                --gap;
+            } else {
+                const uint32_t f = f0 + uint32_t((int32_t(f1) - int32_t(f0)) * note_t / note_len);
+                chirp_phase += f * 89478u;
+                const int32_t edge = std::min(note_t, note_len - note_t), env = std::min<int32_t>(256, edge / 2);
+                s += (int32_t(sine[chirp_phase >> 24]) * (amp * birds / 255) >> 15) * env / 256 / 8;
+                if (++note_t >= note_len) {
+                    note_t = 0, gap = 1200 + int(next() % 2400), --chirps;
+                    f0 = f1, f1 = 2400 + next() % 1900;
+                }
+            }
+        }
+        if (crickets) {  // trills: three 12 ms pulses of 4.3 kHz every 0.9 s
+            cricket_phase += 4300u * 89478u;
+            const uint32_t t = cricket_t++ % 43200;
+            if (t < 3456 && (t / 576) % 2 == 0) {
+                s += (int32_t(sine[cricket_phase >> 24]) * (amp * crickets / 255) >> 15) / 14;
+            }
+        }
+        return s * gain >> 12;
+    }
+};
+
 
 struct {
     esp_codec_dev_handle_t speaker = nullptr;
@@ -50,6 +124,9 @@ struct {
     std::atomic<uint32_t> engine_state{0};  // revs, load, whine, slip (0..255 each)
     std::atomic<int64_t> engine_until{0};
     std::atomic<bool> live{false}, asked{false};
+    std::atomic<uint32_t> ambient_state{0};
+    std::atomic<int64_t> ambient_until{0};
+    Bed bed;
     // the mixer (the worker's)
     int16_t sine[256];
     int16_t pcm[256];
@@ -78,8 +155,14 @@ void start_effect(int sound)
     start_note();
 }
 
-bool mix_chunk(int amp, bool engine_on)
+bool ambient_running()
 {
+    return esp_timer_get_time() < A.ambient_until.load();
+}
+
+bool mix_chunk(int amp, bool engine_on, bool bed_on)
+{
+    A.bed.chunk(A.ambient_state.load(), bed_on);
     const uint32_t q = A.engine_state.load();
     A.revs += (int32_t(q >> 24) - A.revs) / 4;
     A.whine += (int32_t(q >> 8 & 0xFF) - A.whine) / 3;
@@ -133,6 +216,7 @@ bool mix_chunk(int amp, bool engine_on)
                     }
                 }
             }
+            out += A.bed.sample(amp, bed_on);
             const int32_t a = out < 0 ? -out : out;
             if (a > 20000) {
                 const int32_t c = std::min<int32_t>(32000, 20000 + (a - 20000) / 3);
@@ -184,17 +268,17 @@ void worker(void *)
                     start_effect(cue);
                 }
             }
-            const bool engine = engine_running();
-            idle = engine || A.fx || A.gain > 0 ? 0 : idle + 1;
+            const bool engine = engine_running(), bed_on = ambient_running();
+            idle = engine || bed_on || A.fx || A.gain > 0 || A.bed.gain > 0 ? 0 : idle + 1;
             if (idle > 60) {  // about 0.6 s of quiet: close
                 break;
             }
-            ok = mix_chunk(A.amp, engine);  // paced by the speaker's DMA: about 10 ms a call
+            ok = mix_chunk(A.amp, engine, bed_on);  // paced by the speaker's DMA: about 10 ms a call
         }
         A.live.store(false);
         A.fx = nullptr;
-        while (ok && A.gain > 0) {
-            ok = mix_chunk(A.amp, false);
+        while (ok && (A.gain > 0 || A.bed.gain > 0)) {
+            ok = mix_chunk(A.amp, false, false);
         }
         esp_codec_dev_close(A.speaker);
         if (!ok) {
@@ -209,6 +293,7 @@ esp_err_t rb_audio_start(int volume)
     for (int i = 0; i < 256; ++i) {
         A.sine[i] = int16_t(lroundf(32767 * sinf(float(i) * 6.28318530718f / 256)));
     }
+    A.bed.sine = A.sine;
     A.amp = std::min(20000, 6 * 30 * std::clamp(volume, 0, 100));  // Glimdock's level: 30 per volume step, games 6x
     A.speaker = bsp_audio_codec_speaker_init();
     A.queue = A.speaker ? xQueueCreate(8, 1) : nullptr;
@@ -225,6 +310,24 @@ void rb_audio_effect(rb_sound_t sound)
     const uint8_t cue = uint8_t(sound);
     if (A.queue && A.amp && cue < RB_SOUND_COUNT) {
         xQueueSend(A.queue, &cue, 0);
+    }
+}
+
+void rb_audio_ambient(float wind, float rain, float birds, float crickets)
+{
+    if (!A.queue || !A.amp) {
+        return;
+    }
+    auto byte = [](float v) {
+        return uint32_t(std::clamp(v, 0.f, 1.f) * 255);
+    };
+    A.ambient_state.store(byte(wind) << 24 | byte(rain) << 16 | byte(birds) << 8 | byte(crickets));
+    A.ambient_until.store(esp_timer_get_time() + 300000);
+    if (!A.live.load() && !A.asked.exchange(true)) {
+        const uint8_t cue = ENGINE;
+        if (xQueueSend(A.queue, &cue, 0) != pdTRUE) {
+            A.asked.store(false);
+        }
     }
 }
 

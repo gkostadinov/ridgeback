@@ -514,7 +514,8 @@ void game_task(void *)
                 uint32_t bit;
                 rb_sound_t sound;
             } ORDER[] = {{games::EV_OVER, RB_SOUND_OVER}, {games::EV_HIT, RB_SOUND_HIT}, {games::EV_LEVEL, RB_SOUND_LEVEL},
-                         {games::EV_POWER, RB_SOUND_POWER}, {games::EV_PICKUP, RB_SOUND_PICKUP}, {games::EV_WARN, RB_SOUND_WARN}};
+                         {games::EV_POWER, RB_SOUND_POWER}, {games::EV_PICKUP, RB_SOUND_PICKUP}, {games::EV_SPLASH, RB_SOUND_SPLASH},
+                         {games::EV_WARN, RB_SOUND_WARN}};
             for (const auto &o : ORDER) {
                 if (ev & o.bit) {
                     rb_audio_effect(o.sound);
@@ -530,6 +531,9 @@ void game_task(void *)
         if (S.prefs.sound && S.mode == Mode::Play) {
             if (S.hud.engine >= 0 && !S.menu.open) {
                 rb_audio_engine(S.hud.engine, S.hud.engine_load, S.hud.engine_whine, S.hud.engine_slip);
+            }
+            if (!S.menu.open && S.hud.ambient_wind + S.hud.ambient_rain + S.hud.ambient_birds + S.hud.ambient_crickets > 0) {
+                rb_audio_ambient(S.hud.ambient_wind, S.hud.ambient_rain, S.hud.ambient_birds, S.hud.ambient_crickets);
             }
         }
         if ((ev & games::EV_SAVE) && S.mode != Mode::Title) {
