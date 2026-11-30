@@ -597,6 +597,9 @@ void game_task(void *)
                     }
                 }
             }
+            if (int op, arg; rb_input_dev(&op, &arg)) {
+                ESP_LOGI(TAG, "debug %d %d: %s", op, arg, S.game->debug(op, arg) ? "done" : "not known");
+            }
             S.game->step(dt, in);
             break;
         case Mode::Paused:

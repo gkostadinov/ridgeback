@@ -44,6 +44,8 @@ struct {
     int64_t start = 0;
     // the Interaction module (its own task: looking for it takes a while)
     std::atomic<bool> module{false}, left{false}, right{false};
+    // a developer's command (op << 8 | arg; -1: none)
+    std::atomic<int> dev{-1};
     // the vibration motor
     bool haptics = false;
     esp_timer_handle_t motor_off = nullptr;
@@ -89,6 +91,17 @@ void module_task(void *)
 void motor_off(void *)
 {
     bsp_motor_set(false);
+}
+
+// A developer's command for the game (Game::debug): two bytes, op and arg.
+esp_err_t dev_rpc(const esp_iris_rpc_request_t *request, uint8_t *, size_t, size_t *size, void *)
+{
+    *size = 0;
+    if (request->payload_size != 2) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    I.dev.store(int(request->payload[0]) << 8 | int(request->payload[1]));
+    return ESP_OK;
 }
 
 esp_err_t script_rpc(const esp_iris_rpc_request_t *request, uint8_t *, size_t, size_t *size, void *)
@@ -193,6 +206,7 @@ esp_err_t rb_input_start(void)
     if (esp_iris_rpc_register(0x4744, 48, script_rpc, nullptr) != ESP_OK) {
         ESP_LOGW(TAG, "scripted touch unavailable");
     }
+    esp_iris_rpc_register(0x4744, 49, dev_rpc, nullptr);  // (a developer's command: none is lost if it fails)
     if (xTaskCreatePinnedToCoreWithCaps(reader, "rb_input", 4096, nullptr, 6, nullptr, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
@@ -219,6 +233,16 @@ bool rb_input_buttons(bool *left, bool *right)
 {
     *left = I.left, *right = I.right;
     return I.module;
+}
+
+bool rb_input_dev(int *op, int *arg)
+{
+    const int d = I.dev.exchange(-1);
+    if (d < 0) {
+        return false;
+    }
+    *op = d >> 8, *arg = d & 0xFF;
+    return true;
 }
 
 void rb_input_haptic(bool strong)

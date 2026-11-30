@@ -33,6 +33,9 @@ void rb_input_motion(rb_motion_t *out);
 bool rb_input_buttons(bool *left, bool *right);
 // A buzz on the vibration motor (strong: a knock), unless haptics are off.
 void rb_input_haptic(bool strong);
+// A developer's command from the RPC 0x4744/49 (two bytes: op, arg), for the game's debug(); true once per
+// command (then it is cleared).
+bool rb_input_dev(int *op, int *arg);
 
 #ifdef __cplusplus
 }
