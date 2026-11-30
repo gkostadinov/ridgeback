@@ -150,7 +150,8 @@ public:
     struct Landform {
         float x, z, h, r, len, ca, sa;  // centre, height, half width and half length (m), its long axis (cos, sin)
         float top;                      // the ground at its top (m)
-        V3 way[4];                      // its track: from the foot, by two switchbacks (a mesa: the ramp's foot thrice), to the top
+        V3 way[4];                      // its track, roughly: the foot, a third and two thirds of the way, the top
+        int16_t track = -1;             // its track's first point (World::trail_points, on to the top by trail_next)
         uint8_t kind, region;           // 0 a ridge or hill, 1 a mesa (a ramp up its +long end), 2 a peak
     };
     static constexpr int MAX_LANDFORMS = 3 * NREGIONS;
@@ -249,6 +250,7 @@ private:
     uint32_t seed_ = 1;
     uint32_t salt_ = 0;
     Landform landforms_[MAX_LANDFORMS];
+    V3 path_[64];  // a summit track being laid (make_landforms' scratch)
     int n_landforms_ = 0;
     void make_landforms();  // the land's own noise (its ground, mud, rock fields and woods); the first land's is 0
     Site sites_[MAX_SITES];
@@ -266,6 +268,7 @@ private:
     CellCache<CellInfo> cells_;
     CellCache<TreeSlot, 32> trees_;
     void add_trail(V3 a, V3 b, uint32_t seed, bool wiggle = true);
+    void add_path(const V3 *pts, int n);  // a trail through these points, as they are
     Challenge challenges_[MAX_CHALLENGES];
     Challenge scratch_;  // a trail being tried (World::make_challenges)
     static constexpr int RIVER_N = int(2 * HALF_W / 2) + 2;
