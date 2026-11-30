@@ -902,7 +902,8 @@ private:
         memset(tiers_, 0, sizeof(tiers_));
         memset(stash_, 0, sizeof(stash_));
         // the truck as it comes: an electric winch, a snorkel, a light bar and a rack (the rest is the garage's)
-        for (int p : {P_WINCH, P_SNORKEL, P_LIGHTS, P_RACK}) {
+        static const int KIT[4] = {P_WINCH, P_SNORKEL, P_LIGHTS, P_RACK};
+        for (int p : KIT) {
             tiers_[p] = 1;
             for (int t = 0; t < NTRUCKS; ++t) {
                 stash_[t][p] = 1;
