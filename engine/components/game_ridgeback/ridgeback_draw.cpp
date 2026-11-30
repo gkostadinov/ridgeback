@@ -1430,8 +1430,10 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                 for (int b = 0; b < nlf; ++b) {
                     float da = lf[a].az - lf[b].az;
                     da -= TAU * floorf((da + PI) / TAU);
-                    if (a != b && lf[a].mark && lf[b].mark && lf[a].d > lf[b].d + 60 && fabsf(da) < lf[b].half && lf[a].top < lf[b].top + 0.02f) {
-                        lf[a].top = lf[b].top + 0.02f;
+                    // (eased in as the two come into line, so it rises as you move, never jumps; a butte is no mark of its own)
+                    if (a != b && lf[a].mark && lf[b].mark && lf[b].kind != 3 && lf[a].d > lf[b].d + 60 && fabsf(da) < lf[b].half &&
+                            lf[a].top < lf[b].top + 0.02f) {
+                        lf[a].top += (lf[b].top + 0.02f - lf[a].top) * smoothstep(1.f, 0.5f, fabsf(da) / lf[b].half);
                     }
                 }
             }
@@ -1460,7 +1462,8 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                         const float shape = k == 1 ? smoothstep(1.f, 0.75f, q) : k == 3 ? smoothstep(1.f, 0.55f, q) : k == 2 ? (1 - q) * (1 - 0.35f * q) / (1 + 0.6f * q) : expf(-2.4f * q * q);
                         const float e = lf[f].base + (lf[f].top - lf[f].base) * shape;  // (their own layer: a shape against the far hills)
                         if (e > best[2]) {  // (a snowy peak: white above two thirds of its height, a cap, not its outline)
-                            best[2] = e, snowline = lf[f].snow ? lf[f].base + 0.65f * (lf[f].top - lf[f].base) : 9.f;
+                            // (its top always white, however little of it shows over what stands in front)
+                            best[2] = e, snowline = lf[f].snow ? std::min(lf[f].base + 0.65f * (lf[f].top - lf[f].base), lf[f].top - 0.008f) : 9.f;
                         }
                     }
                 }

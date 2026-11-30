@@ -89,7 +89,7 @@ const TruckInfo TRUCKS[NTRUCKS] = {
     {"Burro", "Short, light and low, soft tyres and limited slips: climbs well for its price, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1, 0.9f, 0.55f, 1.14f, 1.12f, -0.07f, 1},
     {"Bison", "A big wagon: strong, steady and tough, knocks cost it less, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1, 1.15f, 0.15f, 1.02f, 1.05f, -0.06f, 0.7f},
     {"Jackal", "A light pickup on tall tyres: the quickest, with the clearance to roll over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, PICKUP, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f, 1},
-    {"Ox", "An old workhorse on crawler gears and strong limited slips: it creeps up what stops others, hardy, its winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f, 1.5f, 0.65f, 1.06f, 1.3f, -0.02f, 0.9f},
+    {"Ox", "An old crawler on low gears and limited slips: climbs what stops others; hardy, a winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f, 1.5f, 0.65f, 1.06f, 1.3f, -0.02f, 0.9f},
 };
 
 const char *const SPECIES_SHORT[NSPECIES] = {"Red deer", "Fox", "Wild boar", "Jackrabbit", "Coyote", "Mountain goat", "Snow hare"};
@@ -936,6 +936,8 @@ private:
     float view_tower_ = 0;               // 1: the view is from a fire lookout's cab
     float crest_ = 0, crest_t_ = 0, crest_wait_ = 0;  // a crest's camera (0..1), how long it lasts, until another may come
     uint8_t seen_ago_[2] = {};  // how much of the land ahead was in sight a second and half a second ago (0..15)
+    bool at_top_ = false;       // near a summit's top (a crest may come on reaching it)
+    V3 seen_at_{1e9f, 0, 1e9f};  // where the truck was at the last look ahead
     float insight_wait_ = 0;             // until the view says what is in sight
     V3 marks_at_[4];                     // what it named, marked in the frame while the view lasts
     uint8_t marks_kind_[4] = {};         // (0 a place to find, 1 a summit, 2 a camp: the pennant's colour)
@@ -1656,21 +1658,46 @@ private:
             // (or the view opening: from the eye along the way, how much of the land 100-240 m out is in sight, now
             // against a second ago; topping a rise, it jumps from little to most: the land beyond comes into view)
             const float eye = truck_.p.y + 2.2f;
-            float occ = -1e9f;
+            float occ = -1e9f, low_seen = 1e9f;  // (and how deep it goes, of what is in sight out there)
             int seen = 0;
             for (int k = 1; k <= 24; ++k) {
-                const float dd = float(k) * 10, a = (world_.coarse_h(truck_.p.x + fwd.x * dd, truck_.p.z + fwd.z * dd) - eye) / dd;
+                const float dd = float(k) * 10, h = world_.coarse_h(truck_.p.x + fwd.x * dd, truck_.p.z + fwd.z * dd), a = (h - eye) / dd;
                 if (a >= occ) {
                     occ = a;
-                    seen += dd >= 100 ? 1 : 0;
+                    if (dd >= 100) {
+                        ++seen, low_seen = std::min(low_seen, h);
+                    }
                 }
             }
+            if (flat_dist(truck_.p, seen_at_) > 30) {  // (set down somewhere new: a camp, a tow, a load; what it saw is gone)
+                seen_ago_[0] = seen_ago_[1] = uint8_t(seen);
+            }
+            seen_at_ = truck_.p;
             const int was = seen_ago_[0];
             seen_ago_[0] = seen_ago_[1], seen_ago_[1] = uint8_t(seen);
-            const bool opened = was <= 3 && seen >= 9 && truck_.p.y - near_ring > 1;
-            if (truck_.speed() > 2 && ((truck_.p.y - near_ring > 2.5f && truck_.p.y - ahead > 6) || opened) && crest_wait_ <= 0 && vista_cam_ < 0.1f) {
+            const float reveal = seen > 0 ? truck_.p.y - low_seen : 0.f;  // (how far below, what came into view)
+            const bool opened = was <= 3 && seen >= 9 && truck_.p.y - near_ring > 1 && reveal > 6;
+            // (not on a hill's side: the land just ahead, within 30 degrees of the way, still rises over the truck; at a
+            // summit or a mesa's rim a crest may always come, the wait after a lesser one notwithstanding)
+            bool climbing = false;
+            for (int k = -1; k <= 1 && !climbing; ++k) {
+                const float a = atan2f(fwd.x, fwd.z) + float(k) * 0.5f;
+                for (int r = 1; r <= 2 && !climbing; ++r) {
+                    climbing = world_.coarse_h(truck_.p.x + sinf(a) * 30 * float(r), truck_.p.z + cosf(a) * 30 * float(r)) > truck_.p.y + 2.5f;
+                }
+            }
+            bool top = false;
+            for (int i = 0; i < world_.landform_count() && !top; ++i) {
+                top = flat_dist(world_.summit(i), truck_.p) < 30 && truck_.p.y > world_.summit(i).y - 1.5f;  // (on it, not passing round it)
+            }
+            if (top && !at_top_) {
+                crest_wait_ = 0;  // (once, coming up to it)
+            }
+            at_top_ = top;
+            if (truck_.speed() > 2 && !climbing && ((truck_.p.y - near_ring > 2.5f && truck_.p.y - ahead > 6) || opened) && crest_wait_ <= 0 &&
+                    vista_cam_ < 0.1f) {
                 crest_t_ = 4.f, crest_wait_ = 30;
-                if (truck_.p.y - ahead > 12) {
+                if (truck_.p.y - ahead > 12 || reveal > 15) {
                     moment_t_ = std::max(moment_t_, 7.f);  // (the music's moment: a real valley opening, not every dip)
                 }
             }
@@ -3296,8 +3323,12 @@ private:
             if (truck_peek_ >= 0 && truck_peek_ < NTRUCKS && truck_peek_ != vehicle_) {  // (a row tapped once: that truck, before it is bought or driven)
                 const TruckInfo &T = TRUCKS[truck_peek_];
                 const int len = snprintf(menu_.body, sizeof(menu_.body), "The %s: %s.", T.name, T.what);
-                if (!(vehicles_ >> truck_peek_ & 1) && marks_ < T.price && len > 0 && len + 40 < int(sizeof(menu_.body))) {  // (not yet: what opens it, when it fits)
-                    snprintf(menu_.body + len, sizeof(menu_.body) - size_t(len), " Opens at %d trails or %d Marks.", T.trails, T.price);
+                if (!(vehicles_ >> truck_peek_ & 1) && marks_ < T.price && len > 0) {  // (not yet: what opens it, when it fits)
+                    char opens[48];
+                    const int n = snprintf(opens, sizeof(opens), " Opens at %d trails or %d Marks.", T.trails, T.price);
+                    if (n > 0 && len + n < int(sizeof(menu_.body))) {
+                        memcpy(menu_.body + len, opens, size_t(n) + 1);
+                    }
                 }
             } else {
                 snprintf(menu_.body, sizeof(menu_.body), "Driving the %s. %s.", TRUCKS[vehicle_].name, TRUCKS[vehicle_].what);
@@ -3317,7 +3348,7 @@ private:
                 if (t == truck_peek_ && t != vehicle_ && ((have && job_.kind != J_DELIVER) || (!have && marks_ >= TRUCKS[t].price))) {
                     snprintf(note, sizeof(note), "%s", have ? "Tap again: drive" : "Tap again: buy");
                 }
-                row(t, t != vehicle_, note, "%s%s", TRUCKS[t].name, have ? "" : ": buy it");  // (any other: a tap tells of it)
+                row(t, t != vehicle_, note, "%s%s", TRUCKS[t].name, have || marks_ < TRUCKS[t].price ? "" : ": buy it");  // (any other: a tap tells of it)
             }
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;

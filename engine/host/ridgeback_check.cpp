@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+// Ridgeback's self-check on a desktop (it never ends, so it is checked for its pilot, its menus and its saved
+// progress): the pilot drives the trails for minutes and finds places that pay; a played run opens its camp's menu,
+// takes a job, keeps the job and the Marks through save() and load(), and pays for paint. 30 steps a second with
+// fixed seeds; exits non-zero when a check fails.
+//   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
+#include <stdio.h>
+#include <string.h>
+
+#include "game_ridgeback.h"
+
+namespace {
+
+using games::Hud;
+using games::Input;
+
+constexpr float DT = 1.0f / 30;
+int failures = 0;
+
+void check(bool ok, const char *what)
+{
+    printf("  %s %s\n", ok ? "ok  " : "FAIL", what);
+    failures += ok ? 0 : 1;
+}
+
+void pilot()
+{
+    auto g = games::make_ridgeback();
+    g->set_bot(true);
+    g->reset(1, false);
+    Hud h;
+    g->hud(&h);
+    const int start = h.score;
+    for (int i = 0; i < 30 * 300 && !g->over(); ++i) {
+        g->step(DT, {});
+        g->take_events();
+    }
+    h = Hud{};
+    g->hud(&h);
+    printf("    pilot: %d Marks after 5 minutes (from %d), \"%s\"\n", h.score, start, h.line);
+    check(!g->over() && h.score > start, "the pilot drives on and finds places that pay");
+}
+
+void played()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    auto step = [&](Input in) {
+        g->step(DT, in);
+        g->take_events();
+    };
+    for (int i = 0; i < 30; ++i) {
+        step({});
+    }
+    Input tap;
+    tap.action = true;
+    step(tap);
+    const games::Menu *m = g->menu();
+    check(m && m->open && strstr(m->title, "Camp"), "a tap at the camp opens its menu");
+    Input pick;
+    pick.choice = 0;
+    step(pick);
+    check(m->open && !strcmp(m->title, "Job board"), "the job board");
+    char job[64];
+    snprintf(job, sizeof(job), "%s", m->row[0]);
+    step(pick);
+    Hud h;
+    g->hud(&h);
+    printf("    took \"%s\": \"%s\"\n", job, h.line);
+    check(!m->open && (strstr(h.line, "Deliver") || strstr(h.line, "Scout") || strstr(h.line, "Trial")), "a job taken shows in the status line");
+    static uint8_t blob[2048];
+    const int n = g->save(blob, sizeof(blob));
+    auto g2 = games::make_ridgeback();
+    g2->reset(2, false);
+    const bool loaded = g2->load(blob, n);
+    Hud h2;
+    g2->hud(&h2);
+    printf("    saved %d bytes; loaded: \"%s\"\n", n, h2.line);
+    check(n > 0 && loaded && h2.score == h.score && !strncmp(h.line, h2.line, 12), "save and load keep the job and the Marks");
+    step(tap);
+    static const int ROWS[] = {2, 2};  // the garage, its paint shop
+    for (const int row : ROWS) {
+        Input pick_row;
+        pick_row.choice = row;
+        step(pick_row);
+    }
+    Input buy;
+    buy.choice = 1;
+    step(buy);
+    h = Hud{};
+    g->hud(&h);
+    check(!strncmp(m->title, "Paint", 5) && h.score == 0, "a new colour costs its 150 Marks");
+}
+
+}  // namespace
+
+int main()
+{
+    printf("Ridgeback:\n");
+    pilot();
+    played();
+    printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
+    return failures ? 1 : 0;
+}

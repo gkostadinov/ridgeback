@@ -1,8 +1,9 @@
-# The engine and the games on a desktop (macOS, Linux): the libraries, and a
-# headless run of Ridgeback's demo that writes frames and times them.
-#   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-demo
+# The engine and the game on a desktop (macOS, Linux): the libraries, a headless
+# run of Ridgeback's demo that writes frames and times them, and its self-check.
+#   cmake -S host -B build-host && cmake --build build-host
+#   build-host/ridgeback-check && build-host/ridgeback-demo
 cmake_minimum_required(VERSION 3.16)
-project(glimdock_games_host CXX)
+project(ridgeback_host CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
@@ -20,3 +21,5 @@ target_link_libraries(game_ridgeback PUBLIC games_engine)
 target_compile_options(game_ridgeback PRIVATE -ffast-math)
 add_executable(ridgeback-demo ridgeback_demo.cpp)
 target_link_libraries(ridgeback-demo PRIVATE game_ridgeback)
+add_executable(ridgeback-check ridgeback_check.cpp)
+target_link_libraries(ridgeback-check PRIVATE game_ridgeback)
