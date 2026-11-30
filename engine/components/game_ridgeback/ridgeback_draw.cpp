@@ -677,7 +677,9 @@ void Scenery::draw_post(uint16_t *fb, const Camera &cam, World &w, const View &v
             return;
         }
         const float fog = v.light.fog(dist), dark = 1 - 0.6f * v.dusk;
-        line(fb, a.x, a.y, t.x, t.y, to565(mixc(c3(stem) * dark, c3(v.light.haze), fog)));
+        const uint16_t pole = to565(mixc(c3(stem) * dark, c3(v.light.haze), fog));
+        line(fb, a.x, a.y, t.x, t.y, pole);  // (two pixels wide: it holds up as a mark to steer by)
+        line(fb, a.x + 1, a.y, t.x + 1, t.y, pole);
         const uint16_t c = to565(mixc(c3(cap_col) * dark, c3(v.light.haze), fog * 0.85f));
         line(fb, t.x, t.y, t.x, t.y + 1, c);
         line(fb, t.x + 1, t.y, t.x + 1, t.y + 1, c);
@@ -689,13 +691,13 @@ void Scenery::draw_post(uint16_t *fb, const Camera &cam, World &w, const View &v
             ball(b + V3{0, 0.84f, 0.02f}, 0.2f, 0.15f, 0xEFE8DA, uint32_t(i * 7 + 3), true);
             break;
         case SNOW:
-            prism(b, 0.035f, tall - 0.55f, 4, stem);
-            prism(b + V3{0, tall - 0.55f, 0}, 0.035f, 0.55f, 4, cap_col);
+            prism(b, 0.05f, tall - 0.55f, 4, stem);
+            prism(b + V3{0, tall - 0.55f, 0}, 0.05f, 0.55f, 4, cap_col);
             break;
         default:
-            prism(b, 0.07f, tall - 0.22f, 4, stem);
-            prism(b + V3{0, tall - 0.22f, 0}, 0.074f, 0.22f, 4, cap_col);
-            prism(b + V3{0, tall - 0.16f, 0}, 0.078f, 0.07f, 4, 0xE8822C);
+            prism(b, 0.09f, tall - 0.22f, 4, stem);
+            prism(b + V3{0, tall - 0.22f, 0}, 0.095f, 0.22f, 4, cap_col);
+            prism(b + V3{0, tall - 0.16f, 0}, 0.1f, 0.07f, 4, 0xE8822C);
         }
         solid(fb, cam, v.light, 0, 0, dist);
     }
@@ -762,6 +764,15 @@ void Scenery::draw_animal(uint16_t *fb, const Camera &cam, const View &v, const 
     } else if (sh.horns == 2) {
         for (int s = -1; s <= 1; s += 2) {
             cam.edge_world(fb, head_top + r * (sh.head * 0.4f * float(s)), head_top + r * (sh.head * 0.5f * float(s)) + up * 0.12f - f * 0.22f, dark);
+        }
+    }
+    // by night, caught in the headlamps: two eyes shine back (green-white; a fox's and a coyote's yellower)
+    const V3 eyes = neck + f * (sh.head * 1.15f) + up * (sh.head * 0.3f);
+    const float k = v.light.lamp_at(eyes);
+    if (k > 0.05f && dot(f, cam.pos - eyes) > 0) {
+        const uint16_t shine = a.kind == FOX || a.kind == COYOTE ? rgb(255, 235, 140) : rgb(215, 255, 200);
+        for (int s = -1; s <= 1; s += 2) {
+            cam.glow_at(fb, eyes + r * (sh.head * 0.42f * float(s)), 0.05f + 0.05f * k, shine, 0.7f, 2 + 4 * k);
         }
     }
     const V3 rump = c - f * sh.len + up * sh.tall * 0.5f;

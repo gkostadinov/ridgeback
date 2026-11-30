@@ -443,12 +443,24 @@ public:
         return w.n <= cap ? w.n : 0;
     }
 
-    void step(float dt, const Input &input) override
+    void step(float dt, const Input &input_in) override
     {
         ++steps_;
         dt_avg_ += (std::min(dt, 0.2f) - dt_avg_) * 0.05f;  // the frames' pace (for the vistas)
         dt = std::min(dt, 0.1f);
         toasts(dt);
+        // a part just fitted: the card set aside, the view swung round to the truck's front to see it on, then the
+        // garage again (a tap brings it back sooner); the controls rest meanwhile
+        if (reveal_t_ > 0) {
+            reveal_t_ -= dt;
+            look_yaw_goal_ = 2.5f, look_pitch_goal_ = -0.15f, view_off_ = true;
+            if (reveal_t_ <= 0 || (reveal_t_ < 2.0f && (input_in.action || input_in.tap_x >= 0 || input_in.button >= 0 || input_in.choice != -1))) {
+                reveal_t_ = 0, look_yaw_goal_ = look_pitch_goal_ = 0;
+                open_menu(MenuKind(reveal_menu_));
+            }
+        }
+        static const Input RESTING{};
+        const Input &input = reveal_t_ > 0 ? RESTING : input_in;
         // the player's buttons and menu, first
         if (!demo_) {
             if (input.choice != -1 && menu_.open) {
@@ -466,7 +478,10 @@ public:
                 // a place on the map: its name said, the map stays
             } else if (map_open_ && (input.action || tapped)) {
                 // (a tap on the map's open ground: nothing. It closes by its own button, so a finger that pans it, or
-                // misses a place by a little, never shuts it)
+                // misses a place by a little, never shuts it; a controller's or the module's action button still does)
+                if (input.action && !tapped) {
+                    map_open_ = false;
+                }
             } else if (tapped && !menu_.open && mx * mx + my * my < float((MINI_R + 6) * (MINI_R + 6)) && (tilt_ || pad_ || fabsf(truck_.speed()) < 1.5f)) {
                 open_map();  // a tap on the minimap: the whole map (with two thumbs only when stopped: the steering thumb rests there)
             } else if (tapped && !menu_.open && abs(input.tap_x - W / 2) < 24 && abs(input.tap_y - COMPASS_Y) < 13 && (look_yaw_goal_ != 0 || look_pitch_goal_ != 0)) {
@@ -667,6 +682,7 @@ public:
         } else if (bare < 0.5f && !demo_) {  // (the title's demo: no minimap under the title's toggles)
             draw_minimap(fb);
             draw_compass(fb);
+            draw_spot(fb);
             draw_tilt(fb);
         }
         prof_.mark(1);
@@ -722,6 +738,13 @@ public:
             out->button[i].icon = map_open_ ? MAP_ICONS[i] : ICONS[i];
         }
         snprintf(out->toast, sizeof(out->toast), "%s", toast_);
+        out->night = demo_ ? 0 : dusk();
+        out->map_marks = 0;
+        if (map_open_) {
+            map_marks(out);
+        }
+        out->hiss = air_down_ && tyre_air_ < 0.98f ? 0.55f : 0;
+        out->pump = !air_down_ && tyre_air_ > 0.02f ? 0.6f : 0;
         out->toast_seq = toast_seq_;
         out->engine = demo_ || fuel_ <= 0 || condition_ <= 0 ? -1.f : map_open_ ? std::min(revs_, 0.12f) : revs_;  // (the map up: idling)
         out->engine_load = map_open_ ? 0.f : fabsf(truck_.ctl.throttle);
@@ -922,6 +945,10 @@ private:
     bool pennant_hint_ = false;  // what a red pennant means, said the first time one is in sight (none climbed to yet)
     float pennant_wait_ = 0;     // until the next look for one
     float pennant_seen_t_ = 0;   // how long one has stayed in sight (a second: then said)
+    float reveal_t_ = 0;         // a part just fitted: the view on the truck for a moment, then the garage (reveal_menu_)
+    int reveal_menu_ = 0;
+    int spot_ = -1;              // an animal just told of: a viewfinder's corners round it
+    float spot_t_ = 0;
     int hit_tip_ = 0;                     // "hit hard" said (twice a session at most)
     float power_base_ = 0;                // the engine's power as fitted (damage takes some of it)
     static constexpr int LOCKER_PRICE = 300;  // (the garage's first lockers: PARTS)
@@ -1609,9 +1636,11 @@ private:
         Contact g = world_.touch(truck_.p.x, truck_.p.z);
         const int m = g.surface % NMATS;
         const bool hard = m == TRAIL || m == STONE || m == GROUND;
-        heat_t_ = aired_ && hard && fabsf(v) > 8 ? heat_t_ + dt : std::max(0.f, heat_t_ - dt * 0.5f);
-        if (heat_t_ > 4) {
-            condition_ = std::max(0.f, condition_ - dt * 0.0015f);
+        // (soft tyres heat past ~6.5 m/s on hard ground, past 4 over stone; the faster, the more they wear)
+        const float over = clampf((fabsf(v) - (m == STONE || g.rock ? 4.f : 6.5f)) / 2.5f, 0, 1);
+        heat_t_ = aired_ && hard && over > 0 ? heat_t_ + dt : std::max(0.f, heat_t_ - dt * 0.5f);
+        if (heat_t_ > 3) {
+            condition_ = std::max(0.f, condition_ - dt * 0.0011f * (0.3f + 0.7f * over));
             if (!heat_tip_ && !demo_ && !bot_ && wear_tip_t_ <= 0) {
                 heat_tip_ = true, wear_tip_t_ = 20;
                 toast("Soft tyres heat up fast on hard ground: pump them up on the trail");
@@ -2513,6 +2542,7 @@ private:
         species_ = uint8_t(species_ | 1 << a.kind);
         if (photo) {
             photos_ = uint8_t(photos_ | 1 << a.kind);
+            spot_t_ = 0;
         }
         const int pay = int(((photo ? 120 : 90) + (photo && first_seen ? 90 : 0)) * REGION_PAY[region_at(a.p.z)]);
         earn(pay);
@@ -2560,6 +2590,7 @@ private:
         const bool night = dusk() > 0.6f;
         int n = 0;
         hint_wait_ = std::max(0.f, hint_wait_ - dt);
+        spot_t_ = std::max(0.f, spot_t_ - dt);
         for (Animal &a : animals_) {
             if (!a.on) {
                 continue;
@@ -2610,6 +2641,7 @@ private:
                        vista_cam_ < 0.2f) {  // one not in the album ahead: say so (twice a kind at most, a minute apart; not in a view)
                 a.hinted = true;
                 ++hints_[a.kind], hint_wait_ = 60;
+                spot_ = int(&a - animals_), spot_t_ = 5;  // (a viewfinder's corners round it for a while: where it is)
                 char who[24];
                 snprintf(who, sizeof(who), "%s", species_name(a.kind));
                 who[0] = char(toupper(who[0]));
@@ -3401,7 +3433,7 @@ private:
         case M_GARAGE:
         case M_GARAGE2: {
             snprintf(menu_.title, sizeof(menu_.title), "Garage  ·  %d Marks", marks_);
-            snprintf(menu_.body, sizeof(menu_.body), "Tap a part to fit its next tier (twice: to be sure). The pips: what is fitted now.");
+            snprintf(menu_.body, sizeof(menu_.body), "Tap a part to fit its next tier (from 1000 Marks, tap twice to be sure). The pips: what is fitted now.");
             menu_.title_icon = ICON_COG;
             const int first = k == M_GARAGE ? 0 : 5;
             for (int i = 0; i < 5; ++i) {
@@ -3748,6 +3780,9 @@ private:
                     apply_parts();
                     toast("Fitted: %s, %s", PARTS[p].name, PARTS[p].what[tiers_[p]]);
                     events_ |= EV_POWER | EV_SAVE;
+                    reveal_t_ = 2.6f, reveal_menu_ = k;  // (see it on the truck, then back to the garage)
+                    open_menu(M_NONE);
+                    return;
                 }
             }
             open_menu(k);
@@ -4445,6 +4480,30 @@ private:
         shape(GX, MINI_CY + 13, pitch, SIDE, 4);
     }
 
+    // The animal just told of, picked out: a viewfinder's four corners round it, closing in a little as they come,
+    // gone after a few seconds (or once it is photographed, out of sight or gone).
+    void draw_spot(uint16_t *fb) const
+    {
+        if (spot_ < 0 || spot_t_ <= 0 || !animals_[spot_].on) {
+            return;
+        }
+        const Animal &a = animals_[spot_];
+        P2 c;
+        float d = 0;
+        if (!cam_.screen(a.p + V3{0, 0.5f, 0}, &c, &d) || d < 1 || c.x < 0 || c.x >= W || c.y < 0 || c.y >= H) {
+            return;
+        }
+        const float in = clampf((5 - spot_t_) * 3, 0, 1), r = clampf(1.6f * cam_.focal / d, 6, 30) * (1.6f - 0.6f * in), arm = std::max(3.f, r * 0.45f);
+        const uint16_t col = (int(spot_t_ * 4) & 1) ? rgb(255, 236, 170) : rgb(255, 255, 255);
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sy = -1; sy <= 1; sy += 2) {
+                const float x = c.x + float(sx) * r, y = c.y + float(sy) * r * 0.8f;
+                line(fb, x, y, x - float(sx) * arm, y, col);
+                line(fb, x, y, x, y - float(sy) * arm, col);
+            }
+        }
+    }
+
     void draw_compass(uint16_t *fb) const
     {
         V3 t;
@@ -4490,7 +4549,7 @@ private:
         map_clamp();
         if (map_hints_ < 2) {
             ++map_hints_;
-            toast("Zoom with the buttons%s; drag to move the map, tap a place for its name", pad_ ? " or the stick" : tilt_ ? " or a lean forward and back" : "");
+            toast("Zoom: the buttons%s. Drag to move it; tap a place: its name", pad_ ? " or the stick" : tilt_ ? " or a lean" : "");
         }
     }
 
@@ -4552,7 +4611,7 @@ private:
             map_to_px(p.x, p.z, &sx, &sy);
             sx -= float(tx), sy -= float(ty);
             *d = sx * sx + sy * sy;
-            return *d < 9 * 9;
+            return *d < 14 * 14;  // (a finger's width)
         };
         static const char *const KIND[NKINDS] = {"camp", "cairn", "fire lookout", "cabin", "wreck", "arch", "falls", "old giant", "hot spring", "overlook"};
         int best = -1;
@@ -4606,6 +4665,50 @@ private:
         return true;
     }
 
+    // The map's marks for the app to draw sharp over it: the pin and the job first, then camps, places found or
+    // seen, summits, trailheads; names for the camps, the pin and the job, and for the rest zoomed in.
+    void map_marks(Hud *out) const
+    {
+        auto add = [&](V3 p, uint8_t icon, uint8_t tone, const char *name) {
+            float sx, sy;
+            map_to_px(p.x, p.z, &sx, &sy);
+            const int x = int(sx * 2), y = int(sy * 2);
+            if (out->map_marks >= MAP_MARKS || x < 8 || x > 472 || y < 44 || y > 400 || (x > 400 && y < 76)) {  // (clear of its buttons and the pause)
+                return;
+            }
+            MapMark &m = out->map_mark[out->map_marks++];
+            m.x = int16_t(x), m.y = int16_t(y), m.icon = icon, m.tone = tone;
+            snprintf(m.name, sizeof(m.name), "%s", name ? name : "");
+        };
+        const bool near = map_zoom_ >= 2.5f;
+        if (pin_on_) {
+            add(pin_, ICON_PIN, 3, "Pin");
+        }
+        if (job_.kind != J_NONE) {
+            add(job_spot(), ICON_CRATE, 2, "The job");
+        }
+        for (int pass = 0; pass < 2; ++pass) {  // (camps first: they matter most when the marks run out)
+            for (int s = 0; s < world_.site_count(); ++s) {
+                const Site &site = world_.site(s);
+                const bool camp = site.kind == CAMP, known = found_ >> s & 1, base = is_base(s);
+                if ((pass == 0) != camp || (!known && !explored(site.p.x, site.p.z) && !base)) {
+                    continue;
+                }
+                add(site.p, camp || site.kind == CABIN ? ICON_TENT : ICON_PIN, camp ? 5 : known ? 0 : 4, camp || (near && known) ? site_name(site.name) : "");
+            }
+        }
+        for (int i = 0; i < world_.landform_count(); ++i) {
+            if (world_.landform(i).region < world_.open_regions) {
+                add(world_.summit(i), ICON_PEAK, summits_ >> i & 1 ? 1 : 0, near ? world_.summit_name(i) : "");
+            }
+        }
+        for (int c = 0; c < world_.challenge_count(); ++c) {
+            if (ch_found_ >> c & 1) {
+                add(world_.challenge(c).flag[0], ICON_FLAG, ch_done_ >> c & 1 ? 1 : 2, "");
+            }
+        }
+    }
+
     void draw_map(uint16_t *fb) const
     {
         auto to_px = [&](float x, float z, float * sx, float * sy) {
@@ -4651,62 +4754,7 @@ private:
                 px(fb, int(gx) + e, int(gy), gc);
             }
         }
-        for (int s = 0; s < world_.site_count(); ++s) {
-            float sx, sy;
-            to_px(world_.site(s).p.x, world_.site(s).p.z, &sx, &sy);
-            mark(fb, sx, sy, s, true);
-        }
-        for (int i = 0; i < world_.landform_count(); ++i) {  // summits: a little peak, blue till reached, then green
-            if (world_.landform(i).region >= world_.open_regions) {
-                continue;
-            }
-            float sx, sy;
-            to_px(world_.summit(i).x, world_.summit(i).z, &sx, &sy);
-            const uint16_t col = summits_ >> i & 1 ? rgb(110, 210, 110) : rgb(110, 170, 255);
-            for (int e = 0; e < 4; ++e) {
-                for (int q = -e; q <= e; ++q) {
-                    px(fb, int(sx) + q, int(sy) - 3 + e, col);
-                }
-            }
-        }
-        for (int c = 0; c < world_.challenge_count(); ++c) {  // trailheads found: an orange flag, green once done
-            if (!(ch_found_ >> c & 1)) {
-                continue;
-            }
-            float sx, sy;
-            to_px(world_.challenge(c).flag[0].x, world_.challenge(c).flag[0].z, &sx, &sy);
-            const uint16_t col = ch_done_ >> c & 1 ? rgb(110, 210, 110) : rgb(255, 130, 50);
-            for (int e = 0; e < 6; ++e) {
-                px(fb, int(sx), int(sy) - e, rgb(230, 220, 200));
-            }
-            for (int e = 0; e < 3; ++e) {
-                for (int q = 0; q <= 2 - e; ++q) {
-                    px(fb, int(sx) + 1 + q, int(sy) - 5 + e, col);
-                }
-            }
-        }
-        if (job_.kind != J_NONE) {
-            float sx, sy;
-            to_px(job_spot().x, job_spot().z, &sx, &sy);
-            const uint16_t c = (int(time_ * 4) & 1) ? rgb(255, 150, 60) : rgb(255, 230, 160);
-            for (int e = -4; e <= 4; ++e) {
-                px(fb, int(sx) + e, int(sy) - 4, c);
-                px(fb, int(sx) + e, int(sy) + 4, c);
-                px(fb, int(sx) - 4, int(sy) + e, c);
-                px(fb, int(sx) + 4, int(sy) + e, c);
-            }
-        }
-        if (pin_on_) {  // the pin: a blue diamond
-            float sx, sy;
-            to_px(pin_.x, pin_.z, &sx, &sy);
-            for (int e = 0; e <= 5; ++e) {
-                for (int q = -(5 - e); q <= 5 - e; ++q) {
-                    if (abs(q) == 5 - e) {
-                        px(fb, int(sx) + q, int(sy) - e, rgb(120, 190, 255)), px(fb, int(sx) + q, int(sy) + e, rgb(120, 190, 255));
-                    }
-                }
-            }
-        }
+        // (the places, summits, trailheads, the job and the pin: the app's sharp marks over the map, Hud::map_mark)
         float tx, ty;
         to_px(truck_.p.x, truck_.p.z, &tx, &ty);
         const float th = atan2f(truck_.bz.x, truck_.bz.z), c = cosf(th), s = sinf(th);

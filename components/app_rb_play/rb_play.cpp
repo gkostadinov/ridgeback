@@ -50,6 +50,7 @@ constexpr float LOOK_REACH = 150;      // px of drag to look right round
 constexpr float THUMB_REACH = 60;      // px of thumb travel for full steering or pedal
 constexpr float TILT_FULL = 0.5f;      // radians of tilt for full steering (~29 degrees)
 constexpr int64_t TAP_US = 260000;     // a tap: up within this, moved under TAP_MOVE
+constexpr int64_t CARD_GUARD = 500000; // a card's taps count from this long after it last changed
 constexpr int TAP_MOVE = 18;
 constexpr float COUNTDOWN = 1.8f;      // the getting-ready count, s (the tilt levels as the board is held)
 constexpr uint8_t DEFAULT_IMU_MAP = 8; // Glimdock's mapping of the IMU's axes to the screen's (NVS mshell/imumap)
@@ -208,6 +209,27 @@ void gauge(rb_overlay_t *o, int x, int y, int ic, float v, uint32_t color)
     rb_fill_round(o, x + 30, y + 7, std::max(8, int(106 * std::clamp(v, 0.f, 1.f))), 10, 5, color, 255);
 }
 
+// The map's marks, sharp over the game's map: a canvas badge ringed by what it is (brass a camp, moss done, rust the
+// job's, blue the pin, grey not yet visited), its picture in it, its name on a tag beside it.
+void draw_map_marks(rb_overlay_t *o, const games::Hud &h)
+{
+    static const uint32_t RING[6] = {INK, MOSS, RUST, 0x3C7DD9, INK3, BRASS_D};
+    for (int i = h.map_marks - 1; i >= 0; --i) {  // (the first, most important, drawn last: on top)
+        const games::MapMark &m = h.map_mark[i];
+        const uint32_t ring = RING[std::min<int>(m.tone, 5)];
+        rb_fill_circle(o, m.x + 1, m.y + 2, 15, BLACK, 90);
+        rb_fill_circle(o, m.x, m.y, 15, ring, 245);
+        rb_fill_circle(o, m.x, m.y, 12, m.tone == 4 ? PAPER_D : PAPER_L, 250);
+        icon(o, m.icon, m.x - 12, m.y - 12, m.tone == 4 ? INK2 : INK, m.tone == 5 ? BRASS : INK3, 255);
+        if (m.name[0]) {
+            const int tw = rb_text_width(RB_TEXT_13, m.name), w = tw + 16, x = m.x + 20 + w > PW - 4 ? m.x - 20 - w : m.x + 18;
+            rb_fill_round(o, x, m.y - 10, w, 20, 8, PAPER_L, 225);
+            rb_fill_round(o, x, m.y - 10, 4, 20, 2, ring, 255);
+            rb_text(o, RB_TEXT_13, x + 9, m.y - 8, tw + 2, RB_ALIGN_LEFT, INK, 255, 0, 1, m.name);
+        }
+    }
+}
+
 void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
 {
     if (h.cinematic > 0.5f) {  // a view seen bare: its name in the top bar, a line in the bottom one (the game draws the bars)
@@ -238,12 +260,15 @@ void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
             }
         }
     }
+    if (h.map) {
+        draw_map_marks(o, h);
+    }
     // a message pinned up under them (never over the view's middle, where what it tells of is); else the status line
     if (h.toast[0] && now < S.toast_until) {
-        note(o, NOTE_Y, 400, h.toast, 245);
+        note(o, NOTE_Y, 400, h.toast, 245 - int(60 * h.night));
     } else if (h.line[0]) {
         const int lw = std::min(PW - 120, rb_text_width(RB_TEXT_13, h.line) + 28), lx = (PW - lw) / 2;
-        rb_fill_round(o, lx, NOTE_Y, lw, 22, 11, PAPER_L, 215);
+        rb_fill_round(o, lx, NOTE_Y, lw, 22, 11, PAPER_L, 215 - int(90 * h.night));
         rb_text(o, RB_TEXT_13, lx + 14, NOTE_Y + 3, lw - 28, RB_ALIGN_CENTER, INK, 255, 1, 1, h.line);  // (too long: an ellipsis)
     }
     rb_fill_circle(o, PAUSE_X, PAUSE_Y, PAUSE_R, LEATHER, 225);  // pause: two bars on a leather button
@@ -257,7 +282,7 @@ void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
         const int bx = button_x(k++, n);
         const bool on = h.button[i].on, pressed = S.press_button == i, wide = rb_text_width(RB_TEXT_16, h.button[i].label) > BTN_W - 46;
         const int dy = pressed ? 3 : 0;
-        raised(o, bx, BTN_Y, BTN_W, BTN_H, 12, on ? MOSS : PAPER_L, on ? MOSS_D : PAPER_E, 235, pressed);
+        raised(o, bx, BTN_Y, BTN_W, BTN_H, 12, on ? MOSS : PAPER_L, on ? MOSS_D : PAPER_E, 235 - int(95 * h.night), pressed);  // (dimmer by night)
         icon(o, h.button[i].icon, bx + 8, BTN_Y + dy + 9, on ? CREAM : INK, on ? MOSS_L : INK3, 255);
         const rb_text_size_t size = wide ? RB_TEXT_13 : RB_TEXT_16;
         rb_text(o, size, bx + 37, BTN_Y + dy + (BTN_H - 4 - rb_text_height(size)) / 2, BTN_W - 42, RB_ALIGN_LEFT, on ? CREAM : INK, 255, 0, 1,
@@ -498,19 +523,23 @@ bool update_hud(int64_t now)
             continue;
         }
         if (S.mode == Mode::Play && m.open) {
-            const int c = menu_choice(f.sx, f.sy);
+            const int c = f.t0 > S.card_at + CARD_GUARD ? menu_choice(f.sx, f.sy) : -1;  // (not yet counted: not drawn pressed)
             S.press_row = c != -1 ? c : S.press_row;
         } else if (f.button >= 0) {
             S.press_button = f.button;
         }
     }
+    uint32_t marks = uint32_t(h.map_marks);  // (the map's marks: where they are, as one number)
+    for (int i = 0; i < h.map_marks; ++i) {
+        marks = marks * 31 + uint32_t(h.map_mark[i].x) * 7 + uint32_t(h.map_mark[i].y) + h.map_mark[i].tone + uint32_t(h.map_mark[i].name[0]);
+    }
     char key[512];  // everything shown, as text: redraw only when it differs
-    snprintf(key, sizeof(key), "%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s", int(S.mode), h.score,
+    snprintf(key, sizeof(key), "%u|%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s", unsigned(marks), int(S.mode), h.score,
              int(h.meter * 60), int(h.meter2 * 60), h.meter_color != 0xFF6A3A, h.line, int(h.toast[0] && now < S.toast_until), h.toast,
              h.button[0].on, h.button[1].on, h.button[2].on, h.button[3].on, h.button[0].label, h.button[1].label, h.button[2].label,
              h.button[3].label, unsigned(m.seq), int(m.open), unsigned(S.prefs.best), S.prefs.tilt, S.prefs.flip, S.prefs.sound * 1000 + S.prefs.volume,
              unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000,
-             int(h.cinematic * 10) + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000, h.title,
+             int(h.cinematic * 10) + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000 + int(h.night * 4) * 100000, h.title,
              h.subtitle);  // (a bare view: its fade in steps, its words; what is pressed in)
     if (!strcmp(key, S.drawn)) {
         return false;
@@ -815,8 +844,8 @@ void game_task(void *)
             if (S.menu.open) {  // the card takes the taps (and a controller's d-pad and buttons)
                 in = games::Input{};
                 // (a tap counts only when its finger went down on this card, a beat after it came: a quick second
-                // tap on the last card, or a bounce, never picks the row now under it)
-                in.choice = tapped && S.tap_t0 > S.card_at + 300000 ? menu_choice(tx, ty) : -1;
+                // tap on the last card, or a bounce, never picks the row now under it, nor buys a part's next tier)
+                in.choice = tapped && S.tap_t0 > S.card_at + CARD_GUARD ? menu_choice(tx, ty) : -1;
                 if (pad.connected) {
                     int rows[games::MENU_ROWS], n = 0;
                     for (int i = 0; i < games::MENU_ROWS; ++i) {
@@ -908,6 +937,9 @@ void game_task(void *)
             if (S.hud.ambient_wind + S.hud.ambient_rain + S.hud.ambient_birds + S.hud.ambient_crickets > 0) {  // the land goes on under a card, softer
                 const float k = aside ? 0.6f : 1.f;
                 rb_audio_ambient(S.hud.ambient_wind * k, S.hud.ambient_rain * k, S.hud.ambient_birds * k, S.hud.ambient_crickets * k);
+            }
+            if (S.hud.hiss > 0 || S.hud.pump > 0) {  // the tyres' air, let out or pumped in
+                rb_audio_tyres(S.hud.hiss, S.hud.pump);
             }
             if (S.hud.music || S.hud.crunch > 0 || S.hud.wade > 0 || S.hud.reel > 0 || S.hud.strain > 0) {  // round the truck, and the music (on under a card)
                 const bool still = aside;

@@ -35,6 +35,8 @@ void rb_audio_ambient(float wind, float rain, float birds, float crickets);
 // rolling (crunch) on ground (games::AudioState::ground), water at the wheels, a winch reeling and its
 // cable's strain (0..1 each); the music's mood (0 none, 1 open land, 2 camp, 3 night) and key (0..3).
 void rb_audio_world(float crunch, int ground, float wade, float reel, float strain, int music, int key);
+// The tyres' air (0..1 each, held ~0.3 s like the others): let out (a hiss), pumped in (the compressor).
+void rb_audio_tyres(float hiss, float pump);
 
 #ifdef __cplusplus
 }
