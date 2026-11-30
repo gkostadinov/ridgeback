@@ -935,6 +935,7 @@ private:
     float view_rim_ = 0;                 // how far out toward the edge the camera floats (a mesa's broad top: out to its rim)
     float view_tower_ = 0;               // 1: the view is from a fire lookout's cab
     float crest_ = 0, crest_t_ = 0, crest_wait_ = 0;  // a crest's camera (0..1), how long it lasts, until another may come
+    uint8_t seen_ago_[2] = {};  // how much of the land ahead was in sight a second and half a second ago (0..15)
     float insight_wait_ = 0;             // until the view says what is in sight
     V3 marks_at_[4];                     // what it named, marked in the frame while the view lasts
     uint8_t marks_kind_[4] = {};         // (0 a place to find, 1 a summit, 2 a camp: the pennant's colour)
@@ -1652,7 +1653,22 @@ private:
                 const float a = float(k) * TAU / 4 + 0.4f;
                 near_ring += world_.coarse_h(truck_.p.x + sinf(a) * 50, truck_.p.z + cosf(a) * 50) * 0.25f;
             }
-            if (truck_.speed() > 2 && truck_.p.y - near_ring > 2.5f && truck_.p.y - ahead > 6 && crest_wait_ <= 0 && vista_cam_ < 0.1f) {
+            // (or the view opening: from the eye along the way, how much of the land 100-240 m out is in sight, now
+            // against a second ago; topping a rise, it jumps from little to most: the land beyond comes into view)
+            const float eye = truck_.p.y + 2.2f;
+            float occ = -1e9f;
+            int seen = 0;
+            for (int k = 1; k <= 24; ++k) {
+                const float dd = float(k) * 10, a = (world_.coarse_h(truck_.p.x + fwd.x * dd, truck_.p.z + fwd.z * dd) - eye) / dd;
+                if (a >= occ) {
+                    occ = a;
+                    seen += dd >= 100 ? 1 : 0;
+                }
+            }
+            const int was = seen_ago_[0];
+            seen_ago_[0] = seen_ago_[1], seen_ago_[1] = uint8_t(seen);
+            const bool opened = was <= 3 && seen >= 9 && truck_.p.y - near_ring > 1;
+            if (truck_.speed() > 2 && ((truck_.p.y - near_ring > 2.5f && truck_.p.y - ahead > 6) || opened) && crest_wait_ <= 0 && vista_cam_ < 0.1f) {
                 crest_t_ = 4.f, crest_wait_ = 30;
                 if (truck_.p.y - ahead > 12) {
                     moment_t_ = std::max(moment_t_, 7.f);  // (the music's moment: a real valley opening, not every dip)
