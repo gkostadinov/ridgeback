@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+// The fingers on the glass and the board's motion, read by this component's
+// task (100 Hz). Readers get a snapshot. See README.md.
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    int n;               // fingers down, 0..2
+    int16_t x[2], y[2];  // panel pixels, 0..479 (rotation 0)
+} rb_touch_t;
+
+typedef struct {
+    bool ok;             // the IMU answered
+    float accel[3];      // g, the sensor's axes
+    float gyro[3];       // degrees per second
+} rb_motion_t;
+
+// Starts the touch panel, the IMU and the reading task; registers the scripted
+// touch RPC (0x4744/48: keyframes of 11 bytes, as Glimdock's). Call once.
+esp_err_t rb_input_start(void);
+void rb_input_touch(rb_touch_t *out);
+void rb_input_motion(rb_motion_t *out);
+
+#ifdef __cplusplus
+}
+#endif

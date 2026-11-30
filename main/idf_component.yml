@@ -1,0 +1,12 @@
+dependencies:
+  idf: ">=6.2"
+  esp-mosaico-bsp:
+    version: "*"
+    override_path: "../../../submodule/esp-mosaico-bsp/components/esp-mosaico-bsp"
+  esp_iris:
+    version: "*"
+    override_path: "../../../submodule/esp-mosaico-utils/ESP-Iris/components/esp_iris"
+  # Pulled by the BSP's display options (never started here); LVGL 9.6
+  # deprecates headers the BSP's adapter uses.
+  espressif/esp_lvgl_adapter: "0.6.2"
+  lvgl/lvgl: "==9.5.0"
