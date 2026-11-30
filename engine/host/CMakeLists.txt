@@ -1,0 +1,22 @@
+# The engine and the games on a desktop (macOS, Linux): the libraries, and a
+# headless run of Ridgeback's demo that writes frames and times them.
+#   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-demo
+cmake_minimum_required(VERSION 3.16)
+project(glimdock_games_host CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+set(E "${CMAKE_CURRENT_LIST_DIR}/../components/games_engine")
+set(R "${CMAKE_CURRENT_LIST_DIR}/../components/game_ridgeback")
+add_library(games_engine STATIC ${E}/games_common.cpp ${E}/games_3d.cpp ${E}/games_light.cpp ${E}/games_fx.cpp ${E}/games_sky.cpp
+    ${E}/games_terrain.cpp ${E}/games_model.cpp ${E}/games_vehicle.cpp ${E}/games_vehicle_fx.cpp)
+target_include_directories(games_engine PUBLIC ${E})
+target_compile_options(games_engine PRIVATE -ffast-math)
+add_library(game_ridgeback STATIC ${R}/ridgeback_world.cpp ${R}/ridgeback_truck.cpp ${R}/ridgeback_draw.cpp ${R}/game_ridgeback.cpp)
+target_include_directories(game_ridgeback PUBLIC ${R})
+target_link_libraries(game_ridgeback PUBLIC games_engine)
+target_compile_options(game_ridgeback PRIVATE -ffast-math)
+add_executable(ridgeback-demo ridgeback_demo.cpp)
+target_link_libraries(ridgeback-demo PRIVATE game_ridgeback)
