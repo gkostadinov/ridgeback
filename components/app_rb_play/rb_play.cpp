@@ -449,6 +449,11 @@ void game_task(void *)
         // a tap on the menu card, the title screen or the pause card (by where the finger went down)
         const int tx = S.f[0].sx, ty = S.f[0].sy;
         games::Input in = read_controls(touch, now, &pause_tap, &title_tap);
+        bool left = false, right = false;
+        if (rb_input_buttons(&left, &right)) {  // the Interaction module: pedals (the game asks for them)
+            in.module = true, in.module_left = left, in.module_right = right;
+            in.left = in.left || left, in.right = in.right || right;
+        }
         const bool tapped = in.tap_x >= 0 || title_tap >= 0;
         switch (S.mode) {
         case Mode::Title:
@@ -516,6 +521,13 @@ void game_task(void *)
                     break;
                 }
             }
+        }
+        if (S.mode == Mode::Play && (ev & (games::EV_HIT | games::EV_OVER))) {  // a knock: a buzz
+            rb_input_haptic(true);
+        } else if (S.mode == Mode::Play && (ev & (games::EV_LEVEL | games::EV_POWER | games::EV_PICKUP))) {
+            rb_input_haptic(false);
+        }
+        if (S.prefs.sound && S.mode == Mode::Play) {
             if (S.hud.engine >= 0 && !S.menu.open) {
                 rb_audio_engine(S.hud.engine, S.hud.engine_load, S.hud.engine_whine, S.hud.engine_slip);
             }

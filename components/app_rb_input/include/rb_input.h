@@ -28,6 +28,11 @@ typedef struct {
 esp_err_t rb_input_start(void);
 void rb_input_touch(rb_touch_t *out);
 void rb_input_motion(rb_motion_t *out);
+// The Interaction module's two buttons (the game's pedals), when one is fitted
+// in either slot: false when none is.
+bool rb_input_buttons(bool *left, bool *right);
+// A buzz on the vibration motor (strong: a knock), unless haptics are off.
+void rb_input_haptic(bool strong);
 
 #ifdef __cplusplus
 }

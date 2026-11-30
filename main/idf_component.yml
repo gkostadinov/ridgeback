@@ -3,6 +3,10 @@ dependencies:
   esp-mosaico-bsp:
     version: "*"
     override_path: "../../../submodule/esp-mosaico-bsp/components/esp-mosaico-bsp"
+  # The Interaction module (either slot): its buttons are the game's pedals.
+  mosaico_module_interact:
+    version: "*"
+    override_path: "../../../submodule/esp-mosaico-bsp/components/mosaico_module_interact"
   esp_iris:
     version: "*"
     override_path: "../../../submodule/esp-mosaico-utils/ESP-Iris/components/esp_iris"

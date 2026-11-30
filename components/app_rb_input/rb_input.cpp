@@ -16,6 +16,9 @@
 #include "esp_lcd_touch.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "mosaico_module_interact.h"
+#include "mosaico_module_mgr.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -39,7 +42,54 @@ struct {
     int count = 0;
     std::atomic<bool> pending{false}, running{false};
     int64_t start = 0;
+    // the Interaction module (its own task: looking for it takes a while)
+    std::atomic<bool> module{false}, left{false}, right{false};
+    // the vibration motor
+    bool haptics = false;
+    esp_timer_handle_t motor_off = nullptr;
 } I;
+
+void module_task(void *)
+{
+    mosaico_module_mgr_init(nullptr);  // (idempotent)
+    mosaico_interact_handle_t board = nullptr;
+    mosaico_interact_info_t info = {};
+    for (;;) {
+        if (!board) {
+            mosaico_interact_config_t cfg = MOSAICO_INTERACT_DEFAULT_CONFIG();
+            cfg.discovery_timeout_ms = 300;
+            cfg.led_brightness = 0;
+            if (mosaico_interact_open(&cfg, &board) != ESP_OK || mosaico_interact_get_info(board, &info) != ESP_OK) {
+                if (board) {
+                    mosaico_interact_close(board);
+                }
+                board = nullptr;
+                vTaskDelay(pdMS_TO_TICKS(5000));  // a short look now and then
+                continue;
+            }
+            ESP_LOGI(TAG, "Interaction module: its buttons are the pedals");
+            I.module = true;
+        }
+        mosaico_module_mgr_info_t m = {};
+        if (mosaico_module_mgr_get_info(info.slot, &m) == ESP_OK && m.presence == MOSAICO_MODULE_PRESENCE_ABSENT) {
+            mosaico_interact_close(board);
+            board = nullptr;
+            I.module = false, I.left = false, I.right = false;
+            ESP_LOGI(TAG, "Interaction module removed");
+            continue;
+        }
+        mosaico_interact_inputs_t in = {};
+        if (mosaico_interact_read_inputs(board, &in) == ESP_OK) {
+            I.left = in.left_pressed, I.right = in.right_pressed;
+        }
+        vTaskDelay(pdMS_TO_TICKS(15));
+    }
+}
+
+void motor_off(void *)
+{
+    bsp_motor_set(false);
+}
 
 esp_err_t script_rpc(const esp_iris_rpc_request_t *request, uint8_t *, size_t, size_t *size, void *)
 {
@@ -146,7 +196,40 @@ esp_err_t rb_input_start(void)
     if (xTaskCreatePinnedToCoreWithCaps(reader, "rb_input", 4096, nullptr, 6, nullptr, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
+    if (xTaskCreatePinnedToCore(module_task, "rb_module", 4096, nullptr, 4, nullptr, 0) != pdPASS) {
+        ESP_LOGW(TAG, "no Interaction module support");
+    }
+    // The vibration motor, if Glimdock's setting allows (mshell/haptics; on by default).
+    uint8_t on = 1;
+    nvs_handle_t h;
+    if (nvs_open("mshell", NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u8(h, "haptics", &on);
+        nvs_close(h);
+    }
+    const esp_timer_create_args_t args = {.callback = motor_off, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "rb_motor",
+                                          .skip_unhandled_events = true};
+    I.haptics = on && bsp_motor_init() == ESP_OK && esp_timer_create(&args, &I.motor_off) == ESP_OK;
+    if (I.haptics) {
+        bsp_motor_set(false);
+    }
     return ESP_OK;
+}
+
+bool rb_input_buttons(bool *left, bool *right)
+{
+    *left = I.left, *right = I.right;
+    return I.module;
+}
+
+void rb_input_haptic(bool strong)
+{
+    if (!I.haptics) {
+        return;
+    }
+    esp_timer_stop(I.motor_off);  // the BSP's own tap feedback: 18-40 ms
+    bsp_motor_set_strength(strong ? 45 : 24);
+    bsp_motor_set(true);
+    esp_timer_start_once(I.motor_off, strong ? 40000 : 18000);
 }
 
 void rb_input_touch(rb_touch_t *out)

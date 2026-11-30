@@ -12,4 +12,11 @@ publishes snapshots under a spinlock.
 - **Scripted touch:** ESP-Iris RPC 0x4744/48, the format Glimdock's shell uses
   (keyframes of 11 bytes: ms u16, fingers u8, x/y i16 for two points), replaces
   the panel's fingers while it plays. For tests without a finger on the glass.
-- **Dependencies:** esp-mosaico-bsp, esp_lcd, esp_timer, esp_iris.
+- **Interaction module:** a second task (`rb_module`, priority 4) looks for the
+  module in either slot (a short look every 5 s), then reads its buttons every
+  15 ms; `rb_input_buttons()` gives them (the game's pedals). Pulled out, it is
+  let go and looked for again.
+- **Haptics:** `rb_input_haptic()` buzzes the vibration motor (18 or 40 ms, an
+  esp_timer switches it off), unless Glimdock's haptics setting is off.
+- **Dependencies:** esp-mosaico-bsp, mosaico_module_interact, mosaico_module_mgr,
+  esp_lcd, esp_timer, esp_iris, nvs_flash.
