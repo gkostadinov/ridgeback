@@ -244,8 +244,12 @@ public:
             summits = r.get<uint16_t>();
         }
         uint8_t stash[NTRUCKS][NPARTS];
-        for (int t = 0; t < NTRUCKS; ++t) {  // (before 6, parts fitted every truck: each keeps what it had)
-            memcpy(stash[t], tiers, NPARTS);
+        for (int t = 0; t < NTRUCKS; ++t) {  // (before 6, parts fitted every truck: each keeps what it had; the newer trucks stock)
+            if (t < 3) {
+                memcpy(stash[t], tiers, NPARTS);
+            } else {
+                memset(stash[t], 0, NPARTS);
+            }
         }
         uint8_t species = 0;
         if (version >= 6) {
@@ -1491,7 +1495,9 @@ private:
         for (const VehicleWheel &wh : truck_.wheel) {
             spinning += wh.contact && fabsf(truck_.ctl.throttle) > 0.3f ? clampf(wh.slip - 1, 0, 1) : 0;
         }
-        stuck_t_ = fabsf(truck_.speed()) < 0.7f && fabsf(truck_.ctl.throttle) > 0.3f && spinning > 0.8f ? stuck_t_ + dt : std::max(0.f, stuck_t_ - dt * 0.5f);
+        // (or the pedal down and going nowhere at all: bellied in mud, the light wheel of an open axle idling)
+        stuck_t_ = fabsf(truck_.ctl.throttle) > 0.3f && (fabsf(truck_.speed()) < 0.3f || (fabsf(truck_.speed()) < 0.7f && spinning > 0.8f)) ? stuck_t_ + dt
+                   : std::max(0.f, stuck_t_ - dt * 0.5f);
         if (stuck_t_ > 2.5f && stuck_t_ - dt <= 2.5f && boards_ > 0 && boards_t_ <= 0) {
             toast("Stuck? %s to lay traction boards (%d left)", act(false), boards_);
         }
@@ -1856,11 +1862,12 @@ private:
     // A kind seen (or photographed) for the first time in this land: the logbook, a reward.
     void log_species(const Animal &a, bool photo)
     {
+        const bool first_seen = !(species_ >> a.kind & 1);  // (a photo of one never seen: both rewards)
         species_ = uint8_t(species_ | 1 << a.kind);
         if (photo) {
             photos_ = uint8_t(photos_ | 1 << a.kind);
         }
-        const int pay = int((photo ? 120 : 90) * REGION_PAY[region_at(a.p.z)]);
+        const int pay = int(((photo ? 120 : 90) + (photo && first_seen ? 90 : 0)) * REGION_PAY[region_at(a.p.z)]);
         earn(pay);
         rep_ += 3;
         int seen = 0;
