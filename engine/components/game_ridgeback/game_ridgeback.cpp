@@ -1953,6 +1953,12 @@ private:
         const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 3.f * v + 3.5f * c,
               up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + (5.f + 7.f * view_tower_) * v + 2.4f * c;  // (from a tower: up at its cab)
         V3 want = truck_.p + vd * (view_rim_ * v) - vd * back + side * (6.f * v) + V3{0, std::max(0.9f, up), 0};
+        {  // (a building between the truck and the camera, or round it: the camera comes in to stand before it, higher)
+            const float t = building_cut(truck_.p, want);
+            if (t < 1) {
+                want = truck_.p + (want - truck_.p) * std::max(0.3f, t - 0.06f) + V3{0, (1 - t) * 2.6f, 0};
+            }
+        }
         want.y = std::max(want.y, world_.ground(want.x, want.z) + 1.5f);
         if (!eye_set_) {
             eye_ = want, eye_set_ = true;
@@ -1963,6 +1969,62 @@ private:
         const float aim = yaw - 0.22f * v;  // (a little toward the truck: it sits in the frame's left third)
         const V3 far = eye_ + V3{sinf(aim), 0, cosf(aim)} * 80 + V3{0, -80 * 0.23f, 0};  // (the view: out over the fall, 13 degrees down)
         cam_.look_at(eye_, near + (far - near) * std::max(v, 0.35f * c));
+    }
+
+    // Where along a to b (0..1, flat) the line first meets a building's footprint (a camp's, a cabin's, a wreck, an
+    // arch's pillars, falls, a giant tree), a margin round each; 1 when it meets none.
+    float building_cut(V3 a, V3 b) const
+    {
+        float first = 1;
+        auto circle = [&](V3 c, float r) {
+            const float dx = b.x - a.x, dz = b.z - a.z, fx = a.x - c.x, fz = a.z - c.z;
+            const float A = dx * dx + dz * dz, B = 2 * (fx * dx + fz * dz), C = fx * fx + fz * fz - r * r;
+            if (A < 1e-6f || C < 0) {  // (the truck itself inside it: no help moving the camera)
+                return;
+            }
+            const float disc = B * B - 4 * A * C;
+            if (disc < 0) {
+                return;
+            }
+            const float t = (-B - sqrtf(disc)) / (2 * A);
+            if (t >= 0 && t < first) {
+                first = t;
+            }
+        };
+        for (int s = 0; s < world_.site_count(); ++s) {
+            const Site &site = world_.site(s);
+            if (flat_dist(site.p, a) > 30) {
+                continue;
+            }
+            const float yaw = site_yaw(s);
+            const V3 x{cosf(yaw), 0, -sinf(yaw)}, z{sinf(yaw), 0, cosf(yaw)};
+            auto at = [&](float lx, float lz) {
+                return site.p + x * lx + z * lz;
+            };
+            switch (site.kind) {
+            case CAMP:
+                circle(at(0, 0), 3.6f);
+                break;
+            case CABIN:
+                circle(at(0, 0), 3.3f);
+                break;
+            case WRECK:
+                circle(at(0, 0), 2.4f);
+                break;
+            case ARCH:
+                circle(at(-3.2f, 0), 2.0f), circle(at(3.2f, 0), 2.0f);
+                break;
+            case FALLS:
+                circle(at(0, -2.0f), 3.6f);
+                break;
+            case GIANT:
+                circle(at(0, 0), 2.2f);
+                break;
+            default:
+                break;
+            }
+        }
+        return first;
     }
 
     // A climb crate's pennant plainly in sight: 30-100 m off and ahead, in clear weather and short of the haze, nothing in
