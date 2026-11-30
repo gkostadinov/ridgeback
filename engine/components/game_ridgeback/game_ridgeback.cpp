@@ -747,7 +747,7 @@ public:
                 out->strain = truck_.winch_on ? clampf(truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0;
             }
             const int base = nearest_base(truck_.p);
-            out->music = uint8_t(vista_cam_ > 0.5f || moment_t_ > 0 ? 4 : night > 0.6f ? 3 : base >= 0 && flat_dist(world_.site(base).p, truck_.p) < 30 ? 2 : 1);
+            out->music = uint8_t(vista_cam_ > 0.5f || moment_t_ > 0 ? 4 : swell_t_ > 0 ? 5 : night > 0.6f ? 3 : base >= 0 && flat_dist(world_.site(base).p, truck_.p) < 30 ? 2 : 1);
             out->key = uint8_t(reg);
         }
         out->cinematic = map_open_ || menu_.open ? 0.f : smoothstep(0.4f, 0.9f, vista_cam_);
@@ -948,6 +948,7 @@ private:
     bool last_look_ = false;
     bool view_off_ = false;  // a tap ended the view: none again until it moves
     float moment_t_ = 0;     // a moment's music still to play (a cabin reopened)
+    float swell_t_ = 0;  // a lesser opening's swell of the music (music 5)
     float spin_tip_t_ = 0;   // until a stuck tip may come again (one clock for all of them)
     int spin_tips_ = 0;      // the open-axle advice given (three at most a session)
     int coach_tips_ = 0;     // "try low range, let the air down" given (three at most a session)
@@ -1716,7 +1717,7 @@ private:
                 if (arrived || truck_.p.y - ahead > 10 || reveal > 11) {
                     moment_t_ = std::max(moment_t_, 7.f);  // (the music's moment: a summit, or a real valley opening, not every dip)
                 } else if (truck_.p.y - ahead > 8 || reveal > 9) {
-                    moment_t_ = std::max(moment_t_, 3.5f);  // (a lesser opening on the way: a short swell of it)
+                    swell_t_ = std::max(swell_t_, 3.5f);  // (a lesser opening on the way: a short swell, the motif)
                 }
             }
         }
@@ -1830,6 +1831,7 @@ private:
             }
         }
         moment_t_ = std::max(0.f, moment_t_ - dt);
+        swell_t_ = std::max(0.f, swell_t_ - dt);
         gate_wait_ = std::max(0.f, gate_wait_ - dt);
         deep_wait_ = std::max(0.f, deep_wait_ - dt);
         save_wait_ = std::max(0.f, save_wait_ - dt);
@@ -2098,7 +2100,8 @@ private:
             }
         }
         for (int i = 0; i < World::CRATES; ++i) {  // a crate found: a colour inside (the first four), else Marks
-            if (!(crates_ >> i & 1) && world_.crate(i).z < BAND * float(world_.open_regions) && flat_dist(world_.crate(i), truck_.p) < 3.6f) {
+            if (!(crates_ >> i & 1) && world_.crate(i).z < BAND * float(world_.open_regions) &&
+                    flat_dist(world_.crate(i), truck_.p) < (world_.crate_climb(i) ? 5.5f : 3.6f)) {  // (up a climb: the lip may stop the truck short)
                 crates_ = uint16_t(crates_ | 1 << i);
                 int got = 0;
                 for (int k = SHOP_LIVERIES; k < NLIVERIES; ++k) {

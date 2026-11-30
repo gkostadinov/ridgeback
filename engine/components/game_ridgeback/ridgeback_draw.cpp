@@ -1566,9 +1566,13 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         }
         const float ux = (top.x - cam.pos.x) / dxz, uz = (top.z - cam.pos.z) / dxz, slope = (top.y - cam.pos.y) / dxz;
         for (float s = reach + 4; s < std::min(dxz, far) - 6; s += 10) {
-            const int i = int((cam.pos.x + ux * s + HALF_W) / World::FAR_CELL), j = int((cam.pos.z + uz * s) / World::FAR_CELL);
-            if (i >= 0 && j >= 0 && i < World::FAR_NX && j < World::FAR_NZ && w.far_ready(i, j)) {
-                if ((w.far_h(i, j) - cam.pos.y) / s > slope) {
+            // (the far land's height there, between its grid's corners, and half a metre's grace: no blinking at the edge)
+            const float fx = (cam.pos.x + ux * s + HALF_W) / World::FAR_CELL, fz = (cam.pos.z + uz * s) / World::FAR_CELL;
+            const int i = int(fx), j = int(fz);
+            if (i >= 0 && j >= 0 && i + 1 < World::FAR_NX && j + 1 < World::FAR_NZ && w.far_ready(i, j)) {
+                const float tx = fx - float(i), tz = fz - float(j);
+                const float h = (w.far_h(i, j) * (1 - tx) + w.far_h(i + 1, j) * tx) * (1 - tz) + (w.far_h(i, j + 1) * (1 - tx) + w.far_h(i + 1, j + 1) * tx) * tz;
+                if ((h - 0.5f - cam.pos.y) / s > slope) {
                     return true;
                 }
             }
@@ -1815,9 +1819,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             dot_px(fb, sh.x - 1, sh.y - 1, rgb(255, 255, 255), 3);
         }
     }
-    for (int i = 0; i < World::CRATES; ++i) {  // crates not yet found
+    for (int i = 0; i < World::CRATES; ++i) {  // crates not yet found (and in a region open to the truck)
         float d;
-        if (v.crates_found >> i & 1) {
+        if ((v.crates_found >> i & 1) || region_at(w.crate(i).z) >= w.open_regions) {
             continue;
         }
         if (in_view(cam, w.crate(i) + V3{0, 0.3f, 0}, 0.6f, std::min(reach, 26.f), &d)) {
