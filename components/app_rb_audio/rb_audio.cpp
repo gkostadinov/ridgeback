@@ -33,6 +33,7 @@ struct {
     QueueHandle_t queue = nullptr;
     int amp = 0;  // the effects' peak, from the volume
     std::atomic<uint32_t> engine{0}, ambient{0}, world{0}, music{0};  // levels packed a byte each
+    std::atomic<uint8_t> engine_kind{0};
     std::atomic<int64_t> engine_until{0}, ambient_until{0}, world_until{0};
     std::atomic<bool> live{false}, asked{false};
     // the worker's
@@ -61,7 +62,7 @@ games::AudioState state()
     };
     if (now < A.engine_until.load()) {
         const uint32_t q = A.engine.load();
-        s.engine = true, s.revs = f(q, 24), s.load = f(q, 16), s.whine = f(q, 8), s.slip = f(q, 0);
+        s.engine = true, s.revs = f(q, 24), s.load = f(q, 16), s.whine = f(q, 8), s.slip = f(q, 0), s.engine_kind = A.engine_kind.load();
     }
     if (now < A.ambient_until.load()) {
         const uint32_t q = A.ambient.load();
@@ -156,8 +157,9 @@ void rb_audio_effect(rb_sound_t sound)
     }
 }
 
-void rb_audio_engine(float revs, float load, float whine, float slip)
+void rb_audio_engine(float revs, float load, float whine, float slip, int kind)
 {
+    A.engine_kind.store(uint8_t(std::clamp(kind, 0, 4)));
     if (!A.queue || !A.amp) {
         return;
     }

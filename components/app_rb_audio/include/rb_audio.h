@@ -25,7 +25,7 @@ esp_err_t rb_audio_start(int volume);
 void rb_audio_effect(rb_sound_t sound);
 // The engine's revs, load, a winch's whine and the tyres' slip, 0..1: call about
 // every frame while it runs; the hum fades out ~0.3 s after the last call.
-void rb_audio_engine(float revs, float load, float whine, float slip);
+void rb_audio_engine(float revs, float load, float whine, float slip, int kind);
 // The world's sound bed (wind, rain, birds, crickets, 0..1): about every frame
 // while it plays; it fades out soon after the last call.
 void rb_audio_ambient(float wind, float rain, float birds, float crickets);

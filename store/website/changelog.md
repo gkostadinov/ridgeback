@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Steadier land: new ground close by is worked out nearest first and never
+  shows as a hole; big tiles near the truck take the average of the small ones
+  they split into; the far land eases in and out instead of switching off.
+- A day takes 24 minutes, nights as long as days; golden sunrises and sunsets
+  (the sky round a low sun warms, clouds catch it), stars and a moon at night.
+- The headlamps light the land and what stands on it, tile by tile (further
+  with the light bar), instead of a painted pool.
+- Sound goes on under menus, the map and the pause card (the engine idles).
+- New engines: a straight six, a four, a V8, a turbo four and a diesel, one
+  for each truck, from firing pulses and their exhaust.
+- The map zooms (tilt, pedals or stick forward and back) and pans (drag).
+- Damage: wheels slammed into rocks and holes at speed, and the body against
+  the ground, cost the truck; a battered truck loses power.
+
 - Big hills, ridges, mesas and peaks in every region, a track up to every
   summit, and the view from the top: stop on a summit or an overlook and the
   camera swings out over the steepest drop, the HUD gives way to the summit's

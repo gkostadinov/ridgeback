@@ -645,16 +645,21 @@ void game_task(void *)
         } else if (S.mode == Mode::Play && (ev & (games::EV_LEVEL | games::EV_POWER | games::EV_PICKUP))) {
             rb_input_haptic(false);
         }
-        if (S.prefs.sound && S.mode == Mode::Play) {
-            if (S.hud.engine >= 0 && !S.menu.open) {
-                rb_audio_engine(S.hud.engine, S.hud.engine_load, S.hud.engine_whine, S.hud.engine_slip);
+        if (S.prefs.sound && (S.mode == Mode::Play || S.mode == Mode::Paused)) {  // (paused or under a card: it all goes on, softer)
+            const bool aside = S.menu.open || S.mode == Mode::Paused;
+            if (S.hud.engine >= 0) {  // (under a card, the map or paused: the engine idles, it is not cut)
+                if (aside) {
+                    rb_audio_engine(std::min(S.hud.engine, 0.12f), 0, 0, 0, S.hud.engine_kind);
+                } else {
+                    rb_audio_engine(S.hud.engine, S.hud.engine_load, S.hud.engine_whine, S.hud.engine_slip, S.hud.engine_kind);
+                }
             }
             if (S.hud.ambient_wind + S.hud.ambient_rain + S.hud.ambient_birds + S.hud.ambient_crickets > 0) {  // the land goes on under a card, softer
-                const float k = S.menu.open ? 0.6f : 1.f;
+                const float k = aside ? 0.6f : 1.f;
                 rb_audio_ambient(S.hud.ambient_wind * k, S.hud.ambient_rain * k, S.hud.ambient_birds * k, S.hud.ambient_crickets * k);
             }
             if (S.hud.music || S.hud.crunch > 0 || S.hud.wade > 0 || S.hud.reel > 0 || S.hud.strain > 0) {  // round the truck, and the music (on under a card)
-                const bool still = S.menu.open;
+                const bool still = aside;
                 rb_audio_world(still ? 0 : S.hud.crunch, S.hud.ground, still ? 0 : S.hud.wade, still ? 0 : S.hud.reel, still ? 0 : S.hud.strain,
                                S.hud.music, S.hud.key);
             }
