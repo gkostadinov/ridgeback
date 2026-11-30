@@ -590,7 +590,7 @@ void Scenery::draw_crate(uint16_t *fb, const Camera &cam, World &w, const View &
     }
 }
 
-// A crate up a climb from far off: its pole and an orange pennant, swaying, in the haze as far things are.
+// A crate up a climb from far off: its pole and a red pennant, swaying, in the haze as far things are.
 void Scenery::draw_pennant(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist)
 {
     const V3 c = w.crate(i);
@@ -1569,7 +1569,8 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             // (the far land's height there, between its grid's corners, and half a metre's grace: no blinking at the edge)
             const float fx = (cam.pos.x + ux * s + HALF_W) / World::FAR_CELL, fz = (cam.pos.z + uz * s) / World::FAR_CELL;
             const int i = int(fx), j = int(fz);
-            if (i >= 0 && j >= 0 && i + 1 < World::FAR_NX && j + 1 < World::FAR_NZ && w.far_ready(i, j)) {
+            if (i >= 0 && j >= 0 && i + 1 < World::FAR_NX && j + 1 < World::FAR_NZ && w.far_ready(i, j) && w.far_ready(i + 1, j + 1) &&
+                    w.far_ready(i + 1, j) && w.far_ready(i, j + 1)) {  // (all four corners built: none read as 0)
                 const float tx = fx - float(i), tz = fz - float(j);
                 const float h = (w.far_h(i, j) * (1 - tx) + w.far_h(i + 1, j) * tx) * (1 - tz) + (w.far_h(i, j + 1) * (1 - tx) + w.far_h(i + 1, j + 1) * tx) * tz;
                 if ((h - 0.5f - cam.pos.y) / s > slope) {
@@ -1960,7 +1961,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             draw_meteor(fb, cam, w, v, it.a, it.depth);
             break;
         case K_CRATE:
-            if (it.b == 2) {  // a far one up a climb: a pole and an orange pennant over it, fogged as far things are
+            if (it.b == 2) {  // a far one up a climb: a pole and a red pennant over it, fogged as far things are
                 draw_pennant(fb, cam, w, v, it.a, it.depth);
             } else if (it.b) {  // a far one: only its glint, every few seconds by day
                 const float t = fmodf(v.time * 0.35f + float(it.a) * 0.37f, 1.f);

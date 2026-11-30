@@ -496,7 +496,7 @@ void World::build(uint32_t seed, float rough)
         V3 best{0, 0, float(reg) * BAND + 180}, best_climb{};
         float score = -1e9f, score_climb = -1e9f;
         const bool climb = crate_climb_slot(i);
-        crate_up_[i] = false;
+        crate_up_[i] = 0;
         float climb_fallback = -1e9f, fallback_dh = 0;  // (no climb to be had: the best height over distance; a pennant if it is
         V3 best_fallback{};                               // a lesser climb still, 4 m up and 8.5 degrees on the way)
         for (int tries = 0; tries < (climb ? 200 : 40); ++tries) {
@@ -553,10 +553,10 @@ void World::build(uint32_t seed, float rough)
             }
         }
         if (climb && score_climb > -1e8f) {
-            best = best_climb, crate_up_[i] = true;
+            best = best_climb, crate_up_[i] = 2;
         } else if (climb && climb_fallback > 0.08f) {
             best = best_fallback;  // (up something, at least)
-            crate_up_[i] = fallback_dh > 4 && climb_fallback > 0.15f;
+            crate_up_[i] = fallback_dh > 4 && climb_fallback > 0.15f ? 1 : 0;
         }
         for (int pass = 0; pass < 3; ++pass) {  // out of any rock it landed in (it would hide inside)
             const int ci = int(floorf(best.x / CELL)), cj = int(floorf(best.z / CELL));

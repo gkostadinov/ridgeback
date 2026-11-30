@@ -94,7 +94,7 @@ struct TreeSlot {
 class World : public VehicleWorld, public WheelFxWorld {
 public:
     // A land from its seed. rough (0..1) grows with each new land the garage crosses to: more mud and rock on
-    // the trails, softer mud, deeper fords (0, the first land, as it always was).
+    // the trails, softer mud (0, the first land, as it always was).
     void build(uint32_t seed, float rough = 0);
     float rough() const
     {
@@ -186,9 +186,13 @@ public:
     {
         return i >= 2 * NREGIONS && (i - 2 * NREGIONS) % 2 == 0;
     }
-    bool crate_climb(int i) const
+    bool crate_climb(int i) const  // up a climb, a lesser one too: its pennant
     {
-        return i >= 0 && i < CRATES && crate_up_[i];
+        return i >= 0 && i < CRATES && crate_up_[i] > 0;
+    }
+    bool crate_hard(int i) const  // up a real climb (5 m and 14 degrees): a climbing part inside
+    {
+        return i >= 0 && i < CRATES && crate_up_[i] == 2;
     }
     V3 crate(int i) const
     {
@@ -305,7 +309,7 @@ private:
     static constexpr int RIVER_N = int(2 * HALF_W / 2) + 2;
     float river_lv_[NREGIONS][RIVER_N];  // each region's river level every 2 m across
     V3 crates_[CRATES] = {};
-    bool crate_up_[CRATES] = {};  // it stands up a real climb (its pennant)
+    uint8_t crate_up_[CRATES] = {};  // up a climb: 2 a real one, 1 a lesser one (a pennant over either)
     int n_challenges_ = 0;
     void make_challenges(Rng &r);
     void index_trails();

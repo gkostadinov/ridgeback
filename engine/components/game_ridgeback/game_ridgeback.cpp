@@ -903,6 +903,7 @@ private:
     bool locker_hint_ = false;   // the garage's lockers pointed out, once there are Marks for them
     bool pennant_hint_ = false;  // what a red pennant means, said the first time one is in sight (none climbed to yet)
     float pennant_wait_ = 0;     // until the next look for one
+    float pennant_seen_t_ = 0;   // how long one has stayed in sight (a second: then said)
     int hit_tip_ = 0;                     // "hit hard" said (twice a session at most)
     float power_base_ = 0;                // the engine's power as fitted (damage takes some of it)
     static constexpr int LOCKER_PRICE = 300;  // (the garage's first lockers: PARTS)
@@ -1837,30 +1838,71 @@ private:
         cam_.look_at(eye_, near + (far - near) * std::max(v, 0.35f * c));
     }
 
-    // A climb crate's pennant in sight, 35-140 m off and ahead, none of them climbed to yet (once one is, no need to say)
+    // A climb crate's pennant plainly in sight: 30-100 m off and ahead, in clear weather and short of the haze, nothing in
+    // the way (the ground and the trees' crowns on the line to its flag); none of them climbed to yet (once one is, no
+    // need to say).
     bool pennant_seen()
     {
+        if (weather_.rain > 0.3f || weather_.dust > 0.3f || weather_.snow > 0.3f) {
+            return false;
+        }
         for (int i = 0; i < World::CRATES; ++i) {
             if (world_.crate_climb(i) && (crates_ >> i & 1)) {
                 return false;
             }
         }
+        View v;  // (the haze as drawn: a pennant past half of it is the haze's colour, not red)
+        set_light(&v);
         for (int i = 0; i < World::CRATES; ++i) {
-            const V3 top = world_.crate(i) + V3{0, 3.2f, 0};
+            const V3 top = world_.crate(i) + V3{0, 2.9f, 0};
             const float d = flat_dist(top, cam_.pos);
-            if (!world_.crate_climb(i) || top.z >= BAND * float(world_.open_regions) || d < 35 || d > 140 || dot(norm(top - cam_.pos), cam_.fwd) < 0.85f) {
+            if (!world_.crate_climb(i) || top.z >= BAND * float(world_.open_regions) || d < 30 || d > 100 || v.light.fog(d) > 0.45f ||
+                    dot(norm(top - cam_.pos), cam_.fwd) < 0.85f) {
                 continue;
             }
-            bool clear = true;
-            for (int k = 1; k < 8 && clear; ++k) {
-                const V3 q = cam_.pos + (top - cam_.pos) * (float(k) / 8);
-                clear = world_.ground(q.x, q.z) < q.y - 0.3f;
-            }
-            if (clear) {
+            if (line_clear(cam_.pos, top)) {
                 return true;
             }
         }
         return false;
+    }
+    // Nothing between the eye and a point: no ground over the line, no tree's crown across it (a crown about 0.3 of the
+    // tree's height wide each way, from a fifth of its height up).
+    bool line_clear(V3 eye, V3 at)
+    {
+        const float len = flat_dist(eye, at);
+        const int n = std::max(2, int(len / 4));
+        for (int k = 1; k < n; ++k) {
+            const V3 q = eye + (at - eye) * (float(k) / float(n));
+            if (world_.ground(q.x, q.z) > q.y - 0.3f) {
+                return false;
+            }
+        }
+        const float B = CELL * 3;  // (a tree to a 6 m block)
+        const float ux = (at.x - eye.x) / std::max(len, 0.01f), uz = (at.z - eye.z) / std::max(len, 0.01f);
+        int last_i = -(1 << 30), last_j = -(1 << 30);
+        for (float s = 2; s < len - 1; s += 3) {
+            const int bi = int(floorf((eye.x + ux * s) / B)), bj = int(floorf((eye.z + uz * s) / B));
+            if (bi == last_i && bj == last_j) {
+                continue;
+            }
+            last_i = bi, last_j = bj;
+            for (int j = bj - 1; j <= bj + 1; ++j) {
+                for (int i = bi - 1; i <= bi + 1; ++i) {
+                    Tree t;
+                    if (!world_.tree_in(i, j, &t)) {
+                        continue;
+                    }
+                    const float along = clampf((t.base.x - eye.x) * ux + (t.base.z - eye.z) * uz, 0, len);
+                    const float off = sqrtf(sq(eye.x + ux * along - t.base.x) + sq(eye.z + uz * along - t.base.z));
+                    const float r = t.kind == 2 ? 0.15f * t.h : t.kind == 3 ? 0.6f : 0.3f * t.h, y = eye.y + (at.y - eye.y) * along / std::max(len, 0.01f);
+                    if (off < r && y > t.base.y + 0.2f * t.h && y < t.base.y + t.h) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
     }
 
     // ---- what happens as it drives -----------------------------------------------------------------
@@ -1877,9 +1919,10 @@ private:
         }
         pennant_wait_ -= dt;
         if (!pennant_hint_ && !demo_ && !bot_ && pennant_wait_ <= 0) {
-            pennant_wait_ = 0.5f;
-            pennant_hint_ = pennant_seen();
-            if (pennant_hint_) {
+            pennant_wait_ = 0.25f;
+            pennant_seen_t_ = pennant_seen() ? pennant_seen_t_ + 0.25f : 0;
+            if (pennant_seen_t_ >= 1) {
+                pennant_hint_ = true;
                 toast("A red pennant up there: a crate on a climb. Find a way up");
             }
         }
@@ -2156,11 +2199,11 @@ private:
             if (!(crates_ >> i & 1) && world_.crate(i).z < BAND * float(world_.open_regions) &&
                     flat_dist(world_.crate(i), truck_.p) < (world_.crate_climb(i) ? 5.5f : 3.6f)) {  // (up a climb: the lip may stop the truck short)
                 crates_ = uint16_t(crates_ | 1 << i);
-                if (world_.crate_climb(i)) {  // a climber's cache: the next tier of a climbing part (to the second), else twice the Marks
-                    static const int CLIMBING[3] = {P_TYRES, P_SUSPENSION, P_LOCKERS};
+                if (world_.crate_climb(i)) {  // a climber's cache: up a real climb, the next tier of a climbing part (to the second),
+                    static const int CLIMBING[3] = {P_TYRES, P_SUSPENSION, P_LOCKERS};  // else twice the Marks; a lesser climb's, half again
                     int part = -1;
                     for (const int p : CLIMBING) {
-                        if (tiers_[p] < 2 && (part < 0 || PARTS[p].price[tiers_[p] + 1] < PARTS[part].price[tiers_[part] + 1])) {
+                        if (world_.crate_hard(i) && tiers_[p] < 2 && (part < 0 || PARTS[p].price[tiers_[p] + 1] < PARTS[part].price[tiers_[part] + 1])) {
                             part = p;
                         }
                     }
@@ -2169,7 +2212,7 @@ private:
                         apply_parts();
                         toast("A climber's cache! %s fitted", PARTS[part].what[tiers_[part]]);
                     } else {
-                        const int pay = int(600 * REGION_PAY[region_at(world_.crate(i).z)]);
+                        const int pay = int((world_.crate_hard(i) ? 600 : 450) * REGION_PAY[region_at(world_.crate(i).z)]);
                         earn(pay);
                         toast("A climber's cache! Inside: %d Marks", pay);
                     }
