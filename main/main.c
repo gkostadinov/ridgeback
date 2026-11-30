@@ -29,6 +29,7 @@ static const char *TAG = "ridgeback";
 #define GAMES_NS "games"
 #define SAVE_KEY "save9"
 #define BEST_KEY "best9"
+#define VOLUME_KEY "rb_volume"  // (the game's own: Glimdock's stays its own)
 enum { SAVE_CAP = 2048 };
 enum { ASK_HEALTHY = 1 << 0, ASK_BACK = 1 << 1, ASK_SAVE = 1 << 2, ASK_PREFS = 1 << 3 };
 
@@ -44,7 +45,7 @@ static struct {
 
 static void load_saved(rb_prefs_t *prefs)
 {
-    prefs->tilt = true, prefs->flip = false, prefs->sound = true, prefs->best = 0;
+    prefs->tilt = true, prefs->flip = false, prefs->sound = true, prefs->best = 0;  // (the volume: set by app_main before)
     nvs_handle_t h;
     if (nvs_open(GAMES_NS, NVS_READONLY, &h) != ESP_OK) {
         return;
@@ -58,6 +59,9 @@ static void load_saved(rb_prefs_t *prefs)
     }
     if (nvs_get_u8(h, "sound", &v) == ESP_OK) {
         prefs->sound = v;
+    }
+    if (nvs_get_u8(h, VOLUME_KEY, &v) == ESP_OK) {
+        prefs->volume = v > 100 ? 100 : v;
     }
     uint32_t best;
     if (nvs_get_u32(h, BEST_KEY, &best) == ESP_OK) {
@@ -119,6 +123,7 @@ static void write_prefs(void)
         nvs_set_u8(h, "tilt", p.tilt);
         nvs_set_u8(h, "flip", p.flip);
         nvs_set_u8(h, "sound", p.sound);
+        nvs_set_u8(h, VOLUME_KEY, p.volume);
         nvs_set_u32(h, BEST_KEY, p.best);
         nvs_commit(h);
         nvs_close(h);
@@ -137,11 +142,18 @@ void app_main(void)
     /* Recovery must remain reachable even when the panel cannot start. */
     iris_ota_support_start();
     // The speaker first: its DMA and task need internal RAM, which the radios and the panel take a lot of.
-    int volume = 30;  // Glimdock's sound volume (its "display" settings), as it plays the games
+    int volume = 30;  // the game's own volume once set on its title; until then Glimdock's (its "display" settings)
     nvs_handle_t h;
     if (nvs_open("display", NVS_READONLY, &h) == ESP_OK) {
         uint8_t v;
         if (nvs_get_u8(h, "volume", &v) == ESP_OK) {
+            volume = v > 100 ? 100 : v;
+        }
+        nvs_close(h);
+    }
+    if (nvs_open(GAMES_NS, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v;
+        if (nvs_get_u8(h, VOLUME_KEY, &v) == ESP_OK) {
             volume = v > 100 ? 100 : v;
         }
         nvs_close(h);
@@ -164,6 +176,7 @@ void app_main(void)
     M.save = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
     M.loaded = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
     rb_play_config_t play = {0};
+    play.prefs.volume = (uint8_t)volume;
     load_saved(&play.prefs);
     play.volume = volume;
     play.save = M.loaded_len > 0 ? M.loaded : NULL;

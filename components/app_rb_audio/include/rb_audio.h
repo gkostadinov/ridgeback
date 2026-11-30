@@ -22,6 +22,8 @@ typedef enum {
 
 // volume 0..100 (Glimdock's sound volume; 0 is silent).
 esp_err_t rb_audio_start(int volume);
+// A new volume (0..100) while it plays (the title's and the pause card's volume row).
+void rb_audio_volume(int volume);
 void rb_audio_effect(rb_sound_t sound);
 // The engine's revs, load, a winch's whine and the tyres' slip, 0..1: call about
 // every frame while it runs; the hum fades out ~0.3 s after the last call.

@@ -37,6 +37,7 @@ constexpr int CARD_X = 36, CARD_Y = 26, CARD_W = 408, CARD_H = 428, ROW_X = 52, 
 constexpr int CLOSE_X = 140, CLOSE_Y = 396, CLOSE_W = 200, CLOSE_H = 46;  // (clear of the rows: a tap on it never picks one)
 constexpr int PLAY_X = 150, PLAY_Y = 352, PLAY_W = 180, PLAY_H = 52;
 constexpr int TOG_Y = 300, TOG_H = 34;
+constexpr int VOL_X = 92, VOL_H = 34, VOL_TITLE_Y = 244, VOL_PAUSE_Y = 340;  // the volume row: -, ten steps, +
 constexpr int TOP_BAND = 130;          // with two thumbs: above, a drag looks and a tap is the action
 constexpr float LOOK_REACH = 150;      // px of drag to look right round
 constexpr float THUMB_REACH = 60;      // px of thumb travel for full steering or pedal
@@ -217,6 +218,55 @@ void draw_toggle(rb_overlay_t *o, int x, const char *name, bool on)
     rb_fill_circle(o, on ? x + 64 + 60 - 17 : x + 64 + 17, TOG_Y + 17, 13, TEXT, 255);
 }
 
+// The volume row at y: its name, a minus, ten rising steps (lit to the volume), a plus; dim with the sound off.
+void draw_volume(rb_overlay_t *o, int y)
+{
+    const int a = S.prefs.sound ? 255 : 120, steps = S.prefs.volume / 10;
+    rb_text(o, RB_TEXT_16, 28, y + 7, 56, RB_ALIGN_RIGHT, TEXT, a, 0, 1, "Volume");
+    rb_fill_circle(o, VOL_X + 17, y + 17, 17, 0x55555A, 245);
+    rb_text(o, RB_TEXT_20, VOL_X, y + 4, 34, RB_ALIGN_CENTER, TEXT, a, 0, 1, "-");
+    for (int k = 0; k < 10; ++k) {
+        const int h = 12 + k * 2;
+        rb_fill_round(o, VOL_X + 44 + k * 21, y + VOL_H - h, 16, h, 3, k < steps && S.prefs.sound ? GLOW : 0x55555A, k < steps ? a : 200);
+    }
+    rb_fill_circle(o, VOL_X + 279, y + 17, 17, 0x55555A, 245);
+    rb_text(o, RB_TEXT_20, VOL_X + 262, y + 4, 34, RB_ALIGN_CENTER, TEXT, a, 0, 1, "+");
+}
+
+// A tap on the volume row at y: the volume it asks for (0..100), or -1 when it is not on the row.
+int volume_tap(int tx, int ty, int y)
+{
+    if (ty < y - 10 || ty > y + VOL_H + 10 || tx < VOL_X - 8 || tx > VOL_X + 304) {
+        return -1;
+    }
+    if (tx < VOL_X + 40) {
+        return std::max(0, S.prefs.volume - 10);
+    }
+    if (tx > VOL_X + 256) {
+        return std::min(100, S.prefs.volume + 10);
+    }
+    return std::clamp((tx - (VOL_X + 44)) / 21 + 1, 1, 10) * 10;  // (the step under the finger)
+}
+
+// A new volume: at once on the speaker, kept with the settings, and a chirp to hear it by.
+void set_volume(int v)
+{
+    if (v < 0 || v == S.prefs.volume) {
+        return;
+    }
+    S.prefs.volume = uint8_t(v);
+    if (v > 0) {
+        S.prefs.sound = true;  // (turning it up turns the sound on)
+    }
+    rb_audio_volume(v);
+    if (S.cfg.want_prefs) {
+        S.cfg.want_prefs(&S.prefs);
+    }
+    if (S.prefs.sound && v > 0) {
+        rb_audio_effect(RB_SOUND_PICKUP);
+    }
+}
+
 void draw_title(rb_overlay_t *o)
 {
     rb_fill_fade(o, 0, 250, 175, 0);  // shade under the words, as Glimdock's title does
@@ -231,6 +281,7 @@ void draw_title(rb_overlay_t *o)
     for (int i = 0; i < 3; ++i) {
         draw_toggle(o, 28 + i * 146, TOGGLE_NAMES[i], v[i]);
     }
+    draw_volume(o, VOL_TITLE_Y);
     rb_fill_round(o, PLAY_X, PLAY_Y, PLAY_W, PLAY_H, PLAY_H / 2, GLOW, 255);
     rb_text(o, RB_TEXT_20, PLAY_X, PLAY_Y + 13, PLAY_W, RB_ALIGN_CENTER, 0x1A1408, 255, 0, 1, "Play");
     rb_text(o, RB_TEXT_13, 50, 414, PW - 100, RB_ALIGN_CENTER, TEXT2, 255, 1, 2,
@@ -246,6 +297,7 @@ void draw_paused(rb_overlay_t *o)
     rb_text(o, RB_TEXT_20, 140, 218, 200, RB_ALIGN_CENTER, 0x1A1408, 255, 0, 1, "Resume");
     rb_fill_round(o, 140, 272, 200, 50, 25, ROW_BG, 250);
     rb_text(o, RB_TEXT_16, 140, 286, 200, RB_ALIGN_CENTER, TEXT, 255, 0, 1, "Title screen");
+    draw_volume(o, VOL_PAUSE_Y);
     rb_text(o, RB_TEXT_13, 60, 404, PW - 120, RB_ALIGN_CENTER, TEXT2, 255, 1, 2, "Tilt levels to how you hold the board on resume.");
 }
 
@@ -274,7 +326,7 @@ bool update_hud(int64_t now)
     snprintf(key, sizeof(key), "%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s", int(S.mode), h.score,
              int(h.meter * 60), int(h.meter2 * 60), h.meter_color != 0xFF6A3A, h.line, int(h.toast[0] && now < S.toast_until), h.toast,
              h.button[0].on, h.button[1].on, h.button[2].on, h.button[3].on, h.button[0].label, h.button[1].label, h.button[2].label,
-             h.button[3].label, unsigned(m.seq), int(m.open), unsigned(S.prefs.best), S.prefs.tilt, S.prefs.flip, S.prefs.sound,
+             h.button[3].label, unsigned(m.seq), int(m.open), unsigned(S.prefs.best), S.prefs.tilt, S.prefs.flip, S.prefs.sound * 1000 + S.prefs.volume,
              unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000,
              int(h.cinematic * 10), h.title, h.subtitle);  // (a bare view: its fade in steps, its words)
     if (!strcmp(key, S.drawn)) {
@@ -396,7 +448,9 @@ games::Input read_controls(const rb_touch_t &t, int64_t now, bool *pause_tap, in
                 f.on = true, f.sx = f.x = t.x[i], f.sy = f.y = t.y[i], f.t0 = now;
                 f.button = S.mode == Mode::Play && !S.menu.open ? button_at(S.hud, t.x[i], t.y[i]) : -1;
                 if (f.button < 0) {
-                    if (thumbs) {
+                    if (S.hud.map) {
+                        f.look = true;  // the map up: any finger drags it
+                    } else if (thumbs) {
                         f.look = f.sy < TOP_BAND;
                         f.steer = !f.look && f.sx < PW / 2;
                         f.pedal = !f.look && !f.steer;
@@ -527,6 +581,8 @@ void game_task(void *)
                 if (pressed & RB_PAD_START) {
                     pause_tap = true;
                 }
+            } else if ((S.mode == Mode::Title || S.mode == Mode::Paused) && (pressed & (RB_PAD_LEFT | RB_PAD_RIGHT))) {
+                set_volume(std::clamp(S.prefs.volume + ((pressed & RB_PAD_RIGHT) ? 10 : -10), 0, 100));  // the d-pad: the volume
             } else if (S.mode == Mode::Title && (pressed & (RB_PAD_START | RB_PAD_B1))) {
                 start_play(true);
             } else if (S.mode == Mode::Paused && (pressed & (RB_PAD_START | RB_PAD_B1))) {
@@ -545,6 +601,7 @@ void game_task(void *)
         case Mode::Title:
             S.game->step(dt, games::Input{});
             if (title_tap >= 0) {
+                set_volume(volume_tap(tx, ty, VOL_TITLE_Y));
                 for (int i = 0; i < 3; ++i) {
                     if (in_box(tx, ty, 28 + i * 146, TOG_Y - 8, 130, TOG_H + 16)) {
                         bool *v[3] = {&S.prefs.tilt, &S.prefs.flip, &S.prefs.sound};
@@ -612,6 +669,8 @@ void game_task(void *)
                     start_play(false);
                 } else if (in_box(tx, ty, 130, 264, 220, 66)) {
                     start_title();
+                } else {
+                    set_volume(volume_tap(tx, ty, VOL_PAUSE_Y));
                 }
             }
             break;
@@ -645,8 +704,9 @@ void game_task(void *)
         } else if (S.mode == Mode::Play && (ev & (games::EV_LEVEL | games::EV_POWER | games::EV_PICKUP))) {
             rb_input_haptic(false);
         }
-        if (S.prefs.sound && (S.mode == Mode::Play || S.mode == Mode::Paused)) {  // (paused or under a card: it all goes on, softer)
-            const bool aside = S.menu.open || S.mode == Mode::Paused;
+        // (paused, counting back in, under a card or the map: it all goes on, softer)
+        if (S.prefs.sound && (S.mode == Mode::Play || S.mode == Mode::Paused || S.mode == Mode::Ready)) {
+            const bool aside = S.menu.open || S.hud.map || S.mode != Mode::Play;
             if (S.hud.engine >= 0) {  // (under a card, the map or paused: the engine idles, it is not cut)
                 if (aside) {
                     rb_audio_engine(std::min(S.hud.engine, 0.12f), 0, 0, 0, S.hud.engine_kind);

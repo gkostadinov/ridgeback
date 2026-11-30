@@ -16,6 +16,7 @@ extern "C" {
 
 typedef struct {
     bool tilt, flip, sound;  // the player's switches
+    uint8_t volume;          // the sound's volume, 0..100 (Glimdock's until the player sets it)
     uint32_t best;           // the best score kept
 } rb_prefs_t;
 
@@ -23,7 +24,7 @@ typedef struct {
     const uint8_t *save;  // the saved expedition (NVS games/save9), or NULL
     int save_len;
     rb_prefs_t prefs;
-    int volume;           // Glimdock's sound volume, 0..100
+    int volume;           // the volume the speaker started at, 0..100 (as prefs.volume)
     // Called from the game task; copy what you need and return at once.
     void (*want_save)(const uint8_t *data, int len);
     void (*want_prefs)(const rb_prefs_t *prefs);

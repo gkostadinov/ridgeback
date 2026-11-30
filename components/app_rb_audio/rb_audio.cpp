@@ -130,6 +130,11 @@ void worker(void *)
         }
     }
 }
+
+int amp_of(int volume)
+{
+    return std::min(20000, 6 * 30 * std::clamp(volume, 0, 100));  // Glimdock's level: 30 per volume step, games 6x
+}
 }  // namespace
 
 esp_err_t rb_audio_start(int volume)
@@ -137,7 +142,7 @@ esp_err_t rb_audio_start(int volume)
     if (A.queue) {
         return ESP_OK;  // (started already)
     }
-    A.amp = std::min(20000, 6 * 30 * std::clamp(volume, 0, 100));  // Glimdock's level: 30 per volume step, games 6x
+    A.amp = amp_of(volume);
     A.mixer.init(A.amp);
     A.speaker = bsp_audio_codec_speaker_init();
     A.queue = A.speaker ? xQueueCreate(8, 1) : nullptr;
@@ -147,6 +152,12 @@ esp_err_t rb_audio_start(int volume)
     }
     ESP_LOGI(TAG, "speaker ready, volume %d", volume);
     return ESP_OK;
+}
+
+void rb_audio_volume(int volume)
+{
+    A.amp = amp_of(volume);
+    A.mixer.set_level(A.amp);  // (a plain int the worker reads each block)
 }
 
 void rb_audio_effect(rb_sound_t sound)
