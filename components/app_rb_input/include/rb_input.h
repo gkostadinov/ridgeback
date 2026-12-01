@@ -29,6 +29,9 @@ esp_err_t rb_input_start(void);
 // The fingers now, for one reader (the game): a press that came and went since
 // its last read is given to it down, then lifted on the read after.
 void rb_input_touch(rb_touch_t *out);
+// Polls since the last call that the panel answered with no usable report (the
+// fingers were kept as they were), for the log.
+uint32_t rb_input_skipped(void);
 void rb_input_motion(rb_motion_t *out);
 // The Interaction module's two buttons (the game's pedals), when one is fitted
 // in either slot: false when none is.

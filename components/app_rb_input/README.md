@@ -9,7 +9,9 @@ publishes snapshots under a spinlock.
 - **Touch:** up to two fingers, panel pixels (0..479, rotation 0). A press
   that comes and goes between two reads (a quick tap, shorter than the game's
   frame) is kept: the next read gets it down, the one after it lifted, so no
-  tap is lost to the frame rate.
+  tap is lost to the frame rate. A poll the panel answers with no usable report
+  (`ESP_ERR_NOT_FINISHED`) keeps the last fingers, as the driver asks: it is
+  not a lift. `rb_input_skipped()` counts them for the log.
 - **Motion:** raw accelerometer (g) and gyroscope (degrees a second) in the
   sensor's axes; the game maps them.
 - **Scripted touch:** ESP-Iris RPC 0x4744/48, the format Glimdock's shell uses

@@ -698,7 +698,11 @@ games::Input read_controls(const rb_touch_t &t, int64_t now, bool *pause_tap, in
             continue;
         }
         // lifted: a tap, a button, or the end of a drag
-        const bool tap = now - f.t0 < TAP_US && abs(f.x - f.sx) + abs(f.y - f.sy) < TAP_MOVE;
+        // (a still press is a tap: quick on the view, which a resting finger turns, but on a card, the title, the pause
+        // card or the pause button however long it was held, as it was drawn pressed)
+        const bool held_ok = S.mode != Mode::Play || S.menu.open ||
+                             (f.sx - PAUSE_X) * (f.sx - PAUSE_X) + (f.sy - PAUSE_Y) * (f.sy - PAUSE_Y) < (PAUSE_R + 8) * (PAUSE_R + 8);
+        const bool tap = (now - f.t0 < TAP_US || held_ok) && abs(f.x - f.sx) + abs(f.y - f.sy) < TAP_MOVE;
         if (f.button >= 0 && button_at(S.hud, f.x, f.y) == f.button) {
             in.button = f.button;
         } else if (tap) {
@@ -1051,7 +1055,7 @@ void game_task(void *)
             if (!S.tsens || temperature_sensor_get_celsius(S.tsens, &chip_c) != ESP_OK) {
                 chip_c = 0;
             }
-            ESP_LOGI(TAG, "game: %.1f fps, chip %.0f C; %s", frames / 10.0, chip_c, prof);
+            ESP_LOGI(TAG, "game: %.1f fps, chip %.0f C, touch skips %u; %s", frames / 10.0, chip_c, unsigned(rb_input_skipped()), prof);
             frames = 0, log_at = now + 10000000;
         }
     }

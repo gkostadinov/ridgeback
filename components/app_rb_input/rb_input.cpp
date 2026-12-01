@@ -41,6 +41,10 @@ struct {
     // the lifted state.
     rb_touch_t pressed = {};
     int floor_n = 0;  // the fewest fingers down since the game last read
+    // the panel's last good reading: a poll with no usable report (the driver's ESP_ERR_NOT_FINISHED) keeps it, not a
+    // lifted finger (that read as one made a held button fire twice), and how many such polls since the log last asked
+    rb_touch_t last = {};
+    uint32_t skipped = 0;
     rb_motion_t motion = {};
     // the scripted touch
     Key keys[32];
@@ -170,7 +174,8 @@ void reader(void *)
     TickType_t wake = xTaskGetTickCount();
     for (;;) {
         rb_touch_t t = {};
-        if (I.touch && esp_lcd_touch_read_data(I.touch) == ESP_OK) {
+        const esp_err_t got = I.touch ? esp_lcd_touch_read_data(I.touch) : ESP_FAIL;
+        if (got == ESP_OK) {
             esp_lcd_touch_point_data_t p[2] = {};
             uint8_t n = 0;
             if (esp_lcd_touch_get_data(I.touch, p, &n, 2) == ESP_OK) {
@@ -179,6 +184,10 @@ void reader(void *)
                     t.x[f] = int16_t(p[f].x), t.y[f] = int16_t(p[f].y);
                 }
             }
+            I.last = t;
+        } else if (got == ESP_ERR_NOT_FINISHED) {
+            t = I.last;  // (no new report: the fingers as they were)
+            ++I.skipped;
         }
         if (I.pending || I.running) {
             play_script(&t);
@@ -275,6 +284,15 @@ void rb_input_touch(rb_touch_t *out)
     I.pressed = {};
     I.floor_n = out->n;
     taskEXIT_CRITICAL(&I.lock);
+}
+
+uint32_t rb_input_skipped(void)
+{
+    taskENTER_CRITICAL(&I.lock);
+    const uint32_t n = I.skipped;
+    I.skipped = 0;
+    taskEXIT_CRITICAL(&I.lock);
+    return n;
 }
 
 void rb_input_motion(rb_motion_t *out)
