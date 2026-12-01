@@ -1975,6 +1975,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
     float truck_d = -1e9f, truck_key = -1e9f;
     FxView fv;
     fv.light = light_screen(cam, l.sun);
+    // (the dust's budget: a sand plume behind a truck at speed would cover the screen many times over, 15 ms of a
+    // frame on the board; held to about 24k pixels, ~3 ms, its puffs smaller)
+    fv.cloud_scale = v.fx ? v.fx->cloud_scale(cam, 24000) : 1.f;
     if (v.truck) {
         truck_d = cam.to_cam(v.truck->p).z;
         truck_key = truck_d - 2.6f;
