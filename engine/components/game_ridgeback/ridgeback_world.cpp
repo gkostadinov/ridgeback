@@ -655,7 +655,7 @@ void World::make_crawls(Rng &r)
     for (int reg = 0; reg < NREGIONS && n_challenges_ < MAX_CHALLENGES; ++reg) {
         const float z0 = float(reg) * BAND;
         // the region's hardest line up: a landform's long end or a flank, 85-140 m out to 12 m short of its top,
-        // steep (the steepest 2 m of it at most 42 degrees) and climbing far, dry, clear of places and of its road, its
+        // steep (the steepest 2 m of it at most 35 degrees) and climbing far, dry, clear of places and of its road, its
         // sign on fair ground
         float best = -1e9f;
         V3 A{}, B{};
@@ -697,7 +697,7 @@ void World::make_crawls(Rng &r)
                         }
                         ok = ok && roadside * (pass ? 3 : 8) <= n;  // (an eighth of it by a road at most: it is its own way up)
                         const float climb = height_fn(b.x, b.z) - height_fn(a.x, a.z);
-                        if (!ok || steep > 0.9f || climb < (pass ? 6 : 8)) {
+                        if (!ok || steep > 0.7f || climb < (pass ? 6 : 8)) {
                             continue;
                         }
                         const float score = climb + 25 * std::min(steep, 0.7f) + r.range(0, 3);
@@ -713,7 +713,7 @@ void World::make_crawls(Rng &r)
                 forms[nforms++] = k;
             }
         }
-        for (int t = 0; t < 400 && best < -1e8f; ++t) {  // (still none, as a mesa's cliffs leave: a long climb on a landform's skirts)
+        for (int t = 0; t < 900 && best < -1e8f; ++t) {  // (still none, as a mesa's cliffs leave: a long climb on a landform's skirts)
             V3 a{r.range(-HALF_W + 100, HALF_W - 100), 0, z0 + r.range(50, BAND - 50)};
             if (nforms > 0) {
                 const Landform &f = landforms_[forms[t % nforms]];
@@ -744,58 +744,59 @@ void World::make_crawls(Rng &r)
                 roadside += trail_distance(p.x, p.z) < 7 ? 1 : 0;
             }
             const float climb = height_fn(b.x, b.z) - height_fn(a.x, a.z);
-            if (ok && steep <= 0.9f && climb >= 10 && roadside * 4 <= n) {
+            if (ok && steep <= 0.7f && climb >= (t < 600 ? 10.f : 4.f) && roadside * 4 <= n) {  // (late on: a lesser climb will do)
                 best = climb, A = a, B = b;
             }
         }
         if (best < -1e8f) {
             continue;
         }
-        // the trail: its sign at the foot, a flag every ~14 m up to below the top
+        // the trail: its sign at the foot, then a flag in each feature of rock (a narrow ring: the rock is driven, not
+        // gone round), the line weaving from side to side between them, the last below the top
         Challenge &c = challenges_[n_challenges_];
-        c.region = uint8_t(reg), c.level = 4, c.n = 0;
+        c.region = uint8_t(reg), c.level = 4, c.n = 0, c.name = uint8_t(12 + reg);
         const float len = length(B - A);
-        const int nf = std::clamp(int(len / 14) + 1, 6, MAX_FLAGS);
-        for (int k = 0; k < nf; ++k) {
-            const V3 p = A + (B - A) * (float(k) / float(nf - 1));
-            c.flag[c.n++] = {p.x, height_fn(p.x, p.z), p.z};
-        }
+        c.flag[c.n++] = {A.x, height_fn(A.x, A.z), A.z};
         crawl_a_[n_crawls_] = A, crawl_b_[n_crawls_] = B, ++n_crawls_;
-        // its rock, a feature every 7-10 m from 12 m in, in turn (higher in the harder lands). The rocks are level on
-        // top, so on a slope their downhill face stands taller: past 20 degrees only boulders under one wheel and the
-        // other, smaller; past 31 the grade is the test
+        // its rock, a feature every 6-8 m from 10 m in, in turn (higher in the harder lands). The rocks are level on
+        // top, so on a slope their downhill face stands taller: past 20 degrees only a low boulder under one wheel;
+        // past 31 the grade is the test
         const V3 dir = norm(B - A), side{-dir.z, 0, dir.x};
         const float hi = 1 + 0.08f * float(reg);
         int kind = int(r.below(4));
-        for (float s = 12; s < len - 8; s += r.range(7, 10)) {
-            const V3 m = A + dir * s, m0 = m - dir * 2.f, m1 = m + dir * 2.f;
+        float weave = r.f() < 0.5f ? 1.f : -1.f;
+        for (float s = 10; s < len - 6 && c.n < MAX_FLAGS - 1; s += r.range(6, 8)) {
+            weave = -weave;
+            const V3 m = A + dir * s + side * (weave * r.range(0.6f, 1.5f)), m0 = m - dir * 2.f, m1 = m + dir * 2.f;
             const float grade = fabsf(height_fn(m1.x, m1.z) - height_fn(m0.x, m0.z)) / 4;
+            V3 flag = m;  // (where the feature is driven: its flag)
             if (grade > 0.6f) {
-                continue;
-            }
-            if (grade > 0.36f) {
-                add(m + side * 0.8f, 0.55f, 0.42f, 0.1f);
-                add(m - side * 0.8f + dir * 3.f, 0.55f, 0.42f, 0.1f);
-                continue;
-            }
-            switch (kind++ % 4) {
-            case 0:  // a step across the line: both wheels up a ledge of ~0.3-0.4 m
-                add(m, 1.3f, 0.5f * hi, 0.1f);
-                break;
-            case 1:  // a boulder under the left wheels, then one under the right: the axles twist
-                add(m + side * 0.8f, 0.6f, 0.55f * hi, 0.12f);
-                add(m - side * 0.8f + dir * 3.5f, 0.6f, 0.55f * hi, 0.12f);
-                break;
-            case 2:  // a squeeze: two tall rocks, a truck's width and a little between them
-                add(m + side * 2.2f, 0.9f, 1.1f, 0.2f);
-                add(m - side * 2.3f, 0.95f, 1.2f, 0.2f);
-                break;
-            default:  // a scatter to pick a line through
-                for (int b = 0; b < 3; ++b) {
-                    add(m + side * r.range(-1.1f, 1.1f) + dir * r.range(-1.2f, 1.2f), r.range(0.45f, 0.7f), r.range(0.4f, 0.6f) * hi, 0.1f);
+                flag = A + dir * s;  // (the grade alone: on the line)
+            } else if (grade > 0.36f) {  // (steep: one low boulder under one wheel, a twist the grade lets a truck climb)
+                add(m + side * (weave * 0.8f), 0.5f, 0.32f, 0.1f);
+            } else {
+                switch (kind++ % 4) {
+                case 0:  // a step across the line: both wheels up a ledge of ~0.3-0.4 m
+                    add(m, 1.3f, 0.5f * hi, 0.1f);
+                    break;
+                case 1:  // a boulder under the left wheels, then one under the right: the axles twist
+                    add(m + side * 0.8f, 0.6f, 0.55f * hi, 0.12f);
+                    add(m - side * 0.8f + dir * 3.5f, 0.6f, 0.55f * hi, 0.12f);
+                    flag = m + dir * 1.75f;
+                    break;
+                case 2:  // a squeeze: two tall rocks, a truck's width and a little between them
+                    add(m + side * 2.2f, 0.9f, 1.1f, 0.2f);
+                    add(m - side * 2.3f, 0.95f, 1.2f, 0.2f);
+                    break;
+                default:  // a scatter to pick a line through
+                    for (int k = 0; k < 3; ++k) {
+                        add(m + side * r.range(-1.1f, 1.1f) + dir * r.range(-1.2f, 1.2f), r.range(0.45f, 0.7f), r.range(0.4f, 0.6f) * hi, 0.1f);
+                    }
                 }
             }
+            c.flag[c.n++] = {flag.x, height_fn(flag.x, flag.z), flag.z};
         }
+        c.flag[c.n++] = {B.x, height_fn(B.x, B.z), B.z};
         ++n_challenges_;
     }
     std::sort(crawl_rocks_, crawl_rocks_ + n_crawl_rocks_, [](const CrawlRock & a, const CrawlRock & b) {
@@ -1022,6 +1023,7 @@ void World::make_challenges(Rng &r)
                         }
                     }
                 }
+                best.name = uint8_t(3 * reg + k);
                 ++n_challenges_;
             }
         }

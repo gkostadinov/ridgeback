@@ -47,7 +47,8 @@ constexpr int MAX_CHALLENGES = 16, MAX_FLAGS = 32;  // (three a region, then eac
 struct Challenge {
     V3 flag[MAX_FLAGS];
     int n;
-    uint8_t region, level;  // level 1..3: how hard
+    uint8_t region, level;  // level 1..3: how hard; 4 a ridge crawl
+    uint8_t name;           // challenge_name()'s: three a region in turn, then the regions' crawls (12 + region)
 };
 const char *challenge_name(int i);
 

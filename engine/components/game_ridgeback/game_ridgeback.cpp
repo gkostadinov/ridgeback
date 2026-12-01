@@ -60,10 +60,10 @@ constexpr int EXX = 46, EXZ = 72;  // the explored map: 20 m cells
 constexpr float EXC = 20;
 constexpr int EXPLORED_BYTES = (EXX * EXZ + 7) / 8;
 constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
-constexpr uint16_t SAVE_VERSION = 10;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed; 10: wrecks salvaged
+constexpr uint16_t SAVE_VERSION = 11;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed; 10: wrecks salvaged; 11: the next storm
 // How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
 // truck was left or the pin (the ground there may be a hill now): it starts at its camp.
-constexpr uint16_t WORLD_GEN = 18;
+constexpr uint16_t WORLD_GEN = 19;  // (19: the ridge crawls' rock)
 constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
 constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate
 constexpr int COMPASS_Y = 78;  // the compass's row (a tap on it turns the view back behind the truck)
@@ -300,6 +300,7 @@ public:
         }
         const uint8_t lands = version >= 9 ? r.get<uint8_t>() : 0;  // (before 9: as the first, the way it was built)
         const uint64_t salvaged = version >= 10 ? r.get<uint64_t>() : 0;
+        const float storm_in = version >= 11 ? r.get<float>() : -1;  // (seconds to the next storm; before 11 as a new game's)
         if (gen != WORLD_GEN) {  // (laid out by other rules: from its camp, no pin)
             have_spot = false, pin_on_ = false;
         }
@@ -310,6 +311,9 @@ public:
         vehicles_ = uint8_t((vehicles | 1) & ((1 << NTRUCKS) - 1));
         vehicle_ = vehicle < NTRUCKS && (vehicles_ >> vehicle & 1) ? vehicle : 0;
         lands_ = lands;
+        if (storm_in > 0) {
+            storm_wait_ = clampf(storm_in, 60, 3 * DAY);
+        }
         salvaged_ = salvaged, tow_ = -1, tow_free_ = false;  // (a tow under way when it was kept: the wreck back where it lay)
         if (seed != world_.seed() || land_rough() != world_.rough()) {
             world_.build(seed, land_rough());
@@ -453,6 +457,7 @@ public:
         w.put(WORLD_GEN);
         w.put(uint8_t(lands_));
         w.put(salvaged_);
+        w.put(float(storm_t_ >= 0 ? 90.f : storm_wait_));  // (one raging when saved: it comes back soon after)
         return w.n <= cap ? w.n : 0;
     }
 
@@ -1162,7 +1167,11 @@ private:
         weather_ = weather_goal_ = Weather{};
         weather_wait_ = 90;
         world_.wet = world_.drift = world_.fresh = 0, ground_told_ = 0;
-        storm_t_ = -1, storm_wait_ = rng_.range(0.5f, 1.2f) * DAY;  // (the first a little sooner: within half a day to a day)
+        {
+            // (the first a little sooner: within half a day to a day, at a time of its own each time the game starts)
+            const float k = clock_us ? float(uint32_t(clock_us()) % 997) / 997.f : rng_.f();
+            storm_t_ = -1, storm_wait_ = (0.5f + 0.7f * k) * DAY;
+        }
         menu_ = Menu{};
         menu_kind_ = M_NONE;
         toast_[0] = 0;
@@ -1492,7 +1501,7 @@ private:
             storm_t_ = 0, storm_len_ = rng_.range(240, 360), storm_run_ = 0, flash_wait_ = rng_.range(2, 6);
             static const char *const COMING[NREGIONS] = {
                 "A thunderstorm is coming in. Ride it out for a bonus, or wait at a camp",
-                "A gale is rising: hold the wheel against the gusts. Ride it out for a bonus",
+                "A gale is rising: the gusts will shove the truck. Ride it out for a bonus",
                 "A sandstorm is coming: the land will vanish. Keep to the trail lamps",
                 "A blizzard is coming: a white-out. Keep to the trail lamps",
             };
@@ -1557,7 +1566,7 @@ private:
             auto toward = [&](float & c, float up, float down) {
                 c = clampf(c + dt * (up > 0 ? up : -down), 0, 1);
             };
-            toward(world_.wet, weather_.rain * (0.015f + 0.035f * stm), 0.004f);
+            toward(world_.wet, weather_.rain * (0.003f + 0.04f * stm), 0.008f);  // (a shower dampens it, a storm soaks it; dry in ~2 min)
             toward(world_.drift, weather_.dust * stm * 0.03f, 0.003f);
             toward(world_.fresh, weather_.snow * (0.006f + 0.03f * stm), 0.003f);
             const float cond[3] = {world_.wet, world_.drift, world_.fresh};
@@ -1599,7 +1608,7 @@ private:
             // a storm's gusts on the truck's side (a gale's hardest): felt at the wheel, never enough to roll it
             const V3 wn = wind_now();
             const float gale = weather_.storm * (region_ == AUTUMN ? 1.f : region_ == DESERT ? 0.6f : 0.45f);
-            truck_.push = demo_ ? V3{0, 0, 0} : V3{wn.x, 0, wn.z} * (gale * 170.f * (0.4f + gust_));
+            truck_.push = demo_ ? V3{0, 0, 0} : V3{wn.x, 0, wn.z} * (gale * 220.f * (0.4f + gust_));
         }
         weather_wait_ -= dt;
         if (weather_wait_ <= 0) {
@@ -3046,7 +3055,7 @@ private:
             const float d = flat_dist(c.flag[0], truck_.p);
             if (!(ch_found_ >> t & 1) && d < 30) {
                 ch_found_ = uint16_t(ch_found_ | 1 << t);
-                toast("Trail found: %s (%s). Stop at its sign to start", challenge_name(t), level_name(c.level));
+                toast("Trail found: %s (%s). Stop at its sign to start", trail_name(t), level_name(c.level));
                 events_ |= EV_PICKUP | EV_SAVE;
             }
             if (sign_hint_ == t && d > 15) {
@@ -3054,7 +3063,7 @@ private:
             }
             if (ch_ < 0 && d < 7 && sp < 1.5f && !menu_.open && sign_hint_ != t) {  // stopped at its sign: say how to start
                 sign_hint_ = t;
-                toast("%s, %d m: %s to start%s", challenge_name(t), int(trail_length(c)), act(false), ch_done_ >> t & 1 ? " again" : "");
+                toast("%s, %d m: %s to start%s", trail_name(t), int(trail_length(c)), act(false), ch_done_ >> t & 1 ? " again" : "");
                 events_ |= EV_POWER;
             }
         }
@@ -3063,14 +3072,16 @@ private:
         }
         const Challenge &c = world_.challenge(ch_);
         const float d = flat_dist(c.flag[ch_next_], truck_.p);
-        if (d < (ch_next_ + 1 >= c.n ? 7.5f : 5.5f)) {  // (the last flag, at a place: a wider ring)
+        // (the last flag, at a place: a wider ring; a crawl's in its rock: a narrow one, the rock driven, not gone round)
+        const bool last = ch_next_ + 1 >= c.n;
+        if (d < (c.level >= 4 ? (last ? 4.5f : 3.f) : last ? 7.5f : 5.5f)) {
             if (++ch_next_ >= c.n) {
                 const bool first = !(ch_done_ >> ch_ & 1);
                 const int pay = first ? int(120 * float(c.level) * REGION_PAY[c.region] * (ch_clean_ ? 1.5f : 1.f)) : 25, rep = first ? 12 * c.level : 1;
                 earn(pay);
                 rep_ += rep;
                 ch_done_ = uint16_t(ch_done_ | 1 << ch_);
-                toast("%s done%s +%d Marks, +%d rep", challenge_name(ch_), first && ch_clean_ ? ", clean!" : "!", pay, rep);
+                toast("%s done%s +%d Marks, +%d rep", trail_name(ch_), first && ch_clean_ ? ", clean!" : "!", pay, rep);
                 unlock_trucks();
                 events_ |= EV_LEVEL | EV_FANFARE | EV_SAVE;
                 ch_ = -1;  // (a pass it opened: said as the next frame finds it open)
@@ -3083,6 +3094,10 @@ private:
         }
     }
 
+    const char *trail_name(int t) const  // a challenge trail's name (its own: the regions' crawls keep theirs)
+    {
+        return challenge_name(world_.challenge(std::clamp(t, 0, std::max(0, world_.challenge_count() - 1))).name);
+    }
     static const char *level_name(int level)  // a challenge trail's grade, as said
     {
         return level <= 1 ? "easy" : level == 2 ? "hard" : level == 3 ? "brutal" : "expert ridge crawl";
@@ -3637,7 +3652,7 @@ private:
                 if (ch.region < world_.open_regions && sd < 8 && sd < base_d) {
                     ch_found_ = uint16_t(ch_found_ | 1 << t);
                     ch_ = t, ch_next_ = 1, ch_clean_ = true;
-                    toast("%s: %d flags. No righting, no going back: a clean run pays half again", challenge_name(t), ch.n - 1);
+                    toast("%s: %d flags. No righting, no going back: a clean run pays half again", trail_name(t), ch.n - 1);
                     events_ |= EV_POWER;
                     return;
                 }
@@ -4232,11 +4247,7 @@ private:
                     }
                 }
             } else {
-                const int len = snprintf(menu_.body, sizeof(menu_.body), "Driving the %s. %s.", TRUCKS[vehicle_].name, TRUCKS[vehicle_].what);
-                static const char KEEPS[] = " Each truck keeps its own parts; a new one comes with the first of each.";
-                if (len > 0 && size_t(len) + sizeof(KEEPS) <= sizeof(menu_.body)) {  // (when it fits)
-                    memcpy(menu_.body + len, KEEPS, sizeof(KEEPS));
-                }
+                snprintf(menu_.body, sizeof(menu_.body), "Driving the %s. %s.", TRUCKS[vehicle_].name, TRUCKS[vehicle_].what);
             }
             for (int t = 0; t < NTRUCKS; ++t) {
                 const bool have = vehicles_ >> t & 1;
@@ -4254,7 +4265,8 @@ private:
                     snprintf(note, sizeof(note), "%s", have ? "Tap again: drive" : "Tap again: buy");
                 }
                 row(t, t != vehicle_, note, "%s%s", TRUCKS[t].name, have || marks_ < TRUCKS[t].price ? "" : ": buy it");  // (any other: a tap tells of it)
-                deco(t, ICON_TRUCK, TRUCKS[t].what);
+                // (the one driven: what is on the card above; its row says how parts go between trucks)
+                deco(t, ICON_TRUCK, t == vehicle_ ? "Keeps its parts; new ones get the first tier" : TRUCKS[t].what);
             }
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
@@ -4332,6 +4344,11 @@ private:
                 const bool night = dusk() > 0.3f || tod_ > 0.62f;
                 tod_ = night ? 0.27f : 0.73f;
                 weather_wait_ = 0;  // the weather may have turned
+                if (storm_t_ >= 0) {  // (sat out at the camp: the storm has blown over)
+                    storm_t_ = -1, storm_wait_ = rng_.range(1.f, 3.f) * DAY, weather_.storm = 0, weather_goal_ = Weather{};
+                    toast("You wait out the %s at the camp: it has blown over", storm_name());
+                    break;
+                }
                 toast("%s", night ? "You rest until morning" : "You rest until evening: the night sky falls with stars");
                 break;
             }
@@ -4548,7 +4565,7 @@ private:
                     toast("Left the wreck: it is back where it lay");
                     events_ |= EV_CLUNK;
                 } else if (ch_ >= 0) {
-                    toast("Left %s", challenge_name(ch_));
+                    toast("Left %s", trail_name(ch_));
                     ch_ = -1;
                 } else if (job_.kind != J_NONE) {
                     job_ = Job{};
@@ -4723,7 +4740,7 @@ private:
     {
         if (ch_ >= 0) {
             const Challenge &c = world_.challenge(ch_);
-            snprintf(line_, sizeof(line_), "%s · flag %d of %d · %d m", challenge_name(ch_), ch_next_, c.n - 1, int(flat_dist(c.flag[ch_next_], truck_.p)));
+            snprintf(line_, sizeof(line_), "%s · flag %d of %d · %d m", trail_name(ch_), ch_next_, c.n - 1, int(flat_dist(c.flag[ch_next_], truck_.p)));
             return;
         }
         if (tow_ >= 0) {
@@ -5327,7 +5344,7 @@ private:
         }
         if (best >= 1000) {
             const Challenge &c = world_.challenge(best - 1000);
-            toast("Pinned %s (%s), %d m away%s", challenge_name(best - 1000), level_name(c.level),
+            toast("Pinned %s (%s), %d m away%s", trail_name(best - 1000), level_name(c.level),
                   int(flat_dist(c.flag[0], truck_.p)), ch_done_ >> (best - 1000) & 1 ? ", done" : "");
         } else {
             const Site &site = world_.site(best);
@@ -5432,7 +5449,7 @@ private:
         }
         for (int c = 0; c < world_.challenge_count(); ++c) {
             if (ch_found_ >> c & 1) {
-                add(world_.challenge(c).flag[0], ICON_FLAG, ch_done_ >> c & 1 ? 1 : 7, near ? challenge_name(c) : "");
+                add(world_.challenge(c).flag[0], ICON_FLAG, ch_done_ >> c & 1 ? 1 : 7, near ? trail_name(c) : "");
             }
         }
     }
