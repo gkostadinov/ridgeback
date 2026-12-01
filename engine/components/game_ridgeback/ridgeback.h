@@ -43,7 +43,7 @@ constexpr int MAX_SITES = 48, MAX_TRAIL = 2400;
 constexpr uint32_t FIRST_LAND = 0x2B1D9E5u;  // the first expedition's land (the title screen's too): its ground, places and names never change
 // Challenge trails: routes through hard ground marked by flag posts, from a
 // trailhead (flag 0) to a finish (the last flag); three a region.
-constexpr int MAX_CHALLENGES = 12, MAX_FLAGS = 32;
+constexpr int MAX_CHALLENGES = 16, MAX_FLAGS = 32;  // (three a region, then each region's ridge crawl: 12..15)
 struct Challenge {
     V3 flag[MAX_FLAGS];
     int n;
@@ -330,6 +330,20 @@ private:
     void add_path(const V3 *pts, int n);  // a trail through these points, as they are
     Challenge challenges_[MAX_CHALLENGES];
     Challenge scratch_;  // a trail being tried (World::make_challenges)
+    // The ridge crawls (the expert trails, one a region): up a landform's end or flank, straight for its top, through
+    // rock laid on purpose: steps across the line, boulders under one wheel then the other, a squeeze between two tall
+    // ones, a scatter. Each rock in a cell of its own (sorted by cell, for rock_in); no other rock or tree near the line.
+    struct CrawlRock {
+        int32_t key;  // its cell: j * 65536 + (i + 32768)
+        float x, z, r, ry, sink;  // its middle, its size, how far its middle sits below the ground
+    };
+    static constexpr int MAX_CRAWL_ROCKS = 256;
+    CrawlRock crawl_rocks_[MAX_CRAWL_ROCKS];
+    int n_crawl_rocks_ = 0, n_crawls_ = 0;
+    V3 crawl_a_[NREGIONS], crawl_b_[NREGIONS];  // each crawl's line: its foot, its end below the top
+    void make_crawls(Rng &r);
+    bool crawl_rock(int i, int j, Rock *out) const;
+    float crawl_distance(float x, float z) const;
     static constexpr int RIVER_N = int(2 * HALF_W / 2) + 2;
     float river_lv_[NREGIONS][RIVER_N];  // each region's river level every 2 m across
     V3 crates_[CRATES] = {};

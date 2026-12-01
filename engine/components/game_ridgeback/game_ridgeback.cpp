@@ -306,7 +306,7 @@ public:
         if (!r.ok) {
             return false;
         }
-        ch_found_ = uint16_t(ch_found & 0xFFF), ch_done_ = uint16_t(ch_done & 0xFFF), crates_ = uint16_t(crates), anchors_ = std::min<int>(anchors, 9), meteors_got_ = meteors_got;
+        ch_found_ = uint16_t(ch_found & 0xFFFF), ch_done_ = uint16_t(ch_done & 0xFFFF), crates_ = uint16_t(crates), anchors_ = std::min<int>(anchors, 9), meteors_got_ = meteors_got;
         vehicles_ = uint8_t((vehicles | 1) & ((1 << NTRUCKS) - 1));
         vehicle_ = vehicle < NTRUCKS && (vehicles_ >> vehicle & 1) ? vehicle : 0;
         lands_ = lands;
@@ -3046,7 +3046,7 @@ private:
             const float d = flat_dist(c.flag[0], truck_.p);
             if (!(ch_found_ >> t & 1) && d < 30) {
                 ch_found_ = uint16_t(ch_found_ | 1 << t);
-                toast("Trail found: %s (%s). Stop at its sign to start", challenge_name(t), c.level == 1 ? "easy" : c.level == 2 ? "hard" : "brutal");
+                toast("Trail found: %s (%s). Stop at its sign to start", challenge_name(t), level_name(c.level));
                 events_ |= EV_PICKUP | EV_SAVE;
             }
             if (sign_hint_ == t && d > 15) {
@@ -3083,6 +3083,10 @@ private:
         }
     }
 
+    static const char *level_name(int level)  // a challenge trail's grade, as said
+    {
+        return level <= 1 ? "easy" : level == 2 ? "hard" : level == 3 ? "brutal" : "expert ridge crawl";
+    }
     static float trail_length(const Challenge &c)
     {
         float l = 0;
@@ -5323,7 +5327,7 @@ private:
         }
         if (best >= 1000) {
             const Challenge &c = world_.challenge(best - 1000);
-            toast("Pinned %s: a %s trail, %d m away%s", challenge_name(best - 1000), c.level == 1 ? "easy" : c.level == 2 ? "hard" : "brutal",
+            toast("Pinned %s (%s), %d m away%s", challenge_name(best - 1000), level_name(c.level),
                   int(flat_dist(c.flag[0], truck_.p)), ch_done_ >> (best - 1000) & 1 ? ", done" : "");
         } else {
             const Site &site = world_.site(best);
