@@ -578,4 +578,24 @@ constexpr const char *LOGO[LOGO_SIZE] = {
 constexpr const char LOGO_KEYS[] = "okhsgfntwTl";
 constexpr uint32_t LOGO_COLOURS[] = {0x2C1D12, 0xF2C46A, 0xF0A860, 0xFFF4DC, 0xF8D890, 0xC4622D, 0x4A3322, 0x2A2017, 0xF7F0E0, 0x1A120C, 0xFFE08A};
 
+// The name, lettered for the title: heavy slanted capitals, gold at the top running to rust, mud on their feet, a dark
+// outline and a drop shadow (drawn 3x on the title). Its colours by letter: WORDMARK_KEYS, WORDMARK_COLOURS.
+constexpr int WORDMARK_W = 86, WORDMARK_H = 12;
+constexpr const char *WORDMARK[WORDMARK_H] = {
+    "....oooooooo.ooooooooooooooo...ooooooo.ooooooooooooooooo...ooooo...oooooooooooo.oooo..",
+    "....ohhhhhhooohhhhhhoohhhhhoo.oohhhhhooohhhhhhhoohhhhhhoo.oohhhoo.oohhhhhhoohhooohhos.",
+    "...ooaaaaaaaooaaaaaaooaaaaaaoooaaaaaaaooaaaaaaaooaaaaaaaoooaaaaaoooaaaaaaaooaaooaaaos.",
+    "...oaaoooaaooooaaooooaaooaaaooaaoooaaooaaoooooooaaoooaaooaaaoaaaooaaoooooooaaoaaaooos.",
+    "...obbooobbossobbossobbooobboobbooooooobbbbbbosobbbbbbooobbooobboobbosssssobbbbboosss.",
+    "..oobbbbbboosoobbosoobbooobboobbobbbboobbbbbbooobbbbbbooobbooobboobbos...oobbbbooss...",
+    "..obbbbbooossobboosobbooobboobbobbbboobbooooooobbooobboobbbbbbboobboos...obbbbboos....",
+    ".ooccocccoooooccooooccoocccooccoooccooccoooooooccoooccoocccccccooccoooooooccocccos....",
+    ".occoocccoocccccmoocmccmcoooccccmcmooccmccccoocccccccooccoooccoocmcccccoocmoocccos....",
+    ".occooomcooccmcccoomcmmcoosoocccccoooccmccccooccccccooocmosoccoooccccmmooccoooccos....",
+    ".oooosoooooooooooooooooooss.ooooooosooooooooooooooooosoooosoooosoooooooooooosoooos....",
+    "..ssss.sssssssssssssssssss...sssssss.sssssssssssssssss.ssss.ssss.ssssssssssss.ssss....",
+};
+constexpr const char WORDMARK_KEYS[] = "oshabcm";
+constexpr uint32_t WORDMARK_COLOURS[] = {0x24180E, 0x0E0905, 0xFFF4DC, 0xF8D46A, 0xE0AC48, 0xC4622D, 0x6A4A2E};
+
 }  // namespace rb_icons

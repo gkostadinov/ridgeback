@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <memory>
 
+#include "driver/temperature_sensor.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -104,6 +105,8 @@ struct {
     int press_row = -1, press_button = -1;  // what a finger is down on now (drawn pressed in)
     int last_tap_x = -1000, last_tap_y = -1000;  // where the last tap that picked a row went down
     bool module = false;                    // the Interaction module is attached
+    int still_frames = 0;                   // frames drawn since the scene stopped (paused)
+    temperature_sensor_handle_t tsens = nullptr;  // the chip's own thermometer (for the log)
     uint8_t save_buf[2048];
 } S;
 
@@ -500,15 +503,15 @@ void draw_title(rb_overlay_t *o)
 {
     rb_fill_fade(o, 0, 250, 175, 0);  // shade under the words, as Glimdock's title does
     rb_fill_fade(o, 330, 150, 0, 160);
-    // the emblem breaking the left end of a stitched leather plaque, the name stamped in brass beside it
+    // the emblem breaking the left end of a stitched leather plaque, the name lettered beside it
     rb_fill_round(o, 56, 66, 380, 72, 18, BLACK, 90);
     rb_fill_round(o, 52, 60, 380, 72, 18, LEATHER, 240);
     stitch(o, 56, 64, 372, 64, LEATHER_L);
     rb_fill_circle(o, 82 + 2, 96 + 4, 50, BLACK, 90);
     rb_fill_circle(o, 82, 96, 50, LEATHER_D, 255);
     rb_bitmap_pal(o, 82 - 48, 96 - 48, 3, rb_icons::LOGO, rb_icons::LOGO_SIZE, rb_icons::LOGO_KEYS, rb_icons::LOGO_COLOURS, 255);
-    rb_text(o, RB_TEXT_44, 140 + 3, 70 + 3, 290, RB_ALIGN_CENTER, LEATHER_D, 255, 0, 1, "Ridgeback");
-    rb_text(o, RB_TEXT_44, 140, 70, 290, RB_ALIGN_CENTER, BRASS, 255, 0, 1, "Ridgeback");
+    rb_bitmap_pal(o, 140 + (290 - 3 * rb_icons::WORDMARK_W) / 2, 96 - 3 * rb_icons::WORDMARK_H / 2, 3, rb_icons::WORDMARK, rb_icons::WORDMARK_H,
+                  rb_icons::WORDMARK_KEYS, rb_icons::WORDMARK_COLOURS, 255);
     rb_fill_round(o, 52, 146, 376, 40, 6, RUST, 235);  // the tagline on a rust ribbon
     rb_text(o, RB_TEXT_13, 62, 150, 356, RB_ALIGN_CENTER, CREAM, 255, 1, 2,
             "Four wild regions in a 4x4: crest the hills, find what's out there, winch on through.");
@@ -962,7 +965,11 @@ void game_task(void *)
             }
             break;
         }
-        S.game->render(rb_display_back());
+        // Paused, the scene stands still: drawn twice (both frames), then left as it is, so a board left paused runs cool.
+        S.still_frames = S.mode == Mode::Paused ? S.still_frames + 1 : 0;
+        if (S.still_frames <= 2) {
+            S.game->render(rb_display_back());
+        }
         S.game->hud(&S.hud);
         const games::Menu *m = S.game->menu();
         S.menu = m ? *m : games::Menu{};
@@ -1033,11 +1040,18 @@ void game_task(void *)
             rb_overlay_swap();
         }
         rb_display_present();
+        if (S.still_frames > 2) {
+            vTaskDelay(pdMS_TO_TICKS(30));  // (still quick to a tap)
+        }
         ++frames;
         if (now >= log_at) {
             prof[0] = 0;
             S.game->profile(prof, sizeof(prof));
-            ESP_LOGI(TAG, "game: %.1f fps; %s", frames / 10.0, prof);
+            float chip_c = 0;
+            if (!S.tsens || temperature_sensor_get_celsius(S.tsens, &chip_c) != ESP_OK) {
+                chip_c = 0;
+            }
+            ESP_LOGI(TAG, "game: %.1f fps, chip %.0f C; %s", frames / 10.0, chip_c, prof);
             frames = 0, log_at = now + 10000000;
         }
     }
@@ -1052,6 +1066,10 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
         return int64_t(esp_timer_get_time());
     };
     rb_audio_start(config->volume);
+    temperature_sensor_config_t tc = TEMPERATURE_SENSOR_CONFIG_DEFAULT(20, 100);
+    if (temperature_sensor_install(&tc, &S.tsens) != ESP_OK || temperature_sensor_enable(S.tsens) != ESP_OK) {
+        S.tsens = nullptr;  // (the log then reads 0 C)
+    }
     if (rb_overlay_init() != ESP_OK) {
         return ESP_ERR_NO_MEM;
     }
