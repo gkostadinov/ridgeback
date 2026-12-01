@@ -193,7 +193,7 @@ void rb_audio_effect(rb_sound_t sound)
 
 void rb_audio_engine(float revs, float load, float whine, float slip, int kind)
 {
-    A.engine_kind.store(uint8_t(std::clamp(kind & 7, 0, 4) | (kind & 0x18)));  // (its voice, and the garage's engine tier << 3)
+    A.engine_kind.store(uint8_t(std::clamp(kind & 7, 0, 5) | (kind & 0x18)));  // (its voice, and the garage's engine tier << 3)
     if (!A.queue || !A.amp) {
         return;
     }

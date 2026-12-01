@@ -27,7 +27,7 @@ namespace rb {
 
 namespace {
 const PartInfo PARTS[NPARTS] = {
-    {"Engine", 4, {0, 400, 1100, 2600}, {"Stock 2.4", "Ported 2.4", "3.0 six", "3.0 turbo"}},
+    {"Engine", 4, {0, 400, 1100, 2600}, {"Stock 2.4 four", "Ported 2.4 four", "4.0 V6", "4.0 V6 turbo"}},  // (the pickup's: ENGINES)
     {"Tyres", 4, {0, 300, 900, 2200}, {"All-terrain 31", "Mud-terrain 32", "Mud 33", "Competition 35"}},
     {"Suspension", 4, {0, 350, 1000, 2400}, {"Stock", "Lift kit", "Long travel", "Remote reservoir"}},
     {"Lockers", 4, {0, 300, 1200, 2500}, {"Open diffs", "Lockers", "Low gears", "Crawl gears"}},
@@ -98,6 +98,16 @@ const TruckInfo TRUCKS[NTRUCKS] = {
     {"Bison", "A big wagon: strong, steady and tough, knocks cost it less, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1, 1.15f, 0.15f, 1.02f, 1.05f, -0.06f, 0.7f},
     {"Jackal", "A light pickup on tall tyres: the quickest, with the clearance to roll over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, PICKUP, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f, 1},
     {"Ox", "An old crawler on low gears and limited slips: climbs what stops others; hardy, a winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f, 1.5f, 0.65f, 1.06f, 1.3f, -0.02f, 0.9f},
+};
+
+// Each truck's engines by the garage's tier: its own, ported, a bigger one, that one with a turbo (as they sound:
+// games_audio's layouts, Ridgeback::hud's engine_kind).
+const char *const ENGINES[NTRUCKS][4] = {
+    {"Stock 2.4 four", "Ported 2.4 four", "4.0 V6", "4.0 V6 turbo"},  // the Ridgeback
+    {"Stock 2.4 four", "Ported 2.4 four", "4.0 V6", "4.0 V6 turbo"},  // the Burro (the pickup's)
+    {"5.0 V8", "Ported 5.0 V8", "5.7 V8", "5.7 V8 turbo"},
+    {"2.0 turbo four", "Ported 2.0 turbo", "2.5 turbo four", "2.5, bigger turbo"},
+    {"4.2 diesel six", "Ported 4.2 diesel", "4.5 diesel six", "4.5 turbodiesel"},
 };
 
 const char *const SPECIES_SHORT[NSPECIES] = {"Red deer", "Fox", "Wild boar", "Jackrabbit", "Coyote", "Mountain goat", "Snow hare"};
@@ -518,16 +528,31 @@ public:
         prof_step_.start();
         drive(dt, in);
         {
-            // the engine's revs, for its hum: the driven wheels' speed through the gearing; a blip of throttle at a standstill
+            // the engine's revs, for its voice: the driven wheels' speed through an automatic box (four gears, two in low
+            // range), changing up later the harder it is pushed (the revs falling back as it does, a breath off the
+            // throttle), down as the truck slows or for a kick; at a standstill the converter lets it rev against the load
             float spin = 0;
             for (const VehicleWheel &wh : truck_.wheel) {
                 spin += wh.spin;
             }
-            const float rate = (spin - spin_prev_) / (4 * std::max(dt, 1e-3f)) * truck_.spec.radius;
+            const float rate = fabsf((spin - spin_prev_) / (4 * std::max(dt, 1e-3f)) * truck_.spec.radius);
             spin_prev_ = spin;
-            const float top = std::max(4.f, truck_.spec.top_speed * (low_ ? 0.5f : 1));
-            const float want = std::max(0.14f + 0.86f * clampf(fabsf(rate) / top, 0, 1), 0.14f + 0.35f * fabsf(truck_.ctl.throttle));
-            revs_ += (std::min(1.f, want) - revs_) * std::min(1.f, dt * 6);
+            static const float HIGH_GEARS[4] = {0.3f, 0.5f, 0.74f, 1.f}, LOW_GEARS[2] = {0.55f, 1.f};  // (each gear's top, of the range's)
+            const float *gears = low_ ? LOW_GEARS : HIGH_GEARS;
+            const int ngears = low_ ? 2 : 4;
+            const float top = std::max(4.f, truck_.spec.top_speed * (low_ ? 0.5f : 1)), push = fabsf(truck_.ctl.throttle);
+            auto revs_in = [&](int g) {
+                return 0.14f + 0.86f * rate / (top * gears[g]);
+            };
+            gear_ = truck_.speed() < -0.3f ? 0 : std::min(gear_, ngears - 1);  // (reversing: the one gear)
+            shift_wait_ -= dt, shift_t_ = std::max(0.f, shift_t_ - dt);
+            if (shift_wait_ <= 0 && gear_ < ngears - 1 && truck_.speed() > 0.3f && revs_in(gear_) > 0.55f + 0.33f * push) {
+                ++gear_, shift_t_ = 0.2f, shift_wait_ = 0.7f;
+            } else if (shift_wait_ <= 0 && gear_ > 0 && revs_in(gear_) < 0.27f + 0.12f * push) {
+                --gear_, shift_wait_ = 0.5f;
+            }
+            const float want = std::max(std::min(1.02f, revs_in(gear_)), 0.14f + 0.35f * push);
+            revs_ += (std::min(1.f, want) - revs_) * std::min(1.f, dt * (shift_t_ > 0 ? 12 : 6));
         }
         prof_step_.mark(0);
         // the world round the truck
@@ -758,10 +783,12 @@ public:
         out->pump = !waits && !air_down_ && tyre_air_ > 0.02f ? 0.6f : 0;
         out->toast_seq = toast_seq_;
         out->engine = demo_ || fuel_ <= 0 || condition_ <= 0 ? -1.f : map_open_ ? std::min(revs_, 0.12f) : revs_;  // (the map up: idling)
-        out->engine_load = map_open_ ? 0.f : fabsf(truck_.ctl.throttle);
-        // (the Ridgeback as its engine reads: a 2.4 four, from the 3.0 a six; the Burro a four, the Bison a V8, the Jackal a
-        // turbo four, the Ox a diesel; the garage's engine tier on top, << 3)
-        out->engine_kind = uint8_t((vehicle_ == 0 ? (tiers_[P_ENGINE] >= 2 ? 0 : 1) : vehicle_) | (tiers_[P_ENGINE] & 3) << 3);
+        out->engine_load = map_open_ ? 0.f : fabsf(truck_.ctl.throttle) * (shift_t_ > 0 ? 0.3f : 1.f);  // (a gear change eases it off)
+        // (as ENGINES reads: the Ridgeback and the Burro a four, from the 4.0 a V6; the Bison a V8, the Jackal a turbo
+        // four, the Ox a diesel six; the garage's engine tier on top, << 3)
+        static const uint8_t VOICE[NTRUCKS] = {1, 1, 2, 3, 4};
+        const int voice = vehicle_ <= 1 && tiers_[P_ENGINE] >= 2 ? 5 : VOICE[std::clamp(vehicle_, 0, NTRUCKS - 1)];
+        out->engine_kind = uint8_t(voice | (tiers_[P_ENGINE] & 3) << 3);
         out->engine_whine = truck_.winch_on && truck_.reeling ? clampf(0.35f + 0.65f * truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0.f;
         float slip = 0;
         for (const VehicleWheel &wh : truck_.wheel) {  // tyres spinning under power: grit in the hum
@@ -1043,6 +1070,8 @@ private:
     V3 streak_from_{0, 1, 0}, streak_to_{0, 1, 0};
     int hooked_ = -1;  // the meteorite on the winch
     float revs_ = 0.14f, spin_prev_ = 0, base_mass_ = 1650;
+    int gear_ = 0;                            // the automatic box's gear (for the engine's voice)
+    float shift_t_ = 0, shift_wait_ = 0;      // a change under way, and the pause before the next
     bool was_wading_ = false;  // the engine's revs (0..1) and the wheels' turn last step
     uint64_t restored_ = 0;              // the cabins put back in use (by site)
     uint64_t salvaged_ = 0;              // the wrecks hauled to a camp (by site): gone from where they lay
@@ -2474,7 +2503,7 @@ private:
                     if (part >= 0) {
                         ++tiers_[part];
                         apply_parts();
-                        toast("A climber's cache! %s fitted", PARTS[part].what[tiers_[part]]);
+                        toast("A climber's cache! %s fitted", part_what(part, tiers_[part]));
                     } else {
                         const int pay = int((world_.crate_hard(i) ? 600 : 450) * REGION_PAY[region_at(world_.crate(i).z)]);
                         earn(pay);
@@ -2500,7 +2529,7 @@ private:
                 } else if (popcount(crates_) % 3 == 0 && cheapest >= 0) {
                     ++tiers_[cheapest];
                     apply_parts();
-                    toast("A crate of spares: %s fitted", PARTS[cheapest].what[tiers_[cheapest]]);
+                    toast("A crate of spares: %s fitted", part_what(cheapest, tiers_[cheapest]));
                 } else {
                     const int pay = int(300 * REGION_PAY[region_at(world_.crate(i).z)]);
                     earn(pay);
@@ -2887,6 +2916,10 @@ private:
 
     // Trucks open up as challenge trails are done.
     // A new truck comes with the first tier of each part fitted to the one driven (not bare stock).
+    const char *part_what(int p, int t) const  // a part's tier as the garage names it (the engines are each truck's own)
+    {
+        return p == P_ENGINE ? ENGINES[vehicle_][std::clamp(t, 0, 3)] : PARTS[p].what[std::clamp(t, 0, 3)];
+    }
     void kit_out(int t)
     {
         for (int p = 0; p < NPARTS; ++p) {
@@ -3301,7 +3334,7 @@ private:
                 if (part >= 0) {
                     ++tiers_[part];
                     apply_parts();
-                    snprintf(done_prize_, sizeof(done_prize_), "%s fitted", PARTS[part].what[tiers_[part]]);
+                    snprintf(done_prize_, sizeof(done_prize_), "%s fitted", part_what(part, tiers_[part]));
                 } else {
                     pay = pay * 3 / 2;
                 }
@@ -3747,10 +3780,10 @@ private:
             for (int i = 0; i < 5; ++i) {
                 const int p = first + i, t = tiers_[p];
                 if (t >= 3) {
-                    row(i, false, "best", "%s: %s", PARTS[p].name, PARTS[p].what[t]);
+                    row(i, false, "best", "%s: %s", PARTS[p].name, part_what(p, t));
                 } else {
                     snprintf(note, sizeof(note), "%d", PARTS[p].price[t + 1]);
-                    row(i, marks_ >= PARTS[p].price[t + 1], note, "%s: %s", PARTS[p].name, PARTS[p].what[t + 1]);
+                    row(i, marks_ >= PARTS[p].price[t + 1], note, "%s: %s", PARTS[p].name, part_what(p, t + 1));
                 }
                 deco(i, PART_ICON[p], PART_FOR[p], t, 3);
             }
@@ -4012,7 +4045,11 @@ private:
                     }
                 }
             } else {
-                snprintf(menu_.body, sizeof(menu_.body), "Driving the %s. %s.", TRUCKS[vehicle_].name, TRUCKS[vehicle_].what);
+                const int len = snprintf(menu_.body, sizeof(menu_.body), "Driving the %s. %s.", TRUCKS[vehicle_].name, TRUCKS[vehicle_].what);
+                static const char KEEPS[] = " Each truck keeps its own parts; a new one comes with the first of each.";
+                if (len > 0 && size_t(len) + sizeof(KEEPS) <= sizeof(menu_.body)) {  // (when it fits)
+                    memcpy(menu_.body + len, KEEPS, sizeof(KEEPS));
+                }
             }
             for (int t = 0; t < NTRUCKS; ++t) {
                 const bool have = vehicles_ >> t & 1;
@@ -4141,7 +4178,7 @@ private:
             }
             if (c >= 0 && c < 5) {
                 const int p = (k == M_GARAGE ? 0 : 5) + c, t = tiers_[p];
-                if (t < 3 && marks_ >= PARTS[p].price[t + 1] && !confirmed(k, c, PARTS[p].price[t + 1], PARTS[p].what[t + 1])) {
+                if (t < 3 && marks_ >= PARTS[p].price[t + 1] && !confirmed(k, c, PARTS[p].price[t + 1], part_what(p, t + 1))) {
                     open_menu(k);
                     return;
                 }
@@ -4152,7 +4189,7 @@ private:
                         cans_ = cans_max();
                     }
                     apply_parts();
-                    toast("Fitted: %s, %s", PARTS[p].name, PARTS[p].what[tiers_[p]]);
+                    toast("Fitted: %s, %s", PARTS[p].name, part_what(p, tiers_[p]));
                     events_ |= EV_POWER | EV_SAVE;
                     reveal_t_ = 2.6f, reveal_menu_ = k;  // (see it on the truck, then back to the garage)
                     reveal_view(p);
