@@ -123,6 +123,13 @@ public:
     void land(const FxBit &b, bool wet) override;
     SurfaceLook surface_look(uint8_t surface) const override;
     float grip_k = 1;  // the tyres' own grip (the garage), times the rain's
+    // The ground as the weather leaves it (0..1, Ridgeback::weather_step): soaked by rain in the woods (dirt to mud),
+    // sand drifted over the mesas by a sandstorm, fresh snow deep on the peaks. Each eases off after.
+    float wet = 0, drift = 0, fresh = 0;
+    float condition(int mat, int region) const  // how much of it lies on this ground (none on rock or ice)
+    {
+        return mat == STONE || mat == ICE ? 0.f : region == DESERT ? drift : region == SNOW ? fresh : wet;
+    }
     float river_z(int region, float x) const;  // the river's line
     float river_level(int region, float x) const;  // its water (or ice), kept below the land on its banks
     float water_level(int region) const
@@ -426,6 +433,8 @@ private:
 // ---- drawing the world --------------------------------------------------------------------------
 struct Weather {
     float rain = 0, snow = 0, dust = 0, cloud = 0;  // 0..1 each
+    float storm = 0;  // a storm's strength (0..1: building, raging, clearing)
+    float flash = 0;  // lightning now (1 at the strike, gone in a fifth of a second)
 };
 // What a frame shows, set by the game.
 // A meteorite: a fallen star, glowing, to be winched out of the ground.

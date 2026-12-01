@@ -565,6 +565,9 @@ public:
         if (weather_.rain > 0.2f) {
             wear_.wet = std::max(wear_.wet, weather_.rain * 0.85f);
         }
+        if (region_ != DESERT && region_ != SNOW) {
+            wear_.wet = std::max(wear_.wet, world_.wet * 0.8f);  // (soaked ground: wet tyres, no dust)
+        }
         for (int k = 0; k < 4; ++k) {
             const VehicleWheel &w = truck_.wheel[k];
             float level;
@@ -802,7 +805,7 @@ public:
         if (!demo_) {
             const int reg = region_at(truck_.p.z);
             const float night = dusk(), height = clampf((truck_.p.y - 6) / 30, 0, 1);
-            out->ambient_wind = clampf(0.36f + 0.35f * height + 0.6f * weather_.dust + 0.45f * weather_.snow + 0.3f * weather_.rain, 0, 1);
+            out->ambient_wind = clampf(0.36f + 0.35f * height + 0.6f * weather_.dust + 0.45f * weather_.snow + 0.3f * weather_.rain + 0.55f * weather_.storm * (0.6f + 0.6f * gust_), 0, 1);
             out->ambient_rain = weather_.rain;
             out->ambient_birds = (reg == PINE || reg == AUTUMN) && night < 0.3f && weather_.rain < 0.3f ? 0.7f : 0.f;
             out->ambient_crickets = night > 0.6f && reg != SNOW && weather_.rain < 0.3f ? 0.6f : 0.f;
@@ -858,6 +861,14 @@ public:
             done_pay_ = 356, done_rep_ = 14;
             menu_ = Menu{}, map_open_ = false;
             open_menu(M_DONE);
+            return true;
+        }
+        if (op == 5) {  // a storm now (arg: how long it rages, in tens of seconds; 0 as it would)
+            storm_wait_ = 0, storm_t_ = -1;
+            storm_step(0);
+            if (arg > 0) {
+                storm_len_ = 120 + 10 * float(std::min(arg, 60));
+            }
             return true;
         }
         if (op != 1 || world_.landform_count() == 0) {
@@ -1008,6 +1019,13 @@ private:
     float air_t_ = 0;  // how long all four wheels have been off the ground
     Weather weather_, weather_goal_;
     float weather_wait_ = 60;
+    // a storm, every one to three days, as the land it is over makes it (a thunderstorm in the pines, a gale in the
+    // autumn woods, a sandstorm on the mesas, a blizzard in the snow): building for a minute, raging for two to four,
+    // clearing for one. Driven through while it rages, it pays.
+    float storm_wait_ = DAY, storm_t_ = -1, storm_len_ = 0, storm_run_ = 0, flash_wait_ = 0, thunder_in_ = -1;
+    float gust_ = 0, gust_to_ = 0, gust_wait_ = 0;  // the wind's gusts (0..1), eased
+    uint8_t ground_told_ = 0;                       // the ground's changes said (bits: soaked, drifted, snowed in)
+    float sheet_due_ = 0;                           // a sandstorm's or a blizzard's next sheet of sand or snow
     MoteKind mote_ = MOTE_LEAF;
     int motes_ = 0;
     char line_[64] = "";
@@ -1143,6 +1161,8 @@ private:
         tyre_air_ = 0;
         weather_ = weather_goal_ = Weather{};
         weather_wait_ = 90;
+        world_.wet = world_.drift = world_.fresh = 0, ground_told_ = 0;
+        storm_t_ = -1, storm_wait_ = rng_.range(0.5f, 1.2f) * DAY;  // (the first a little sooner: within half a day to a day)
         menu_ = Menu{};
         menu_kind_ = M_NONE;
         toast_[0] = 0;
@@ -1451,12 +1471,136 @@ private:
     }
     V3 wind_now() const
     {
-        const float k = 1 + weather_.rain * 0.8f + weather_.dust * 1.6f + weather_.snow * 0.6f;
+        // (a storm's wind, in gusts: a gale's the hardest)
+        const float storm = weather_.storm * (region_ == AUTUMN ? 3.5f : 2.2f) * (0.5f + 0.8f * gust_);
+        const float k = (1 + weather_.rain * 0.8f + weather_.dust * 1.6f + weather_.snow * 0.6f) * (1 + storm);
         return V3{1.1f + 0.6f * sinf(time_ * 0.31f), 0, 0.35f + 0.2f * sinf(time_ * 0.17f)} * k;
+    }
+
+    // A storm's name, as said when it comes and when it goes.
+    const char *storm_name() const
+    {
+        return region_ == DESERT ? "sandstorm" : region_ == SNOW ? "blizzard" : region_ == AUTUMN ? "gale" : "thunderstorm";
+    }
+    void storm_step(float dt)
+    {
+        if (storm_t_ < 0) {
+            if (demo_ || (storm_wait_ -= dt) > 0) {
+                weather_.storm = std::max(0.f, weather_.storm - dt / 20);
+                return;
+            }
+            storm_t_ = 0, storm_len_ = rng_.range(240, 360), storm_run_ = 0, flash_wait_ = rng_.range(2, 6);
+            static const char *const COMING[NREGIONS] = {
+                "A thunderstorm is coming in. Ride it out for a bonus, or wait at a camp",
+                "A gale is rising: hold the wheel against the gusts. Ride it out for a bonus",
+                "A sandstorm is coming: the land will vanish. Keep to the trail lamps",
+                "A blizzard is coming: a white-out. Keep to the trail lamps",
+            };
+            toast("%s", COMING[std::clamp(region_, 0, NREGIONS - 1)]);
+            events_ |= EV_WARN;
+        }
+        storm_t_ += dt;
+        // building a minute, raging, clearing a minute
+        const float s = std::min(smoothstep(0, 60, storm_t_), smoothstep(storm_len_, storm_len_ - 60, storm_t_));
+        weather_.storm = s;
+        if (s > 0.6f && !menu_.open && !map_open_) {
+            storm_run_ += fabsf(truck_.speed()) * dt;  // (driven while it raged)
+        }
+        // lightning in a thunderstorm and a gale's rain: a flash now and then, its thunder after (later, further off)
+        if (s > 0.5f && (region_ == PINE || region_ == AUTUMN) && (flash_wait_ -= dt) <= 0) {
+            flash_wait_ = rng_.range(5, 14);
+            weather_.flash = 1;
+            thunder_in_ = rng_.range(0.3f, 3.f);
+        }
+        if (storm_t_ >= storm_len_) {
+            storm_t_ = -1, storm_wait_ = rng_.range(1.f, 3.f) * DAY;
+            weather_goal_ = Weather{}, weather_wait_ = rng_.range(120, 240);  // (it clears)
+            if (storm_run_ >= 300) {
+                const int pay = std::min(260, 60 + int(storm_run_ / 10));
+                marks_ += pay, lifetime_ += pay, rep_ += 8;
+                toast("Weathered the %s: +%d Marks, +8 reputation", storm_name(), pay);
+                events_ |= EV_LEVEL | EV_SAVE;
+            } else {
+                toast("The %s has passed", storm_name());
+            }
+            return;
+        }
+        // what it brings: the region's weather at its full, held while it lasts
+        weather_goal_ = Weather{};
+        switch (region_) {
+        case DESERT:
+            weather_goal_.dust = 1;
+            break;
+        case SNOW:
+            weather_goal_.snow = weather_goal_.cloud = 1;
+            break;
+        case AUTUMN:
+            weather_goal_.cloud = 1, weather_goal_.rain = 0.5f;
+            break;
+        default:
+            weather_goal_.rain = weather_goal_.cloud = 1;
+        }
+        weather_wait_ = std::max(weather_wait_, 30.f);
     }
 
     void weather_step(float dt)
     {
+        storm_step(dt);
+        weather_.flash = std::max(0.f, weather_.flash - dt * 5);
+        if (thunder_in_ >= 0 && (thunder_in_ -= dt) < 0) {
+            events_ |= EV_THUNDER;
+        }
+        // the ground as the weather leaves it: rain soaks it (a storm's in seconds, a shower's in minutes) and it dries
+        // over minutes; a sandstorm drifts loose sand over it, a snowfall leaves it deep; both settle after
+        {
+            const float stm = weather_.storm;
+            auto toward = [&](float & c, float up, float down) {
+                c = clampf(c + dt * (up > 0 ? up : -down), 0, 1);
+            };
+            toward(world_.wet, weather_.rain * (0.015f + 0.035f * stm), 0.004f);
+            toward(world_.drift, weather_.dust * stm * 0.03f, 0.003f);
+            toward(world_.fresh, weather_.snow * (0.006f + 0.03f * stm), 0.003f);
+            const float cond[3] = {world_.wet, world_.drift, world_.fresh};
+            static const char *const SAID[3] = {"The rain has soaked the ground: the trails are mud now, slower and slick",
+                                                "Sand has drifted over the trails: soft going till it settles",
+                                                "Fresh snow lies deep: slower going till it packs down"
+                                               };
+            static const int WHERE[3] = {-1, DESERT, SNOW};  // (soaked: in the woods)
+            for (int k = 0; k < 3; ++k) {
+                const bool here = WHERE[k] < 0 ? region_ != DESERT && region_ != SNOW : region_ == WHERE[k];
+                if (cond[k] > 0.6f && here && !(ground_told_ >> k & 1) && !demo_) {
+                    ground_told_ |= uint8_t(1 << k);
+                    toast("%s", SAID[k]);
+                } else if (cond[k] < 0.2f) {
+                    ground_told_ &= uint8_t(~(1 << k));
+                }
+            }
+        }
+        // a sandstorm's and a blizzard's sheets of sand and snow, sweeping low across the ground round the truck on the
+        // wind (they count against the dust's budget like any cloud)
+        if (weather_.storm > 0.3f && (region_ == DESERT || region_ == SNOW) && !demo_) {
+            const V3 wn = wind_now();
+            const V3 up_wind = norm(V3{wn.x, 0, wn.z} + V3{1e-3f, 0, 0}) * -1.f;
+            for (sheet_due_ += dt * 9 * weather_.storm; sheet_due_ >= 1; sheet_due_ -= 1) {
+                const float a = fx_.rng.range(-1.3f, 1.3f), r = fx_.rng.range(6, 24);
+                const V3 dir = norm(up_wind * cosf(a) + V3{-up_wind.z, 0, up_wind.x} * sinf(a));
+                V3 at = cam_.pos + dir * r;
+                at.y = world_.ground(at.x, at.z) + fx_.rng.range(0.3f, 1.6f);
+                const bool sand = region_ == DESERT;
+                fx_.emit(sand ? FX_DUST : FX_POWDER, at, wn + V3{0, fx_.rng.range(0, 0.6f), 0}, fx_.rng.range(0.8f, 1.6f), fx_.rng.range(2.5f, 4.f),
+                         sand ? 0xC48A58 : 0xF0F4F8, 1, 0.5f);
+            }
+        }
+        if ((gust_wait_ -= dt) <= 0) {
+            gust_to_ = rng_.f(), gust_wait_ = rng_.range(0.6f, 2.5f);
+        }
+        gust_ += (gust_to_ - gust_) * std::min(1.f, dt * 2);
+        {
+            // a storm's gusts on the truck's side (a gale's hardest): felt at the wheel, never enough to roll it
+            const V3 wn = wind_now();
+            const float gale = weather_.storm * (region_ == AUTUMN ? 1.f : region_ == DESERT ? 0.6f : 0.45f);
+            truck_.push = demo_ ? V3{0, 0, 0} : V3{wn.x, 0, wn.z} * (gale * 170.f * (0.4f + gust_));
+        }
         weather_wait_ -= dt;
         if (weather_wait_ <= 0) {
             weather_wait_ = rng_.range(120, 240);
@@ -1483,18 +1627,20 @@ private:
         ease(weather_.dust, region_ == DESERT ? weather_goal_.dust : 0);
         ease(weather_.cloud, std::max(weather_goal_.cloud, std::max(weather_.rain, weather_.snow)));
         // what fills the air
+        const float st = weather_.storm;  // (a storm fills the air thicker)
         if (weather_.rain > 0.1f) {
-            mote_ = MOTE_RAIN, motes_ = int(380 * weather_.rain);
+            mote_ = MOTE_RAIN, motes_ = int(380 * weather_.rain + 160 * st);
         } else if (weather_.snow > 0.1f || region_ == SNOW) {
-            mote_ = MOTE_SNOW, motes_ = int(40 + 300 * weather_.snow);
+            mote_ = MOTE_SNOW, motes_ = int(40 + 300 * weather_.snow + 140 * st);
         } else if (weather_.dust > 0.1f || region_ == DESERT) {
-            mote_ = MOTE_DUST, motes_ = int(20 + 140 * weather_.dust);
+            mote_ = MOTE_DUST, motes_ = int(20 + 140 * weather_.dust + 220 * st);
         } else if (region_ == AUTUMN) {
             mote_ = MOTE_LEAF, motes_ = 50;
         } else {
             mote_ = MOTE_DUST, motes_ = 16;
         }
-        world_.grip_k = grip_base_ * (1 - 0.12f * weather_.rain) * (boards_t_ > 0 ? 1.9f : 1.f);  // (traction boards: grip on anything)
+        // (wet tyres a little; the ground's own state does the rest: World::grip)
+        world_.grip_k = grip_base_ * (1 - 0.05f * weather_.rain) * (boards_t_ > 0 ? 1.9f : 1.f);  // (traction boards: grip on anything)
     }
 
     void set_light(View *v) const
@@ -1505,7 +1651,8 @@ private:
             return B.k <= 0 ? pa : mixhex(pa, pb, B.k);
         };
         const float e = sun_elevation(), night = dusk(), golden = smoothstep(0.45f, 0.08f, e) * (1 - night);
-        const float overcast = weather_.cloud * 0.65f + weather_.rain * 0.2f;
+        const float storm = weather_.storm, flash = weather_.flash > 0.6f ? 1.f : weather_.flash * 0.8f;  // (a strike, a flicker after)
+        const float overcast = std::min(0.95f, weather_.cloud * 0.65f + weather_.rain * 0.2f + storm * 0.3f);
         const V3 pal_sun = norm(V3{mixf(a.sun.x, b.sun.x, B.k), 0, mixf(a.sun.z, b.sun.z, B.k)});
         const float az = atan2f(pal_sun.x, pal_sun.z) + (tod_ - 0.5f) * 1.4f;
         const float el = std::max(0.12f, fabsf(e) * 0.95f);  // the moon lights the night from about where the sun was
@@ -1516,19 +1663,26 @@ private:
         l.amb_col = mixc(c3(day_amb), c3(0x5A6A9A), night * 0.85f);
         const float moon = night * vista_cam_;  // (a view by night: the moon's light, enough to see the land below)
         l.sun_k = mixf(a.sun_k, b.sun_k, B.k) * (1 - overcast) * (1 - 0.7f * night + 0.45f * moon);
-        l.amb_k = mixf(a.amb_k, b.amb_k, B.k) * (1 + overcast * 0.25f) * (1 - 0.45f * night + 0.35f * moon);
+        l.amb_k = mixf(a.amb_k, b.amb_k, B.k) * (1 + overcast * 0.25f) * (1 - 0.45f * night + 0.35f * moon) * (1 - 0.25f * storm) + 1.2f * flash;
+        l.amb_col = mixc(l.amb_col, C3{215, 222, 255}, flash);
         uint32_t haze = mixp(a.haze, b.haze);
         haze = mixhex(haze, 0xF0A070, golden * 0.45f);
         haze = mixhex(haze, 0xA8B0BA, overcast * 0.6f);
         haze = mixhex(haze, 0xD89A60, weather_.dust * 0.7f);
+        // a storm's own air: a sandstorm's rust, a blizzard's white, a gale's grey-brown, a thunderstorm's slate
+        static const uint32_t STORM_HAZE[NREGIONS] = {0x5E6874, 0x8E8A7C, 0xB4723E, 0xDDE2EA};
+        haze = mixhex(haze, STORM_HAZE[std::clamp(region_, 0, NREGIONS - 1)], storm * 0.75f);
+        haze = mixhex(haze, 0xD8DCF0, flash * 0.5f);
         haze = mixhex(haze, 0x1C2440, night * (1 - 0.35f * vista_cam_));
         l.haze = haze;
         const float lights = 0.55f + 0.12f * float(tiers_[P_LIGHTS]);
         // the near land is drawn to 38 m: without the far land the haze closes in before it; with it, the
         // haze thins out to the far land's edge (weather and night still pull it in)
         const float dark = night * (1 - 0.8f * vista_cam_);  // (the headlamps' reach, but not in a moonlit view)
-        const float clear = (1 - 0.3f * weather_.rain - 0.45f * weather_.dust - 0.3f * weather_.snow) * mixf(1, lights, dark);
-        l.fog0 = mixf(a.fog0, b.fog0, B.k) * 0.8f * (1 - 0.4f * weather_.rain - 0.5f * weather_.dust - 0.35f * weather_.snow) * mixf(1, lights, dark);
+        // (a storm closes the land in: a sandstorm and a blizzard to a few tens of metres)
+        const float closing = storm * (region_ == DESERT || region_ == SNOW ? 0.55f : 0.3f);
+        const float clear = (1 - 0.3f * weather_.rain - 0.45f * weather_.dust - 0.3f * weather_.snow) * mixf(1, lights, dark) * (1 - closing);
+        l.fog0 = mixf(a.fog0, b.fog0, B.k) * 0.8f * (1 - 0.4f * weather_.rain - 0.5f * weather_.dust - 0.35f * weather_.snow) * mixf(1, lights, dark) * (1 - closing);
         l.fog1 = std::min(Scenery::DRAW - 2, mixf(a.fog1, b.fog1, B.k) * 0.82f) * clear;
         const float ff = clock_us ? fog_far_ : far_;
         if (ff > Scenery::DRAW + 8) {  // the haze thins out to the outer ring's edge (the land past the far land)
@@ -1547,6 +1701,13 @@ private:
         // (redder as it sets, and dimmer: the last of it a low ember under the stars)
         s.dusk_glow = mixc(C3{255, 150, 78}, C3{250, 96, 70}, smoothstep(0.12f, -0.06f, e)) * (1 - 0.7f * smoothstep(0.02f, -0.11f, e));
         s.cloud = mixc(mixc(mixc(c3(mixp(a.cloud, b.cloud)), c3(0xB8BEC6), overcast * 0.5f), C3{255, 168, 122}, dusk_k * 0.6f), c3(0x3A4462), night);
+        s.cloud = mixc(mixc(s.cloud, C3{70, 76, 86}, storm * 0.6f), C3{225, 230, 255}, flash * 0.7f);  // (a storm's heavy cloud, lit by a strike)
+        s.zenith = mixc(mixc(s.zenith, C3{60, 66, 76}, storm * 0.5f), C3{190, 200, 235}, flash * 0.6f);
+        if (region_ == DESERT || region_ == SNOW) {  // (a sandstorm and a blizzard: the sky and the hills lost in it)
+            const float lost = storm * 0.85f;
+            s.zenith = mixc(s.zenith, s.haze, lost), s.cloud = mixc(s.cloud, s.haze, lost);
+            s.far_hills = mixc(s.far_hills, s.haze, lost), s.near_hills = mixc(s.near_hills, s.haze, lost * 0.9f);
+        }
         s.stars = smoothstep(0.55f, 0.95f, night) * (1 - overcast);
         s.moon = smoothstep(0.35f, 0.8f, night) * (1 - 0.7f * overcast);
         s.moon_dir = l.sun;  // (the moonlight comes from it)
@@ -1554,7 +1715,7 @@ private:
         s.landmarks = true;
         s.landmark = mixc(mixc(s.far_hills, s.near_hills, 0.6f) * 0.9f, c3(mixp(a.ground[0], b.ground[0])) * (1 - 0.8f * night), 0.15f);
         // the truck's lamps after dusk: a cone ahead (further with the light bar), lighting what is in it
-        const float lamps = smoothstep(0.25f, 0.55f, night);
+        const float lamps = smoothstep(0.25f, 0.55f, std::max(night, 0.75f * storm));  // (on in a storm's gloom too)
         if (lamps > 0 && !demo_) {
             l.lamp_k = lamps * (0.85f + 0.1f * float(tiers_[P_LIGHTS]));
             l.lamp_p = truck_.at({0, 0.95f, 2.25f});
@@ -1614,6 +1775,12 @@ private:
             l.fog0 = mixf(l.fog0, std::max(l.fog0, 0.5f * l.fog1), vista_cam_);  // (clear to the middle distance: haze on the horizon only)
             s.near_hills = mixc(s.near_hills, s.near_hills * 0.62f, 0.8f * vista_cam_);
             s.far_hills = mixc(s.far_hills, s.far_hills * 0.8f, 0.7f * vista_cam_);
+        }
+        if (storm > 0) {  // a storm closes the land in, whatever the far land's reach, a crest or a view: a sandstorm and a blizzard to ~30 m
+            static const float REACH[NREGIONS] = {45, 55, 30, 30};
+            const float reach = REACH[std::clamp(region_, 0, NREGIONS - 1)];
+            l.fog1 = mixf(l.fog1, std::min(l.fog1, reach), storm);
+            l.fog0 = std::min(l.fog0, l.fog1 * 0.2f);
         }
         const float snow = (B.a == SNOW ? 1 - B.k : 0) + (B.b == SNOW ? B.k : 0);
         const float desert = (B.a == DESERT ? 1 - B.k : 0) + (B.b == DESERT ? B.k : 0);
@@ -4583,7 +4750,15 @@ private:
                 water = water || w.water;
             }
         }
-        snprintf(line_, sizeof(line_), "%s · %s · %s", region_name(region_), water ? "Water" : SURFACE_NAMES[m][region_], pad_ ? "R1 for the menu" : tilt_ ? "tap for the menu" : "tap up top: menu");
+        // (the ground as the weather has left it, when it has: mud, drifted sand, fresh snow)
+        static const char *const CHANGED[NMATS][NREGIONS] = {
+            {"Wet ground", "Wet ground", "Drifted sand", "Fresh snow"}, {"Muddy trail", "Muddy trail", "Sanded trail", "Snowed-in trail"},
+            {"Deep mud", "Deep mud", "Loose sand", "Deep fresh snow"},  {"Rock", "Rock", "Slickrock", "Rock"},
+            {"Mud bank", "Mud bank", "Sanded wash", "Snowed bank"},     {"Ice", "Ice", "Ice", "Ice"},
+        };
+        const bool changed = world_.condition(m, region_) > 0.45f;
+        snprintf(line_, sizeof(line_), "%s · %s · %s", region_name(region_), water ? "Water" : changed ? CHANGED[m][region_] : SURFACE_NAMES[m][region_],
+                 pad_ ? "R1 for the menu" : tilt_ ? "tap for the menu" : "tap up top: menu");
     }
 
     // ---- the truck's look this frame ---------------------------------------------------------------

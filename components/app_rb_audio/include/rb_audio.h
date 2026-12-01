@@ -16,7 +16,7 @@ extern "C" {
 // The game's effects (games::EV_* order, as games_audio.h's games::Sound).
 typedef enum {
     RB_SOUND_PICKUP, RB_SOUND_HIT, RB_SOUND_LEVEL, RB_SOUND_OVER, RB_SOUND_POWER, RB_SOUND_WARN, RB_SOUND_START, RB_SOUND_SPLASH,
-    RB_SOUND_CLUNK, RB_SOUND_THUD, RB_SOUND_DISCOVER, RB_SOUND_FANFARE, RB_SOUND_SHIMMER,  // (games::Sound order)
+    RB_SOUND_CLUNK, RB_SOUND_THUD, RB_SOUND_DISCOVER, RB_SOUND_FANFARE, RB_SOUND_SHIMMER, RB_SOUND_THUNDER,  // (games::Sound order)
     RB_SOUND_COUNT
 } rb_sound_t;
 

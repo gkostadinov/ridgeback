@@ -985,7 +985,8 @@ void game_task(void *)
             static const struct {
                 uint32_t bit;
                 rb_sound_t sound;
-            } ORDER[] = {{games::EV_OVER, RB_SOUND_OVER},       {games::EV_SHIMMER, RB_SOUND_SHIMMER}, {games::EV_FANFARE, RB_SOUND_FANFARE},
+            } ORDER[] = {{games::EV_OVER, RB_SOUND_OVER},       {games::EV_THUNDER, RB_SOUND_THUNDER}, {games::EV_SHIMMER, RB_SOUND_SHIMMER},
+                {games::EV_FANFARE, RB_SOUND_FANFARE},
                 {games::EV_HIT, RB_SOUND_HIT},         {games::EV_DISCOVER, RB_SOUND_DISCOVER}, {games::EV_LEVEL, RB_SOUND_LEVEL},
                 {games::EV_THUD, RB_SOUND_THUD},   {games::EV_CLUNK, RB_SOUND_CLUNK},   {games::EV_POWER, RB_SOUND_POWER},
                 {games::EV_PICKUP, RB_SOUND_PICKUP}, {games::EV_SPLASH, RB_SOUND_SPLASH}, {games::EV_WARN, RB_SOUND_WARN}

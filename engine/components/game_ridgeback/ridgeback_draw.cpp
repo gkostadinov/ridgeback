@@ -671,7 +671,7 @@ void Scenery::draw_post(uint16_t *fb, const Camera &cam, World &w, const View &v
     const int reg = region_at(b.z);
     const float tall = post_lamp_height(reg);
     const V3 lamp = b + V3{0, tall, 0};  // the lamp's glass
-    const float on = smoothstep(0.3f, 0.55f, v.dusk);
+    const float on = smoothstep(0.3f, 0.55f, std::max(v.dusk, 0.8f * v.weather.storm));  // (and in a storm's gloom)
     const bool snow = reg == SNOW;
     const C3 lit_col = snow ? C3{255, 70, 54} : C3{255, 204, 120};
     const uint32_t stem = snow ? 0x2E2E34 : reg == DESERT ? 0xB06A48 : 0x6E5034, iron = 0x2C2824;
@@ -830,7 +830,8 @@ const uint16_t *Scenery::lit_cell(World &w, const View &v, const Camera &cam, in
     if (c.lit_for != light_v_) {  // lit again only when the light has changed
         const Light &l = v.light;
         const int reg = region_at((float(j) + 0.5f) * CELL);
-        const float gloss = reg == SNOW ? 0.12f : 0, wet_ground = reg == SNOW ? 0 : v.weather.rain * 0.25f;
+        // (the rain on it, and the ground soaked after: darker, a sheen)
+        const float gloss = reg == SNOW ? 0.12f : 0, wet_ground = reg == SNOW || reg == DESERT ? 0 : std::max(v.weather.rain * 0.25f, w.wet * 0.3f);
         const V3 p00 = w.hf.vertex(i, j), p11 = w.hf.vertex(i + 1, j + 1);
         const V3 mids[2] = {(p00 + w.hf.vertex(i + 1, j) + p11) * (1.f / 3), (p00 + p11 + w.hf.vertex(i, j + 1)) * (1.f / 3)};
         for (int k = 0; k < 2; ++k) {
@@ -1612,8 +1613,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         // a new light version when the light has moved on enough to show
         const float dc = fabsf(l.sun_col.r - lit_sun_col_.r) + fabsf(l.sun_col.g - lit_sun_col_.g) + fabsf(l.amb_col.r - lit_amb_col_.r) +
                          fabsf(l.amb_col.b - lit_amb_col_.b);
-        if (dot(l.sun, lit_sun_) < 0.9995f || dc > 4 || fabsf(l.sun_k + l.amb_k - lit_k_) > 0.01f || fabsf(v.weather.rain - lit_wet_) > 0.05f) {
-            lit_sun_ = l.sun, lit_sun_col_ = l.sun_col, lit_amb_col_ = l.amb_col, lit_k_ = l.sun_k + l.amb_k, lit_wet_ = v.weather.rain;
+        const float wet_now = std::max(v.weather.rain, w.wet);
+        if (dot(l.sun, lit_sun_) < 0.9995f || dc > 4 || fabsf(l.sun_k + l.amb_k - lit_k_) > 0.01f || fabsf(wet_now - lit_wet_) > 0.05f) {
+            lit_sun_ = l.sun, lit_sun_col_ = l.sun_col, lit_amb_col_ = l.amb_col, lit_k_ = l.sun_k + l.amb_k, lit_wet_ = wet_now;
             light_v_ = uint16_t(light_v_ % 65535 + 1);
         }
     }

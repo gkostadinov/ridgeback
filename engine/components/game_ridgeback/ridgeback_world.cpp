@@ -1793,6 +1793,9 @@ float World::grip(uint8_t surface, bool aired) const
     };
     const int m = surface % NMATS, reg = surface / NMATS;
     float g = G[m][std::min(reg, NREGIONS - 1)] * (m == ICE ? 1.f : grip_k);
+    // (soaked dirt is slick mud; drifted sand and fresh snow give less to bite on)
+    const float c = condition(m, std::min(reg, NREGIONS - 1));
+    g *= 1 - c * (m == SOFT ? 0.08f : reg == DESERT ? 0.12f : reg == SNOW ? 0.1f : 0.2f);
     if (aired) {
         g *= (m == SOFT || m == BANK || reg == SNOW) ? 1.18f : m == STONE ? 1.1f : 1.03f;
     }
@@ -1806,6 +1809,11 @@ SurfaceLook World::surface_look(uint8_t surface) const
     s.soil = soil(Mat(m), reg);
     s.track = palette(reg).track;
     const bool snow = reg == SNOW, desert = reg == DESERT;
+    const float c = condition(m, reg);
+    if (!snow && !desert && c > 0.45f && (m == TRAIL || m == GROUND)) {  // soaked: the dirt is mud, thrown and caked on
+        s.kind = SURF_MUD, s.track_k = 18, s.dirt = 0.012f * c, s.dust = 0;
+        return s;
+    }
     switch (m) {
     case STONE:
         s.kind = SURF_HARD, s.track_k = 0, s.dirt = 0, s.dust = 0;
@@ -1832,13 +1840,18 @@ SurfaceLook World::surface_look(uint8_t surface) const
             s.soil = mixhex(palette(reg).ground[1], palette(reg).trail[1], 0.5f);
         }
     }
+    if (desert) {
+        s.dust *= 1 + 1.2f * c;  // (drifted sand: a bigger plume)
+    }
     return s;
 }
 
 float World::sink(uint8_t surface) const
 {
     static const float S[NREGIONS] = {0.26f, 0.24f, 0.16f, 0.2f};  // mud, mud, soft sand, deep snow
-    return surface % NMATS == SOFT ? S[surface / NMATS % NREGIONS] : 0;
+    const int m = surface % NMATS, reg = surface / NMATS % NREGIONS;
+    const float c = condition(m, reg);  // (soaked dirt, drifted sand, fresh snow: a tyre sinks into it)
+    return m == SOFT ? S[reg] * (1 + 0.5f * c) : m == GROUND || m == TRAIL ? 0.05f * c : m == BANK ? 0.06f * c : 0;
 }
 
 float World::sink_at(float x, float z, uint8_t surface) const
@@ -1858,7 +1871,8 @@ float World::sink_at(float x, float z, uint8_t surface) const
 float World::drag(uint8_t surface) const
 {
     const int m = surface % NMATS;
-    return m == SOFT ? 300 : m == BANK ? 160 : m == GROUND ? 130 : m == STONE ? 90 : 0;
+    const float c = condition(m, surface / NMATS % NREGIONS);  // (and slower in mud, drifted sand, fresh snow)
+    return (m == SOFT ? 300 : m == BANK ? 160 : m == GROUND ? 130 : m == STONE ? 90 : 0) + (m == SOFT ? 60 : 40) * c;
 }
 
 void World::land(const FxBit &b, bool wet)
