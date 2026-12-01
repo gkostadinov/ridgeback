@@ -6,7 +6,10 @@ publishes snapshots under a spinlock.
 
 - **Contract:** `rb_input_start()` once; `rb_input_touch()` and
   `rb_input_motion()` from any task (copies).
-- **Touch:** up to two fingers, panel pixels (0..479, rotation 0).
+- **Touch:** up to two fingers, panel pixels (0..479, rotation 0). A press
+  that comes and goes between two reads (a quick tap, shorter than the game's
+  frame) is kept: the next read gets it down, the one after it lifted, so no
+  tap is lost to the frame rate.
 - **Motion:** raw accelerometer (g) and gyroscope (degrees a second) in the
   sensor's axes; the game maps them.
 - **Scripted touch:** ESP-Iris RPC 0x4744/48, the format Glimdock's shell uses

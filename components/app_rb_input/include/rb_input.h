@@ -26,6 +26,8 @@ typedef struct {
 // Starts the touch panel, the IMU and the reading task; registers the scripted
 // touch RPC (0x4744/48: keyframes of 11 bytes, as Glimdock's). Call once.
 esp_err_t rb_input_start(void);
+// The fingers now, for one reader (the game): a press that came and went since
+// its last read is given to it down, then lifted on the read after.
 void rb_input_touch(rb_touch_t *out);
 void rb_input_motion(rb_motion_t *out);
 // The Interaction module's two buttons (the game's pedals), when one is fitted

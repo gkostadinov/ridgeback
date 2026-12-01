@@ -36,6 +36,11 @@ struct {
     bool imu = false;
     portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
     rb_touch_t fingers = {};
+    // A press the reader saw that the game has not (a quick tap, down and up between two of its frames): the first
+    // sample with more fingers than were down at any moment since the game last read, handed over once in place of
+    // the lifted state.
+    rb_touch_t pressed = {};
+    int floor_n = 0;  // the fewest fingers down since the game last read
     rb_motion_t motion = {};
     // the scripted touch
     Key keys[32];
@@ -185,6 +190,10 @@ void reader(void *)
         }
         taskENTER_CRITICAL(&I.lock);
         I.fingers = t;
+        I.floor_n = std::min(I.floor_n, t.n);
+        if (t.n > std::max(I.floor_n, I.pressed.n)) {
+            I.pressed = t;
+        }
         I.motion = m;
         taskEXIT_CRITICAL(&I.lock);
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(PERIOD_MS));
@@ -262,7 +271,9 @@ void rb_input_haptic(bool strong)
 void rb_input_touch(rb_touch_t *out)
 {
     taskENTER_CRITICAL(&I.lock);
-    *out = I.fingers;
+    *out = I.pressed.n > I.fingers.n ? I.pressed : I.fingers;  // (a press already lifted: seen down now, up next time)
+    I.pressed = {};
+    I.floor_n = out->n;
     taskEXIT_CRITICAL(&I.lock);
 }
 
