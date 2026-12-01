@@ -661,49 +661,67 @@ void Scenery::draw_summit(uint16_t *fb, const Camera &cam, World &w, const View 
     cam.poly_world(fb, tri, 3, v.light.px(col, norm(cam.pos - top), top, cam.pos, 0, 0.3f));
 }
 
-// A trail's marker: in the woods a wooden post with a white cap and an amber reflector, on the mesas a cairn with
-// its top stone painted white, in the snow a tall pole, red at the top. Far off, a stroke and a fleck of its cap. By
-// night its cap catches the headlamps: a glint when it is in their beam.
+// A trail's marker, a lamp to steer by: in the woods a wooden post with a lantern on top, on the mesas a cairn with
+// one on its top stone, in the snow a tall pole whose red tip is the lamp. They light at dusk (warm, the snow's red)
+// with a halo, so a trail at night is a line of lights; by day the glass is dark and catches the headlamps.
+// Far off: a stroke and a fleck of its lamp (bright through the haze once lit).
 void Scenery::draw_post(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist)
 {
     const V3 b{w.post(i).x, w.hf.ground(w.post(i).x, w.post(i).z).h, w.post(i).z};
     const int reg = region_at(b.z);
-    const float tall = reg == SNOW ? 1.9f : reg == DESERT ? 1.0f : 1.15f;
-    const V3 cap = b + V3{0, tall - 0.08f, 0};
-    const uint32_t cap_col = reg == SNOW ? 0xD8382A : 0xF2EEE4, stem = reg == SNOW ? 0x2E2E34 : reg == DESERT ? 0xB06A48 : 0x6E5034;
-    if (dist > 36) {  // far: a stroke, its cap a fleck (in the haze as far things are)
+    const float tall = post_lamp_height(reg);
+    const V3 lamp = b + V3{0, tall, 0};  // the lamp's glass
+    const float on = smoothstep(0.3f, 0.55f, v.dusk);
+    const bool snow = reg == SNOW;
+    const C3 lit_col = snow ? C3{255, 70, 54} : C3{255, 204, 120};
+    const uint32_t stem = snow ? 0x2E2E34 : reg == DESERT ? 0xB06A48 : 0x6E5034, iron = 0x2C2824;
+    const float k = std::min(1.f, on + v.light.lamp_at(lamp));  // (by day the headlamps can't, but at dusk they add)
+    if (dist > 36) {  // far: a stroke, its lamp a fleck (in the haze as far things are, until it is lit)
         P2 a, t;
-        if (!cam.screen(b, &a) || !cam.screen(b + V3{0, tall, 0}, &t)) {
+        if (!cam.screen(b, &a) || !cam.screen(lamp, &t)) {
             return;
         }
         const float fog = v.light.fog(dist), dark = 1 - 0.6f * v.dusk;
         const uint16_t pole = to565(mixc(c3(stem) * dark, c3(v.light.haze), fog));
         line(fb, a.x, a.y, t.x, t.y, pole);  // (two pixels wide: it holds up as a mark to steer by)
         line(fb, a.x + 1, a.y, t.x + 1, t.y, pole);
-        const uint16_t c = to565(mixc(c3(cap_col) * dark, c3(v.light.haze), fog * 0.85f));
+        const C3 glass = mixc(c3(snow ? 0xD8382A : 0xF2EEE4) * dark, lit_col, on);
+        const uint16_t c = to565(mixc(glass, c3(v.light.haze), fog * (0.85f - 0.6f * on)));
         line(fb, t.x, t.y, t.x, t.y + 1, c);
         line(fb, t.x + 1, t.y, t.x + 1, t.y + 1, c);
-    } else {
-        switch (reg) {
-        case DESERT:
-            ball(b + V3{0, 0.2f, 0}, 0.42f, 0.26f, 0xB06A48, uint32_t(i * 7 + 1), true);
-            ball(b + V3{0.04f, 0.55f, 0}, 0.3f, 0.2f, 0xA45E40, uint32_t(i * 7 + 2), true);
-            ball(b + V3{0, 0.84f, 0.02f}, 0.2f, 0.15f, 0xEFE8DA, uint32_t(i * 7 + 3), true);
-            break;
-        case SNOW:
-            prism(b, 0.05f, tall - 0.55f, 4, stem);
-            prism(b + V3{0, tall - 0.55f, 0}, 0.05f, 0.55f, 4, cap_col);
-            break;
-        default:
-            prism(b, 0.09f, tall - 0.22f, 4, stem);
-            prism(b + V3{0, tall - 0.22f, 0}, 0.095f, 0.22f, 4, cap_col);
-            prism(b + V3{0, tall - 0.16f, 0}, 0.1f, 0.07f, 4, 0xE8822C);
+        if (on > 0.05f) {
+            cam.glow_at(fb, lamp, 0.9f, to565(lit_col * (0.55f * on * (1 - 0.5f * fog))), 0.4f, 5);
         }
-        solid(fb, cam, v.light, 0, 0, dist);
+        return;
     }
-    const float k = v.light.lamp_at(cap);  // in the headlamps' beam: its reflector glints
-    if (k > 0.04f) {
-        cam.glow_at(fb, cap, 0.12f + 0.25f * k, reg == SNOW ? rgb(255, 120, 100) : rgb(255, 220, 160), 0.55f, 4 + 10 * k);
+    switch (reg) {
+    case DESERT:
+        ball(b + V3{0, 0.2f, 0}, 0.42f, 0.26f, 0xB06A48, uint32_t(i * 7 + 1), true);
+        ball(b + V3{0.04f, 0.55f, 0}, 0.3f, 0.2f, 0xA45E40, uint32_t(i * 7 + 2), true);
+        ball(b + V3{0, 0.84f, 0.02f}, 0.2f, 0.15f, 0xEFE8DA, uint32_t(i * 7 + 3), true);
+        prism(lamp + V3{0, -0.11f, 0}, 0.07f, 0.05f, 4, iron);  // the lantern's foot on the top stone
+        break;
+    case SNOW:
+        prism(b, 0.05f, tall - 0.45f, 4, stem);
+        prism(b + V3{0, tall - 0.45f, 0}, 0.05f, 0.38f, 4, 0xD8382A);
+        break;
+    default:
+        prism(b, 0.09f, tall - 0.12f, 4, stem);
+        prism(lamp + V3{0, -0.12f, 0}, 0.1f, 0.05f, 4, iron);  // the lantern's foot
+    }
+    if (!snow) {  // the lantern's hood
+        prism(lamp + V3{0, 0.07f, 0}, 0.1f, 0.05f, 4, iron, 0.03f);
+    }
+    solid(fb, cam, v.light, 0, 0, dist);
+    // the glass: dark by day (a glint of the sky in it), lit at dusk
+    if (snow) {
+        prism(lamp + V3{0, -0.07f, 0}, 0.055f, 0.12f, 4, 0xF04838);
+    } else {
+        prism(lamp + V3{0, -0.07f, 0}, 0.075f, 0.14f, 4, 0xF6D690);
+    }
+    solid(fb, cam, v.light, 0.6f, std::max(on, 0.15f), dist);
+    if (k > 0.02f) {
+        cam.glow_at(fb, lamp, 0.2f + 0.45f * k, to565(lit_col * (0.75f * k)), 0.5f, 5 + 13 * k);
     }
 }
 

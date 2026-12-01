@@ -58,6 +58,11 @@ struct Blend {
 };
 Blend blend_at(float z);
 int region_at(float z);
+// A trail marker's lamp, above the marker's foot (the snow's poles are tall, the mesas' cairns low).
+inline float post_lamp_height(int region)
+{
+    return region == SNOW ? 1.85f : region == DESERT ? 1.12f : 1.2f;
+}
 
 struct Tree {
     V3 base;

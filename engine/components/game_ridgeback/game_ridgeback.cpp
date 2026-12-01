@@ -1547,6 +1547,19 @@ private:
                     break;
                 }
             }
+            int post = -1;  // the nearest trail lamp: a warm pool on the ground round it (if a light is still free)
+            float pd = 28 * 28;
+            for (int k = 0; k < world_.post_count(); ++k) {
+                const float d2 = sq(world_.post(k).x - truck_.p.x) + sq(world_.post(k).z - truck_.p.z);
+                if (d2 < pd) {
+                    pd = d2, post = k;
+                }
+            }
+            if (post >= 0) {
+                const V3 pp = world_.post(post);
+                const int reg = region_at(pp.z);
+                l.add_glow(pp + V3{0, post_lamp_height(reg), 0}, reg == SNOW ? C3{255, 70, 54} : C3{255, 196, 110}, 6.5f, lamps * 0.5f);
+            }
         }
         if (crest_ > 0.01f && vista_cam_ < 0.5f) {  // (over a crest: the haze a little thinner)
             l.fog1 *= 1 + 0.2f * crest_;
