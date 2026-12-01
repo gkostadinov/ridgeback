@@ -1315,6 +1315,16 @@ private:
         opened_ = std::max(opened_, n);
         return opened_;
     }
+    // Reputation as the cards show it: what it is, and what the next pass wants ("34/120" or, all open, "34").
+    void rep_text(char *out, size_t n)
+    {
+        const int next = open_regions();
+        if (next < NREGIONS) {
+            snprintf(out, n, "%d/%d", rep_, REP_GATE[next]);
+        } else {
+            snprintf(out, n, "%d", rep_);
+        }
+    }
     bool region_done(int r) const
     {
         for (int s = 0; s < world_.site_count(); ++s) {
@@ -1591,7 +1601,8 @@ private:
             if (post >= 0) {
                 const V3 pp = world_.post(post);
                 const int reg = region_at(pp.z);
-                l.add_glow(pp + V3{0, post_lamp_height(reg), 0}, reg == SNOW ? C3{255, 70, 54} : C3{255, 196, 110}, 6.5f, lamps * 0.5f);
+                l.add_glow(pp + V3{0, post_lamp_height(reg), 0}, reg == SNOW ? C3{255, 70, 54} : C3{255, 196, 110}, 6.5f,
+                           lamps * 0.5f * smoothstep(28.f, 12.f, sqrtf(pd)));  // (fading in as it comes near: no pop)
             }
         }
         if (crest_ > 0.01f && vista_cam_ < 0.5f) {  // (over a crest: the haze a little thinner)
@@ -3681,11 +3692,13 @@ private:
         case M_CAMP: {
             const Site &c = world_.site(camp_);
             snprintf(menu_.title, sizeof(menu_.title), "%s", site_name(c.name));
+            char rp[16];
+            rep_text(rp, sizeof(rp));
             if (owed_ > 0) {
-                snprintf(menu_.body, sizeof(menu_.body), "%s  ·  %d Marks (owing %d)  ·  %d rep\nFuel %d of %d L  ·  Truck %d%%", region_name(c.region), marks_,
-                         owed_, rep_, int(fuel_), int(tank()), int(condition_ * 100 + 0.5f));
+                snprintf(menu_.body, sizeof(menu_.body), "%s  ·  %d Marks (owing %d)  ·  %s rep\nFuel %d of %d L  ·  Truck %d%%", region_name(c.region), marks_,
+                         owed_, rp, int(fuel_), int(tank()), int(condition_ * 100 + 0.5f));
             } else {
-                snprintf(menu_.body, sizeof(menu_.body), "%s  ·  %d Marks  ·  %d rep\nFuel %d of %d L  ·  Truck %d%%", region_name(c.region), marks_, rep_,
+                snprintf(menu_.body, sizeof(menu_.body), "%s  ·  %d Marks  ·  %s rep\nFuel %d of %d L  ·  Truck %d%%", region_name(c.region), marks_, rp,
                          int(fuel_), int(tank()), int(condition_ * 100 + 0.5f));
             }
             make_offers(camp_);
@@ -3976,12 +3989,15 @@ private:
         }
         case M_FIELD: {
             snprintf(menu_.title, sizeof(menu_.title), "%s", region_name(region_));
+            char rp[16];  // (reputation: what opens the passes, with the next one's mark)
+            rep_text(rp, sizeof(rp));
             if (job_.kind != J_NONE) {
                 char d[48], n[24];
                 describe(job_, d, sizeof(d), n, sizeof(n));
-                snprintf(menu_.body, sizeof(menu_.body), "%s (%s)\nFuel %d L  ·  Truck %d%%", d, n, int(fuel_), int(condition_ * 100 + 0.5f));
+                snprintf(menu_.body, sizeof(menu_.body), "%s (%s)\nFuel %d L  ·  Truck %d%%  ·  Reputation %s", d, n, int(fuel_), int(condition_ * 100 + 0.5f), rp);
             } else {
-                snprintf(menu_.body, sizeof(menu_.body), "No job in hand: camps have work.\nFuel %d L  ·  Truck %d%%", int(fuel_), int(condition_ * 100 + 0.5f));
+                snprintf(menu_.body, sizeof(menu_.body), "No job in hand: camps have work.\nFuel %d L  ·  Truck %d%%  ·  Reputation %s", int(fuel_),
+                         int(condition_ * 100 + 0.5f), rp);
             }
             menu_.title_icon = ICON_PEAK;
             row(0, true, "", "Map");
