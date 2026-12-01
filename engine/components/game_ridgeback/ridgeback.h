@@ -114,6 +114,7 @@ public:
     float ground(float x, float z) const override;
     Ground terrain(float x, float z);
     Contact touch(float x, float z) const override;
+    bool solid(V3 p, float *depth, V3 *n) const override;
     float grip(uint8_t surface, bool aired) const override;
     float drag(uint8_t surface) const override;
     float sink(uint8_t surface) const override;

@@ -1753,6 +1753,34 @@ Contact World::touch(float x, float z) const
     return c;
 }
 
+// A rock as a solid (VehicleWorld::solid): its half-ellipsoid above its centre, and straight down below that (its
+// buried foot), so a point low on its side is pushed out sideways. The deepest rock the point is in wins.
+bool World::solid(V3 p, float *depth, V3 *n) const
+{
+    const int ci = int(floorf(p.x / CELL)), cj = int(floorf(p.z / CELL));
+    bool in = false;
+    for (int j = cj - 1; j <= cj + 1; ++j) {
+        for (int i = ci - 1; i <= ci + 1; ++i) {
+            const CellInfo &ri = const_cast<World *>(this)->cell(i, j);
+            if (!ri.rock) {
+                continue;
+            }
+            const Rock &r = ri.rk;
+            const V3 d{p.x - r.c.x, std::max(0.f, p.y - r.c.y), p.z - r.c.z};
+            const float q = sqrtf((d.x * d.x + d.z * d.z) / (r.r * r.r) + d.y * d.y / (r.ry * r.ry));
+            if (q >= 1 || q < 1e-4f) {
+                continue;
+            }
+            const float deep = length(d) * (1 / q - 1);  // (to its surface, straight out from its middle)
+            if (!in || deep > *depth) {
+                in = true, *depth = deep;
+                *n = norm(V3{d.x / (r.r * r.r), d.y / (r.ry * r.ry), d.z / (r.r * r.r)});
+            }
+        }
+    }
+    return in;
+}
+
 float World::grip(uint8_t surface, bool aired) const
 {
     static const float G[NMATS][NREGIONS] = {
@@ -1824,10 +1852,13 @@ float World::sink_at(float x, float z, uint8_t surface) const
     return std::min(0.6f, packed * base * (1 + 2.2f * smoothstep(0.78f, 0.92f, soft)));
 }
 
+// Rolling drag (N per m/s a wheel) on top of the truck's own: none on a trail, so the trails are the quick way; open
+// ground (grass, scrub, sand, snow) holds a truck to about two thirds of its trail speed, rock slabs a little less,
+// banks and bogs more.
 float World::drag(uint8_t surface) const
 {
     const int m = surface % NMATS;
-    return m == SOFT ? 300 : m == BANK ? 140 : 0;
+    return m == SOFT ? 300 : m == BANK ? 160 : m == GROUND ? 130 : m == STONE ? 90 : 0;
 }
 
 void World::land(const FxBit &b, bool wet)
