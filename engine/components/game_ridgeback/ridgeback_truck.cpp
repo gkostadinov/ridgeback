@@ -497,7 +497,7 @@ void TruckModel::build(const Kit &kit)
         Q(-0.13f, 0.13f, 0.68f, 0.75f, ZB, q);
         M.decal(M.face(g, 4), q, 4, TRIM, 0.4f);
     }
-    if (kit.body != BISON) {
+    if (kit.body == PICKUP) {  // (the Burro's tilt and the Bison's canopy stand where this rack would)
         for (int s = -1; s <= 1; s += 2) {
             M.box({s < 0 ? -0.62f : 0.56f, 0.54f, -0.8f}, {s < 0 ? -0.56f : 0.62f, 1.36f, -0.74f}, RACK, 0.4f);
         }
@@ -618,6 +618,23 @@ void TruckModel::build(const Kit &kit)
         }
         q[0] = {-0.5f, 0.9f, z0}, q[1] = {0.5f, 0.9f, z0}, q[2] = {0.46f, 1.24f, z0 + 0.03f}, q[3] = {-0.46f, 1.24f, z0 + 0.03f};
         M.decal(M.face(cp, 2), q, 4, GLASS, 1.0f);
+    }
+    if (kit.body == BURRO) {  // a canvas tilt over the short bed, arched on its bows, the back flap rolled up on the dark inside
+        constexpr uint32_t CANVAS = 0xB4A07A, CANVAS_D = 0x8A7856;
+        const float z0 = back_z_ + 0.04f, z1 = -0.64f;
+        const P2 arch[8] = {{-0.74f, 0.8f}, {0.74f, 0.8f}, {0.74f, 1.14f}, {0.62f, 1.3f}, {0.4f, 1.38f}, {-0.4f, 1.38f}, {-0.62f, 1.3f}, {-0.74f, 1.14f}};
+        V3 A[8], B[8];
+        for (int k = 0; k < 8; ++k) {
+            A[k] = {arch[k].x, arch[k].y, z0}, B[k] = {arch[k].x, arch[k].y, z1};
+        }
+        const int tp = M.loft(A, B, 8, CANVAS, 0.08f, CANVAS, CANVAS);  // faces: 0 the back, 1 the front, then round the arch
+        q[0] = {-0.52f, 0.86f, z0}, q[1] = {0.52f, 0.86f, z0}, q[2] = {0.5f, 1.2f, z0}, q[3] = {-0.5f, 1.2f, z0};
+        M.decal(M.face(tp, 0), q, 4, 0x2A251E);
+        M.box({-0.56f, 1.2f, z0 - 0.08f}, {0.56f, 1.3f, z0 + 0.01f}, CANVAS_D, 0.1f, CANVAS);  // (the flap, rolled)
+        const float bows[2] = {z0 + 0.22f, z1 - 0.2f};
+        for (const float zb : bows) {  // the bows under it show as straps over the top
+            M.box({-0.42f, 1.37f, zb - 0.03f}, {0.42f, 1.4f, zb + 0.03f}, CANVAS_D, 0.1f);
+        }
     }
     if (kit.body != PICKUP) {  // the spare, upright on the back
         WheelStyle st = wheel_style();
@@ -820,7 +837,7 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
         add_wheel(frame_, ws, v.wheel_centre(k), ax, fw, up, v.wheel[k].spin, v.spec.radius, TW, -0.1f);
         frame_.end_part(xf);
     }
-    for (int k = 0; k < std::min(look.cargo, kit_.body == BURRO ? 2 : 4) && kit_.body != BISON; ++k) {  // (the Bison's are under its canopy)
+    for (int k = 0; k < std::min(look.cargo, 4) && kit_.body == PICKUP; ++k) {  // (the Bison's are under its canopy, the Burro's its tilt)
         const float x0 = (k & 1) ? 0.03f : -0.37f, z0 = kit_.body == BURRO ? -1.3f : (k & 2) ? -1.2f : -1.62f;
         frame_box(xf, {x0, 0.86f, z0}, {x0 + 0.34f, 1.14f, z0 + 0.36f}, 0xC49A62, 0x8A6A40);
     }

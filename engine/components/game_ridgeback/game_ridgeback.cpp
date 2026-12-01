@@ -1236,6 +1236,10 @@ private:
             hull_[hull_n_++] = {-0.69f, 1.31f, -1.8f};
             hull_[hull_n_++] = {0.69f, 1.31f, -1.8f};
         }
+        if (TRUCKS[vehicle_].body == BURRO) {  // (its tilt's top, at the back)
+            hull_[hull_n_++] = {-0.6f, 1.36f, model_.back() + 0.1f};
+            hull_[hull_n_++] = {0.6f, 1.36f, model_.back() + 0.1f};
+        }
         s.hull_n = hull_n_;
         wear_.half_w = 0.76f, wear_.back_z = model_.back(), wear_.track_w = 0.4f;
     }
