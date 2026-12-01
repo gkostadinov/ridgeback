@@ -45,6 +45,7 @@ struct {
     // lifted finger (that read as one made a held button fire twice), and how many such polls since the log last asked
     rb_touch_t last = {};
     uint32_t skipped = 0;
+    int skip_run = 0;  // such polls in a row (past 150 ms of them the fingers are taken as lifted: a lost release report)
     rb_motion_t motion = {};
     // the scripted touch
     Key keys[32];
@@ -184,9 +185,9 @@ void reader(void *)
                     t.x[f] = int16_t(p[f].x), t.y[f] = int16_t(p[f].y);
                 }
             }
-            I.last = t;
+            I.last = t, I.skip_run = 0;
         } else if (got == ESP_ERR_NOT_FINISHED) {
-            t = I.last;  // (no new report: the fingers as they were)
+            t = ++I.skip_run * PERIOD_MS > 150 ? rb_touch_t{} : I.last;  // (no new report: the fingers as they were, a while)
             ++I.skipped;
         }
         if (I.pending || I.running) {

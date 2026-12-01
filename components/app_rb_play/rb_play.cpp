@@ -69,6 +69,7 @@ struct Finger {
     int sx = 0, sy = 0, x = 0, y = 0;  // where it went down, where it is
     int64_t t0 = 0;
     int button = -1;                   // a HUD button it went down on
+    bool fired = false;                // that button already pressed (in tilt mode, as the finger came down)
     bool look = false, steer = false, pedal = false;
 };
 
@@ -703,8 +704,10 @@ games::Input read_controls(const rb_touch_t &t, int64_t now, bool *pause_tap, in
         const bool held_ok = S.mode != Mode::Play || S.menu.open ||
                              (f.sx - PAUSE_X) * (f.sx - PAUSE_X) + (f.sy - PAUSE_Y) * (f.sy - PAUSE_Y) < (PAUSE_R + 8) * (PAUSE_R + 8);
         const bool tap = (now - f.t0 < TAP_US || held_ok) && abs(f.x - f.sx) + abs(f.y - f.sy) < TAP_MOVE;
-        if (f.button >= 0 && button_at(S.hud, f.x, f.y) == f.button) {
-            in.button = f.button;
+        if (f.button >= 0) {
+            if (!f.fired && button_at(S.hud, f.x, f.y) == f.button) {  // (thumb mode: on the lift, still on it)
+                in.button = f.button;
+            }
         } else if (tap) {
             in.tap_x = f.sx / 2, in.tap_y = f.sy / 2;  // in the frame's pixels
             S.tap_sx = f.sx, S.tap_sy = f.sy;          // (the panel's: the cards hit-test where this finger went down)
@@ -732,6 +735,9 @@ games::Input read_controls(const rb_touch_t &t, int64_t now, bool *pause_tap, in
                 f = {};
                 f.on = true, f.sx = f.x = t.x[i], f.sy = f.y = t.y[i], f.t0 = now;
                 f.button = S.mode == Mode::Play && !S.menu.open ? button_at(S.hud, t.x[i], t.y[i]) : -1;
+                if (f.button >= 0 && tilt) {  // (tilt steers: a button acts as it is pressed, no wait for the lift)
+                    in.button = f.button, f.fired = true;
+                }
                 if (f.button < 0) {
                     if (S.hud.map) {
                         f.look = true;  // the map up: any finger drags it
