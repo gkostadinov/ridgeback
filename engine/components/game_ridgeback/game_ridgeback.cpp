@@ -63,7 +63,7 @@ constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
 constexpr uint16_t SAVE_VERSION = 11;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed; 10: wrecks salvaged; 11: the next storm
 // How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
 // truck was left or the pin (the ground there may be a hill now): it starts at its camp.
-constexpr uint16_t WORLD_GEN = 19;  // (19: the ridge crawls' rock)
+constexpr uint16_t WORLD_GEN = 20;  // (19: the ridge crawls' rock; 20: ravines and rock walls)
 constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
 constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate
 constexpr int COMPASS_Y = 78;  // the compass's row (a tap on it turns the view back behind the truck)
@@ -1006,6 +1006,8 @@ private:
     int rattle_tip_ = 0;         // how often the rocks' warning was given (a few times, then the jolt alone)
     float rattle_wait_ = 0, rattle_t_[4] = {};  // until the warning, and each wheel's rattle, may come again
     bool locker_hint_ = false;   // the garage's lockers pointed out, once there are Marks for them
+    uint8_t break_told_ = 0;     // the breaks said (a bit by region and kind, this session): what one is the first time one is ahead
+    float break_wait_ = 0;
     bool pennant_hint_ = false;  // what a red pennant means, said the first time one is in sight (none climbed to yet)
     float pennant_wait_ = 0;     // until the next look for one
     float pennant_seen_t_ = 0;   // how long one has stayed in sight (a second: then said)
@@ -2386,6 +2388,21 @@ private:
                 locker_hint_ = true;
             }
         }
+        break_wait_ -= dt;
+        if (!demo_ && !bot_ && break_wait_ <= 0 && fabsf(truck_.speed()) > 1.5f) {  // a ravine or a wall ahead, off the trail: what it is, the first time
+            break_wait_ = 0.5f;
+            const V3 fwd = norm(V3{truck_.bz.x, 0, truck_.bz.z}), ahead = truck_.p + fwd * (truck_.speed() > 0 ? 12.f : -12.f);
+            const int b = world_.in_break(ahead.x, ahead.z, 2);
+            if (b >= 0 && world_.trail_distance(truck_.p.x, truck_.p.z) > 8) {
+                const Break &k = world_.brk(b);
+                const uint8_t bit = uint8_t(1 << (k.region * 2 + k.kind));
+                if (!(break_told_ & bit)) {
+                    break_told_ |= bit;
+                    const char *name = break_name(k.kind, k.region);
+                    toast("%c%s ahead: %s, or find a notch", toupper(name[0]), name + 1, k.kind ? "trails cut through it" : "cross where a trail does");
+                }
+            }
+        }
         pennant_wait_ -= dt;
         if (!pennant_hint_ && !demo_ && !bot_ && pennant_wait_ <= 0) {
             pennant_wait_ = 0.25f;
@@ -2817,7 +2834,7 @@ private:
                 const V3 p{truck_.p.x + sinf(a) * d, 0, truck_.p.z + cosf(a) * d};
                 float level;
                 if (fabsf(p.x) > HALF_W - 70 || p.z < 30 || p.z > BAND * float(world_.open_regions) - 30 || world_.water(p.x, p.z, &level) ||
-                        world_.terrain(p.x, p.z).n.y < 0.85f) {
+                        world_.terrain(p.x, p.z).n.y < 0.85f || world_.in_break(p.x, p.z, 4) >= 0) {  // (not down a ravine)
                     continue;
                 }
                 Meteorite &m = meteors_[slot];
@@ -3264,6 +3281,8 @@ private:
     void make_offers(int camp)
     {
         const int open = open_regions();
+        float road[MAX_SITES];  // (the way by trail from here: a job round a ravine pays for the long way)
+        world_.road_from(world_.site(camp).p, road);
         for (int k = 0; k < 3; ++k) {
             Rng r(world_.seed() ^ uint32_t(camp * 7919) ^ uint32_t(jobs_done_ * 104729) ^ uint32_t(k * 31 + 1));
             r.next();
@@ -3313,7 +3332,8 @@ private:
                 continue;
             }
             const Site &to = world_.site(best);
-            const float d = std::min(flat_dist(to.p, from.p) * 1.3f, 520.f);  // (a trip over a pass pays as a long one, no more)
+            // (by the trail's way when that is longer: round a ravine, a wall; a trip over a pass pays as a long one, no more)
+            const float d = std::min(std::max(flat_dist(to.p, from.p) * 1.3f, 0.85f * road[best]), 560.f);
             const float mult = REGION_PAY[std::max<int>(to.region, from.region)];
             j.kind = uint8_t(type), j.to = uint8_t(best);
             switch (type) {
@@ -4989,6 +5009,10 @@ private:
                 tint_px(fb, CX + x, CY + y, seen ? rgb(40, 52, 44) : rgb(8, 10, 14), d2 > (R - 1) * (R - 1) ? 30 : 22);
             }
         }
+        draw_breaks(fb, [&](float x, float z, float * sx, float * sy) {
+            to_px(x, z, sx, sy);
+            return sq(*sx - CX) + sq(*sy - CY) < (R - 1) * (R - 1);
+        }, true);
         const V3 *pts = world_.trail_points();
         const uint16_t tc = rgb(210, 180, 120);
         for (int i = 0; i < world_.trail_count(); ++i) {
@@ -5454,6 +5478,42 @@ private:
         }
     }
 
+    // The breaks seen (on the map, the minimap): a ravine a dark gash, a wall a pale line, each where it is deep or
+    // high (a notch, its ends, where a trail crosses: a gap in it), every 4 m.
+    template <class ToPx>
+    void draw_breaks(uint16_t *fb, ToPx to_px, bool mini) const
+    {
+        for (int bi = 0; bi < world_.break_count(); ++bi) {
+            const Break &b = world_.brk(bi);
+            if (b.region >= world_.open_regions || (mini && (truck_.p.x < b.x0 - 300 || truck_.p.x > b.x1 + 300 || truck_.p.z < b.z0 - 300 || truck_.p.z > b.z1 + 300))) {
+                continue;
+            }
+            const uint16_t edge = b.kind ? rgb(70, 64, 58) : rgb(150, 120, 90), core = b.kind ? rgb(196, 186, 172) : rgb(26, 18, 14);
+            float px0 = 0, py0 = 0;
+            bool have = false;
+            int k = 0;
+            for (int q = 0; q < 192 && float(q) * 4 <= b.len; ++q) {
+                const float s = float(q) * 4;
+                while (k + 2 < b.n && b.s[k + 1] < s) {
+                    ++k;
+                }
+                const float u = (s - b.s[k]) / std::max(1.f, b.s[k + 1] - b.s[k]);
+                const float x = b.p[k].x + (b.p[k + 1].x - b.p[k].x) * u, z = b.p[k].z + (b.p[k + 1].z - b.p[k].z) * u;
+                float sx, sy;
+                const bool show = (b.shown[q >> 5] >> (q & 31) & 1) && (!mini || sq(x - truck_.p.x) + sq(z - truck_.p.z) < 150 * 150) && explored(x, z) &&
+                                  to_px(x, z, &sx, &sy);
+                if (show && have) {
+                    line(fb, px0, py0 + 1, sx, sy + 1, edge);
+                    line(fb, px0, py0, sx, sy, core);
+                    if (!mini) {
+                        line(fb, px0 + 1, py0, sx + 1, sy, core);
+                    }
+                }
+                have = show, px0 = sx, py0 = sy;
+            }
+        }
+    }
+
     void draw_map(uint16_t *fb) const
     {
         auto to_px = [&](float x, float z, float * sx, float * sy) {
@@ -5475,6 +5535,10 @@ private:
                 }
             }
         }
+        draw_breaks(fb, [&](float x, float z, float * sx, float * sy) {
+            map_to_px(x, z, sx, sy);
+            return true;
+        }, false);
         const V3 *pts = world_.trail_points();
         for (int i = 0; i < world_.trail_count(); ++i) {
             const int j = world_.trail_next(i);

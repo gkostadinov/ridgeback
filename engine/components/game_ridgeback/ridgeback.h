@@ -52,6 +52,34 @@ struct Challenge {
 };
 const char *challenge_name(int i);
 
+// Breaks: ravines and rock walls across the open country between the places, so the straight way from one to another
+// is seldom the way: the trails cross a ravine on a fill (rails along it) and a wall through a cut, and here and there a
+// notch eases one enough to cross off the trail. More of them, longer and deeper, the further on: by region, and by how
+// rough the land is. A ravine's floor (a creek bed, an arroyo's sand, a crevasse's ice) runs out at its ends.
+struct Break {
+    static constexpr int MAX_PTS = 20;
+    V3 p[MAX_PTS];      // its line (y unused), a point every 40 m
+    float s[MAX_PTS];   // how far along it each point is (m)
+    int n = 0;
+    float len = 0;
+    float depth = 0;    // how deep a ravine, how high a wall (m)
+    float half = 0;     // half its width: a ravine's at the rim, a wall's at the foot
+    float notch[4] = {};  // where along it a notch eases it (m)
+    int n_notch = 0;
+    float x0 = 0, z0 = 0, x1 = 0, z1 = 0;  // its reach
+    uint32_t shown[6] = {};  // every 4 m along it: deep or high enough to draw on the map (not a notch, its ends, a trail's crossing)
+    uint8_t kind = 0;    // 0 a ravine, 1 a wall
+    uint8_t region = 0;
+};
+// A trail across a break: over a ravine on a fill (its rails drawn) or through a wall in a cut.
+struct Crossing {
+    V3 p;          // the trail's middle there
+    float dx, dz;  // the trail's way (unit)
+    float span;    // how far along the trail the gap runs either side of p (a ravine's rails that long)
+    uint8_t brk;
+};
+const char *break_name(int kind, int region);  // "a gully", "an arroyo", "a crevasse", "a rock fin"...
+
 // Where a region blends into the next (near the ridge between them): a, b, k.
 struct Blend {
     int a, b;
@@ -224,6 +252,31 @@ public:
     }
     float rockiness(float x, float z) const;  // > 0.68: a rock field
     float softness(float x, float z) const;   // > 0.7: mud, soft sand, deep snow
+    // The breaks (ravines and walls) and the trails' crossings of them.
+    int break_count() const
+    {
+        return n_breaks_;
+    }
+    const Break &brk(int i) const
+    {
+        return breaks_[i];
+    }
+    int crossing_count() const
+    {
+        return n_crossings_;
+    }
+    const Crossing &crossing(int i) const
+    {
+        return crossings_[i];
+    }
+    // What the breaks do to the ground there (- a ravine, + a wall), a trail's distance td away (a trail keeps its bed; td < 0: worked out if needed);
+    // floor: how far onto a ravine's floor or a wall's top (0..1); which: the break.
+    float break_h(float x, float z, float td, float *floor = nullptr, int *which = nullptr) const;
+    // In a break, or at its foot or rim (none of the land's things stand there): the break, or -1.
+    int in_break(float x, float z, float margin = 0) const;
+    float break_ease(const Break &b, float along, float x, float z) const;  // its depth's share there: its ends, notches, a river
+    // The way by trail from a point to every place (m, along the trails; -1 none): for a job's pay.
+    void road_from(V3 a, float *to_sites) const;
     V3 gate(int k) const  // the pass from region k to k + 1
     {
         return {gate_x_[k], 0, BAND * float(k + 1)};
@@ -351,6 +404,16 @@ private:
     V3 posts_[256] = {};  // trail markers: on the ground beside the trails, every ~30 m (World::post)
     int n_posts_ = 0;
     uint8_t crate_up_[CRATES] = {};  // up a climb: 2 a real one, 1 a lesser one (a pennant over either)
+    static constexpr int MAX_BREAKS = 20, MAX_CROSSINGS = 48;
+    Break breaks_[MAX_BREAKS];
+    int n_breaks_ = 0;
+    Crossing crossings_[MAX_CROSSINGS];
+    int n_crossings_ = 0;
+    void make_breaks();
+    bool break_clear(V3 p, int region, float reach) const;  // room for a break's line there
+    // the trails as a graph, for road_from: each line's ends joined to the trail they meet
+    std::vector<int16_t> joint_a_, joint_b_;
+    void make_joints();
     int n_challenges_ = 0;
     void make_challenges(Rng &r);
     void index_trails();
@@ -601,6 +664,7 @@ private:
     void draw_pennant(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
     void draw_summit(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);  // its cairn and flag
     void draw_post(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);    // a trail's marker
+    void draw_bridge(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);  // a trail's rails over a ravine
     void draw_tow(uint16_t *fb, const Camera &cam, World &w, const View &v);                       // a wreck being salvaged
     void draw_animal(uint16_t *fb, const Camera &cam, const View &v, const Animal &a, float dist);
     // The far land from r0 to r1 (m), far first, over the sky and under the near land.

@@ -14,7 +14,7 @@ namespace games {
 namespace rb {
 
 namespace {
-enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED, K_SUMMIT, K_ANIMAL, K_POST, K_TOW };
+enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED, K_SUMMIT, K_ANIMAL, K_POST, K_TOW, K_BRIDGE };
 int stat_slot(int kind)  // DrawStats::us: fans count as big cells, flags, meteorites and crates as sites
 {
     return kind == K_FAN ? K_BIG : kind >= K_FLAG ? K_SITE : kind;
@@ -659,6 +659,40 @@ void Scenery::draw_summit(uint16_t *fb, const Camera &cam, World &w, const View 
     const V3 tri[3] = {top, top + side * 1.1f + V3{0, -0.3f + wave, 0}, top + V3{0, -0.75f, 0}};
     const uint32_t col = (v.summits_done >> i & 1) ? 0x58C060 : 0x4A8CFF;
     cam.poly_world(fb, tri, 3, v.light.px(col, norm(cam.pos - top), top, cam.pos, 0, 0.3f));
+}
+
+// A trail's fill over a ravine: a timber rail either side of it on posts, two bars high, the length of the gap (in the
+// desert's sun bleached grey, in the snow dark and capped white), so a crossing reads from afar and the edge at night.
+void Scenery::draw_bridge(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist)
+{
+    const Crossing &x = w.crossing(i);
+    const int reg = w.brk(x.brk).region;
+    const V3 way{x.dx, 0, x.dz}, side{x.dz, 0, -x.dx};
+    const uint32_t post = reg == DESERT ? 0x9C8468 : reg == SNOW ? 0x4E3A2A : 0x6E5034, bar = reg == DESERT ? 0xB49C7E : reg == SNOW ? 0x6A503A : 0x8A6A48;
+    const int n = x.span > 8 ? 4 : 3;  // posts a side
+    for (int s = -1; s <= 1; s += 2) {
+        V3 top[4];
+        for (int k = 0; k < n; ++k) {
+            const float u = -x.span + 2 * x.span * float(k) / float(n - 1);
+            const V3 at = x.p + way * u + side * (3.1f * float(s));
+            const V3 base{at.x, w.hf.ground(at.x, at.z).h - 0.1f, at.z};
+            prism(base, 0.09f, 1.05f, 4, post);
+            if (reg == SNOW) {
+                prism(base + V3{0, 1.05f, 0}, 0.1f, 0.1f, 4, 0xF2F6FA);  // (snow on its top)
+            }
+            top[k] = base + V3{0, 1.0f, 0};
+        }
+        const V3 inner = x.p + V3{0, 1, 0}, outer = x.p + side * (12.f * float(s)) + V3{0, 1, 0};
+        for (int k = 0; k + 1 < n; ++k) {
+            static const float BARS[2] = {0.f, -0.45f};  // (the top bar and the middle one: each a plank, a face out and a face in)
+            for (float y : BARS) {
+                const V3 a = top[k] + V3{0, y, 0}, b = top[k + 1] + V3{0, y, 0}, lo{0, -0.16f, 0};
+                f3({a, b, b + lo, a + lo}, inner, bar);
+                f3({a, b, b + lo, a + lo}, outer, bar);
+            }
+        }
+    }
+    solid(fb, cam, v.light, 0, 0, dist);
 }
 
 // A trail's marker, a lamp to steer by: in the woods a wooden post with a lantern on top, on the mesas a cairn with
@@ -1962,6 +1996,16 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             }
         }
     }
+    for (int i = 0; i < w.crossing_count(); ++i) {  // a ravine's fill under a trail: its rails, to 60 m
+        const Crossing &x = w.crossing(i);
+        float d;
+        if (w.brk(x.brk).kind == 0 && in_view(cam, x.p + V3{0, 1, 0}, x.span + 1, 60, &d)) {
+            const float dxz = sqrtf((x.p.x - cam.pos.x) * (x.p.x - cam.pos.x) + (x.p.z - cam.pos.z) * (x.p.z - cam.pos.z));
+            if (!hidden(x.p + V3{0, 1.2f, 0}, dxz)) {
+                scene_.add(d, K_BRIDGE, i);
+            }
+        }
+    }
     for (int t = 0; t < w.challenge_count(); ++t) {  // trailheads, and the next flags of the trail under way
         const Challenge &ch = w.challenge(t);
         const int first = v.trail == t ? std::max(1, v.trail_next) : 0, last = v.trail == t ? std::min(ch.n - 1, v.trail_next + 3) : 0;
@@ -2075,6 +2119,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             break;
         case K_POST:
             draw_post(fb, cam, w, v, it.a, it.depth);
+            break;
+        case K_BRIDGE:
+            draw_bridge(fb, cam, w, v, it.a, it.depth);
             break;
         case K_TOW:
             draw_tow(fb, cam, w, v);

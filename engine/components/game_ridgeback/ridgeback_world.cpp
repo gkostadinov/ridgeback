@@ -2,9 +2,11 @@
 // Ridgeback's world: four regions in bands along z, ridges between them
 // crossed at a gate, mountains at the sides. Each region has camps and
 // places worth finding, trails between them, a river (water, a dry wash in
-// the desert, ice in the snow), mud, rock fields and forests.
+// the desert, ice in the snow), mud, rock fields and forests; ravines and
+// rock walls across the open country, more of them the further on.
 #include <string.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "ridgeback.h"
@@ -453,6 +455,8 @@ void World::build(uint32_t seed, float rough)
     }
     index_trails();
     make_landforms();
+    make_joints();
+    make_breaks();  // (from their own stream, after the trails and landforms they keep clear of)
     hf.init(CELL, [](void *ctx, float x, float z) {
         return static_cast<const World *>(ctx)->height_fn(x, z);
     }, this);
@@ -523,7 +527,7 @@ void World::build(uint32_t seed, float rough)
             for (int k = 0; k < i; ++k) {
                 crowded = crowded || (region_at(crates_[k].z) == reg && length(V3{crates_[k].x - p.x, 0, crates_[k].z - p.z}) < (i < 2 * NREGIONS ? 150.f : 110.f));
             }
-            if (near_site < 45 || trail_distance(p.x, p.z) < 18 || water(p.x, p.z, &level) || crowded) {
+            if (near_site < 45 || trail_distance(p.x, p.z) < 18 || water(p.x, p.z, &level) || crowded || in_break(p.x, p.z, 4) >= 0) {
                 continue;
             }
             const float sc = rockiness(p.x, p.z) + vnoise(p.x / 40, p.z / 40, 31 + salt_) + rr.f() * 0.3f;  // a rock field or a wood
@@ -830,6 +834,455 @@ float World::crawl_distance(float x, float z) const
         best = std::min(best, sq(x - a.x - dx * t) + sq(z - a.z - dz * t));
     }
     return sqrtf(best);
+}
+
+// ---- breaks: ravines and rock walls ------------------------------------------------------------
+const char *break_name(int kind, int region)
+{
+    static const char *const RAVINE[NREGIONS] = {"a gully", "a ravine", "an arroyo", "a crevasse"};
+    static const char *const WALL[NREGIONS] = {"a rock wall", "a rock wall", "a rock fin", "a rock rib"};
+    region = std::clamp(region, 0, NREGIONS - 1);
+    return kind ? WALL[region] : RAVINE[region];
+}
+
+namespace {
+// The nearest point of a break's line within reach (m; past it: 1e18): the distance squared, and how far along it.
+float nearest_on(const Break &b, float x, float z, float *along, float reach = 1e9f)
+{
+    float best = 1e18f;
+    *along = 0;
+    for (int k = 0; k + 1 < b.n; ++k) {
+        const float ax = b.p[k].x, az = b.p[k].z, bx = b.p[k + 1].x, bz = b.p[k + 1].z;
+        if (x < std::min(ax, bx) - reach || x > std::max(ax, bx) + reach || z < std::min(az, bz) - reach || z > std::max(az, bz) + reach) {
+            continue;  // (a piece of it too far off: a box's test, not the sums)
+        }
+        const float dx = bx - ax, dz = bz - az;
+        const float t = clampf(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz + 1e-6f), 0, 1);
+        const float d2 = (x - ax - dx * t) * (x - ax - dx * t) + (z - az - dz * t) * (z - az - dz * t);
+        if (d2 < best) {
+            best = d2, *along = b.s[k] + t * (b.s[k + 1] - b.s[k]);
+        }
+    }
+    return best;
+}
+// Whether two pieces of line cross (on the ground).
+bool crosses(V3 a, V3 b, V3 c, V3 d, float *t = nullptr)
+{
+    auto side = [](V3 p, V3 q, V3 r) {
+        return (q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x);
+    };
+    const float s1 = side(a, b, c), s2 = side(a, b, d), s3 = side(c, d, a), s4 = side(c, d, b);
+    if (s1 * s2 >= 0 || s3 * s4 >= 0) {
+        return false;
+    }
+    if (t) {
+        *t = s3 / (s3 - s4);  // where along a..b
+    }
+    return true;
+}
+}  // namespace
+
+float World::break_ease(const Break &b, float along, float x, float z) const
+{
+    float k = smoothstep(0, 30, along) * smoothstep(b.len, b.len - 30, along);  // (its ends run out: a ravine's floor up to the land)
+    for (int i = 0; i < b.n_notch; ++i) {
+        k *= 1 - 0.88f * smoothstep(14, 5, fabsf(along - b.notch[i]));
+    }
+    return k * smoothstep(30, 46, fabsf(z - river_z(b.region, x)));  // (a river's valley keeps its banks)
+}
+
+float World::break_h(float x, float z, float td, float *floor, int *which) const
+{
+    if (floor) {
+        *floor = 0;
+    }
+    if (which) {
+        *which = -1;
+    }
+    // (a trail keeps its bed: a fill across a ravine, a cut through a wall; td < 0: its distance worked out only if in one's reach)
+    float road = td >= 0 ? smoothstep(4.5f, 12.f, td) : -1;
+    if (road == 0 || n_breaks_ == 0) {
+        return 0;
+    }
+    float add = 0, most = 0;
+    for (int i = 0; i < n_breaks_; ++i) {
+        const Break &b = breaks_[i];
+        if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) {
+            continue;
+        }
+        float along;
+        const float d2 = nearest_on(b, x, z, &along, b.half * 1.18f);
+        if (d2 > 1e17f) {
+            continue;
+        }
+        const float w = b.half * (0.82f + 0.36f * vnoise(along / 23, float(i) * 7.3f, 91 + salt_));  // (its width wanders)
+        if (d2 >= w * w) {
+            continue;
+        }
+        if (road < 0 && (road = smoothstep(4.5f, 12.f, trail_distance(x, z))) <= 0) {
+            break;
+        }
+        const float k = break_ease(b, along, x, z) * road;
+        if (k <= 0) {
+            continue;
+        }
+        // a wall: a rough crest, its flanks ~2.6 m of run; a ravine: a stony floor, its walls ~58% of its half width
+        const float top = b.kind ? std::max(1.2f, w - 2.6f) : 0.42f * w, prof = smoothstep(w, top, sqrtf(d2));
+        if (b.kind) {
+            add += k * prof * (b.depth + 0.7f * vnoise(x / 3.1f, z / 3.1f, 92 + salt_));
+        } else {
+            add -= k * prof * (b.depth - 0.35f * vnoise(x / 2.7f, z / 2.7f, 93 + salt_));
+        }
+        if (k * prof > most || (which && *which < 0)) {
+            most = std::max(most, k * prof);
+            if (which) {
+                *which = i;
+            }
+        }
+    }
+    if (floor) {
+        *floor = most;
+    }
+    return add;
+}
+
+int World::in_break(float x, float z, float margin) const
+{
+    for (int i = 0; i < n_breaks_; ++i) {
+        const Break &b = breaks_[i];
+        if (x < b.x0 - margin || x > b.x1 + margin || z < b.z0 - margin || z > b.z1 + margin) {
+            continue;
+        }
+        float along;
+        const float reach = b.half * 1.18f + margin;
+        if (nearest_on(b, x, z, &along, reach) < reach * reach && break_ease(b, along, x, z) > 0.05f) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+bool World::break_clear(V3 p, int reg, float reach) const
+{
+    const float z0 = float(reg) * BAND;
+    if (fabsf(p.x) > HALF_W - 80 || p.z < z0 + 58 || p.z > z0 + BAND - 58) {  // (off the ridges between regions and the world's rim)
+        return false;
+    }
+    for (int s = 0; s < n_sites_; ++s) {  // (a place stands on level ground, its knoll and its yard whole)
+        if (sq(sites_[s].p.x - p.x) + sq(sites_[s].p.z - p.z) < sq(38 + reach)) {
+            return false;
+        }
+    }
+    const float m = reach + 2;  // (nor up a landform, past its foot: a summit's climb, a mesa's ramp and a ridge crawl kept whole)
+    if (landform_h(p.x, p.z) > 3 || landform_h(p.x + m, p.z) > 3 || landform_h(p.x - m, p.z) > 3 || landform_h(p.x, p.z + m) > 3 || landform_h(p.x, p.z - m) > 3) {
+        return false;
+    }
+    for (int i = 0; i < n_breaks_; ++i) {  // (apart from the others)
+        float along;
+        if (nearest_on(breaks_[i], p.x, p.z, &along) < sq(breaks_[i].half + reach + 24)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Each region's breaks, from their own stream (the rest of the land as it was): 1 to 4 by region and roughness, each
+// grown both ways from a start, 40 m a step, gently curving, until it is as long as asked or runs into a place, a
+// landform, another break, the region's edge, or along a trail. Of 20 tries the one that parts most of the region's
+// places from each other (the straight way between two crossing it) is kept, the longer the better.
+void World::make_breaks()
+{
+    Rng r(seed_ ^ 0xB4EA7u);
+    n_breaks_ = n_crossings_ = 0;
+    constexpr float STEP = 40;
+    for (int reg = 0; reg < NREGIONS; ++reg) {
+        const float z0 = float(reg) * BAND, tier = float(reg) + 3 * rough_;  // (0 the first land's first region; 6 the last of a land as rough as it gets)
+        const int count = 1 + int((tier + 1) / 2);
+        int rs[16], ns = 0;
+        for (int s = 0; s < n_sites_ && ns < 16; ++s) {
+            if (sites_[s].region == reg) {
+                rs[ns++] = s;
+            }
+        }
+        for (int nb = 0; nb < count && n_breaks_ < MAX_BREAKS; ++nb) {
+            const uint8_t kind = r.f() < (reg == DESERT ? 0.45f : reg == AUTUMN ? 0.35f : 0.2f) ? 1 : 0;
+            const float half = kind ? r.range(5.5f, 7.f) : reg == SNOW ? r.range(4.6f, 6.f) : r.range(5.6f, 7.4f);
+            const float want = std::min(740.f, (150 + 85 * tier) * r.range(0.85f, 1.15f));
+            Break best;
+            float best_score = -1e9f;
+            for (int tries = 0; tries < 20; ++tries) {
+                const V3 start{r.range(-HALF_W + 120, HALF_W - 120), 0, z0 + r.range(90, BAND - 90)};
+                if (!break_clear(start, reg, half)) {
+                    continue;
+                }
+                V3 arm[2][Break::MAX_PTS];
+                int na[2] = {0, 0};
+                float ang[2], base[2], turn[2] = {0, 0}, total = 0;
+                ang[0] = base[0] = r.range(0, TAU), ang[1] = base[1] = ang[0] + PI;
+                bool open[2] = {true, true};
+                while (total < want && (open[0] || open[1]) && na[0] + na[1] + 1 < Break::MAX_PTS) {
+                    const int side = open[0] && (!open[1] || na[0] <= na[1]) ? 0 : 1;
+                    const V3 from = na[side] ? arm[side][na[side] - 1] : start;
+                    turn[side] = clampf(turn[side] + r.range(-0.22f, 0.22f), -0.38f, 0.38f);
+                    // (blocked ahead: it bends round a place, a landform or another break, keeping its way across)
+                    static const float BEND[7] = {0, 0.3f, -0.3f, 0.6f, -0.6f, 0.9f, -0.9f};
+                    const float flip = r.f() < 0.5f ? 1.f : -1.f;
+                    bool stepped = false;
+                    for (int bend = 0; bend < 7 && !stepped; ++bend) {
+                        const float a = ang[side] + turn[side] + flip * BEND[bend], sa = sinf(a), ca = cosf(a);
+                        if (fabsf(angle_diff(base[side], a)) > 1.25f) {
+                            continue;
+                        }
+                        const V3 to{from.x + sa * STEP, 0, from.z + ca * STEP};
+                        bool ok = true;
+                        for (int s2 = 0; s2 < 2 && ok; ++s2) {  // (never curling back on itself)
+                            for (int k = 0; k < na[s2] && ok; ++k) {
+                                ok = (s2 == side && k == na[side] - 1) || sq(arm[s2][k].x - to.x) + sq(arm[s2][k].z - to.z) > 45 * 45;
+                            }
+                        }
+                        ok = ok && (na[side] == 0 || sq(start.x - to.x) + sq(start.z - to.z) > 45 * 45);
+                        for (int t = 1; t <= 4 && ok; ++t) {  // (every 10 m)
+                            const float u = float(t) / 4;
+                            const V3 q{from.x + (to.x - from.x) * u, 0, from.z + (to.z - from.z) * u};
+                            ok = break_clear(q, reg, half);
+                            V3 way{0, 0, 1};
+                            if (ok && trail_distance(q.x, q.z, &way) < 12) {  // (across a trail, not along one: its fill would be all of it)
+                                ok = fabsf(way.x * sa + way.z * ca) < 0.85f;
+                            }
+                        }
+                        if (ok) {
+                            ang[side] = a, turn[side] = bend ? 0.f : turn[side];
+                            arm[side][na[side]++] = to;
+                            total += STEP;
+                            stepped = true;
+                        }
+                    }
+                    if (!stepped) {
+                        open[side] = false;
+                    }
+                }
+                if (total < std::max(80.f, 0.4f * want)) {
+                    continue;
+                }
+                Break c;
+                c.kind = kind, c.region = uint8_t(reg), c.half = half;
+                for (int k = na[1] - 1; k >= 0; --k) {
+                    c.p[c.n++] = arm[1][k];
+                }
+                c.p[c.n++] = start;
+                for (int k = 0; k < na[0]; ++k) {
+                    c.p[c.n++] = arm[0][k];
+                }
+                int parted = 0;
+                for (int i = 0; i < ns; ++i) {
+                    for (int j = i + 1; j < ns; ++j) {
+                        for (int k = 0; k + 1 < c.n; ++k) {
+                            if (crosses(sites_[rs[i]].p, sites_[rs[j]].p, c.p[k], c.p[k + 1])) {
+                                ++parted;
+                                break;
+                            }
+                        }
+                    }
+                }
+                const float score = float(parted) + total / 120 + r.f() * 0.5f;
+                if (score > best_score) {
+                    best_score = score, best = c;
+                }
+            }
+            if (best.n < 2) {
+                continue;
+            }
+            Break &b = breaks_[n_breaks_];
+            b = best;
+            b.s[0] = 0;
+            for (int k = 1; k < b.n; ++k) {
+                b.s[k] = b.s[k - 1] + length(V3{b.p[k].x - b.p[k - 1].x, 0, b.p[k].z - b.p[k - 1].z});
+            }
+            b.len = b.s[b.n - 1];
+            b.depth = (kind ? 3.f + 0.4f * tier : 3.2f + 0.45f * tier + (reg == SNOW ? 0.8f : 0)) + r.range(0, 0.8f);
+            b.n_notch = std::min(4, int(b.len / (150 + 45 * tier)));  // (a notch to cross by, here and there: fewer the further on)
+            for (int k = 0; k < b.n_notch; ++k) {
+                b.notch[k] = clampf((float(k) + 0.5f + r.range(-0.15f, 0.15f)) * b.len / float(b.n_notch), 35, b.len - 35);
+            }
+            const float m = b.half * 1.18f + 1;
+            b.x0 = b.z0 = 1e9f, b.x1 = b.z1 = -1e9f;
+            for (int k = 0; k < b.n; ++k) {
+                b.x0 = std::min(b.x0, b.p[k].x - m), b.x1 = std::max(b.x1, b.p[k].x + m);
+                b.z0 = std::min(b.z0, b.p[k].z - m), b.z1 = std::max(b.z1, b.p[k].z + m);
+            }
+            ++n_breaks_;
+        }
+    }
+    for (int bi = 0; bi < n_breaks_; ++bi) {  // what the map draws of each: every 4 m where it is deep (or high), off the trails
+        Break &b = breaks_[bi];
+        int k = 0;
+        for (int q = 0; q < 192 && float(q) * 4 <= b.len; ++q) {
+            const float s = float(q) * 4;
+            while (k + 2 < b.n && b.s[k + 1] < s) {
+                ++k;
+            }
+            const float u = (s - b.s[k]) / std::max(1.f, b.s[k + 1] - b.s[k]);
+            const float x = b.p[k].x + (b.p[k + 1].x - b.p[k].x) * u, z = b.p[k].z + (b.p[k + 1].z - b.p[k].z) * u;
+            if (break_ease(b, s, x, z) > 0.35f && trail_distance(x, z) > 7) {
+                b.shown[q >> 5] |= 1u << (q & 31);
+            }
+        }
+    }
+    // where the trails cross them (deep enough there to need a fill or a cut)
+    for (int i = 0; i < n_trail_; ++i) {
+        const int j = trail_link_[i];
+        if (j < 0) {
+            continue;
+        }
+        const V3 a = trail_[i], c = trail_[j];
+        for (int bi = 0; bi < n_breaks_ && n_crossings_ < MAX_CROSSINGS; ++bi) {
+            const Break &b = breaks_[bi];
+            if (std::max(a.x, c.x) < b.x0 || std::min(a.x, c.x) > b.x1 || std::max(a.z, c.z) < b.z0 || std::min(a.z, c.z) > b.z1) {
+                continue;
+            }
+            for (int k = 0; k + 1 < b.n; ++k) {
+                float t;
+                if (!crosses(a, c, b.p[k], b.p[k + 1], &t)) {
+                    continue;
+                }
+                const V3 x = a + (c - a) * t;
+                float along;
+                nearest_on(b, x.x, x.z, &along);
+                bool dup = break_ease(b, along, x.x, x.z) < 0.3f;
+                for (int e = 0; e < n_crossings_ && !dup; ++e) {
+                    dup = crossings_[e].brk == bi && sq(crossings_[e].p.x - x.x) + sq(crossings_[e].p.z - x.z) < 20 * 20;
+                }
+                if (!dup) {
+                    const V3 d = norm(V3{c.x - a.x, 0, c.z - a.z}), e = norm(V3{b.p[k + 1].x - b.p[k].x, 0, b.p[k + 1].z - b.p[k].z});
+                    const float across = std::max(0.35f, fabsf(d.x * e.z - d.z * e.x));  // (the sine of the angle it crosses at)
+                    crossings_[n_crossings_++] = {{x.x, height_fn(x.x, x.z), x.z}, d.x, d.z, clampf(b.half * 1.1f / across + 1, 5, 14), uint8_t(bi)};
+                }
+            }
+        }
+    }
+}
+
+// The trails as a graph: each line's ends joined to the nearest point of another line within 8 m (a junction, the
+// pass's two sides, a summit's track leaving a trail), as lists by point.
+void World::make_joints()
+{
+    std::vector<int16_t> line(size_t(n_trail_), 0);
+    for (int i = 0, l = 0; i < n_trail_; ++i) {
+        line[size_t(i)] = int16_t(l);
+        if (trail_link_[i] < 0) {
+            ++l;
+        }
+    }
+    std::vector<std::pair<int16_t, int16_t>> pairs;
+    for (int e = 0; e < n_trail_; ++e) {
+        const bool start = e == 0 || trail_link_[e - 1] != e, end = trail_link_[e] < 0;
+        if (!start && !end) {
+            continue;
+        }
+        const int bx = int((trail_[e].x + HALF_W) / BUCKET), bz = int(trail_[e].z / BUCKET);
+        if (bx < 0 || bx >= BX || bz < 0 || bz >= BZ) {
+            continue;
+        }
+        const int b = bz * BX + bx;
+        constexpr int MAXL = 12;  // (each other line's nearest point: a pass joins the lines meeting on either side of it)
+        int near_line[MAXL], near_pt[MAXL], nl = 0;
+        float near_d[MAXL];
+        for (int k = bucket_first_[b]; k < bucket_first_[b + 1]; ++k) {
+            const int i = bucket_items_[k];
+            const int ends[2] = {i, trail_link_[i]};  // (the segment's two points)
+            for (int q : ends) {
+                if (q < 0 || line[size_t(q)] == line[size_t(e)]) {
+                    continue;
+                }
+                const float d = sq(trail_[q].x - trail_[e].x) + sq(trail_[q].z - trail_[e].z);
+                if (d > 8 * 8) {
+                    continue;
+                }
+                int l = 0;
+                while (l < nl && near_line[l] != line[size_t(q)]) {
+                    ++l;
+                }
+                if (l == nl && nl < MAXL) {
+                    near_line[nl] = line[size_t(q)], near_d[nl] = 1e18f, ++nl;
+                }
+                if (l < nl && d < near_d[l]) {
+                    near_d[l] = d, near_pt[l] = q;
+                }
+            }
+        }
+        for (int l = 0; l < nl; ++l) {
+            pairs.push_back({int16_t(e), int16_t(near_pt[l])});
+            pairs.push_back({int16_t(near_pt[l]), int16_t(e)});
+        }
+    }
+    joint_a_.assign(size_t(n_trail_ + 1), 0);  // (each point's first joint in joint_b_)
+    for (auto &p : pairs) {
+        ++joint_a_[size_t(p.first + 1)];
+    }
+    for (int i = 0; i < n_trail_; ++i) {
+        joint_a_[size_t(i + 1)] = int16_t(joint_a_[size_t(i + 1)] + joint_a_[size_t(i)]);
+    }
+    joint_b_.assign(pairs.size(), 0);
+    std::vector<int16_t> fill(joint_a_.begin(), joint_a_.end() - 1);
+    for (auto &p : pairs) {
+        joint_b_[size_t(fill[size_t(p.first)]++)] = p.second;
+    }
+}
+
+void World::road_from(V3 a, float *to_sites) const
+{
+    for (int s = 0; s < n_sites_; ++s) {
+        to_sites[s] = -1;
+    }
+    if (n_trail_ == 0 || joint_a_.size() != size_t(n_trail_ + 1)) {
+        return;
+    }
+    auto nearest = [&](V3 p) {
+        int bi = 0;
+        float bd = 1e18f;
+        for (int i = 0; i < n_trail_; ++i) {
+            const float d = sq(trail_[i].x - p.x) + sq(trail_[i].z - p.z);
+            if (d < bd) {
+                bd = d, bi = i;
+            }
+        }
+        return bi;
+    };
+    std::vector<float> dist(size_t(n_trail_), 1e18f);
+    std::vector<std::pair<float, int16_t>> heap;  // (a min-heap by distance)
+    auto push = [&](float d, int i) {
+        if (d < dist[size_t(i)]) {
+            dist[size_t(i)] = d;
+            heap.push_back({-d, int16_t(i)});
+            std::push_heap(heap.begin(), heap.end());
+        }
+    };
+    push(0, nearest(a));
+    while (!heap.empty()) {
+        std::pop_heap(heap.begin(), heap.end());
+        const float d = -heap.back().first;
+        const int i = heap.back().second;
+        heap.pop_back();
+        if (d > dist[size_t(i)]) {
+            continue;
+        }
+        const int nx = trail_link_[i], pv = i > 0 && trail_link_[i - 1] == i ? i - 1 : -1;
+        const int along[2] = {nx, pv};
+        for (int q : along) {
+            if (q >= 0) {
+                push(d + length(V3{trail_[q].x - trail_[i].x, 0, trail_[q].z - trail_[i].z}), q);
+            }
+        }
+        for (int k = joint_a_[size_t(i)]; k < joint_a_[size_t(i + 1)]; ++k) {
+            const int q = joint_b_[size_t(k)];
+            push(d + length(V3{trail_[q].x - trail_[i].x, 0, trail_[q].z - trail_[i].z}), q);
+        }
+    }
+    for (int s = 0; s < n_sites_; ++s) {
+        const float yaw = site_yaw(s);
+        const float d = dist[size_t(nearest(sites_[s].p + V3{sinf(yaw), 0, cosf(yaw)} * 13.f))];
+        to_sites[s] = d < 1e17f ? d : -1.f;
+    }
 }
 
 void World::make_challenges(Rng &r)
@@ -1594,6 +2047,9 @@ float World::height_fn(float x, float z) const
     if (fabsf(across) < 3.5f) {
         h -= (2.8f + 0.8f * smoothstep(8, 24, d)) * expf(-across * across);
     }
+    if (n_breaks_ > 0) {  // ravines and rock walls across the open country
+        h += break_h(x, z, d);
+    }
     // the ridges between regions, crossed at a gate; mountains at the sides and ends
     for (int k = 0; k < NREGIONS - 1; ++k) {
         const float zb = BAND * float(k + 1), dzb = (z - zb) / 16;
@@ -1652,6 +2108,19 @@ Mat World::material(float x, float z, float ny, float h) const
         return BANK;
     }
     const float d = trail_distance(x, z);
+    if (n_breaks_ > 0 && d > 4.5f) {
+        float fl;
+        int which;
+        break_h(x, z, d, &fl, &which);
+        if (which >= 0 && fl > 0.15f) {
+            if (breaks_[which].kind == 1) {  // a wall: rock, its crest too
+                return STONE;
+            }
+            if (fl > 0.8f && ny > 0.85f) {  // a ravine's floor: a creek's mud, an arroyo's sand, a crevasse's drifted snow
+                return reg == DESERT || reg == SNOW ? SOFT : BANK;
+            }
+        }
+    }
     float soft = vnoise(x / 26, z / 26, 40 + salt_);
     for (int s = 0; s < n_sites_ && soft > 0.6f; ++s) {  // firm ground round camps and places
         if (sq(sites_[s].p.x - x) + sq(sites_[s].p.z - z) < 26 * 26) {
@@ -1709,6 +2178,14 @@ bool World::rock_in(int i, int j, Rock *out) const
     if (hash2(i, j, 77u + salt_) > chance) {
         return false;
     }
+    if (n_breaks_ > 0 && d > 4.5f) {  // (none on a ravine's walls, a wall's flanks or a notch: a ravine's floor keeps its stones)
+        float fl;
+        int which;
+        break_h(x, z, d, &fl, &which);
+        if (which >= 0 && fl > 0.02f && !(breaks_[which].kind == 0 && fl > 0.9f)) {
+            return false;
+        }
+    }
     for (int s = 0; s < n_sites_; ++s) {
         if (sq(sites_[s].p.x - x) + sq(sites_[s].p.z - z) < 14 * 14) {
             return false;
@@ -1747,7 +2224,7 @@ bool World::tree_in(int bi, int bj, Tree *out) const
     if (hash2(bi, bj, 53u + salt_) > chance) {
         return false;
     }
-    if (fabsf(z - river_z(region_at(z), x)) < 14) {
+    if (fabsf(z - river_z(region_at(z), x)) < 14 || in_break(x, z, 1.5f) >= 0) {  // (nor on a ravine's walls or a wall's flanks)
         return false;
     }
     for (int s = 0; s < n_sites_; ++s) {
@@ -1846,10 +2323,24 @@ uint32_t World::ground_colour(float x, float z, V3 n, float y, float hv, Mat m) 
             if (deep > 0) {
                 col = snow > 0.5f ? mixhex(col, 0xB4C4DA, 0.45f * deep) : mixhex(col, hv > 0.72f ? 0x4A5A62 : 0x2C2219, (hv > 0.72f ? 0.55f : 0.42f) * deep);
             }
+            if (n_breaks_ > 0) {  // (an arroyo's sand, a crevasse's drift: in the shade of its walls)
+                float fl;
+                int which;
+                break_h(x, z, -1, &fl, &which);
+                if (which >= 0 && breaks_[which].kind == 0) {
+                    col = mixhex(col, snow > 0.5f ? 0x7FA8CC : 0x5A3A26, 0.35f * smoothstep(0.5f, 1, fl));
+                }
+            }
         }
         break;
     case BANK:
         col = pick(pa.bank, pb.bank);
+        if (n_breaks_ > 0) {  // (a gully's creek bed: in the shade of its walls)
+            float fl;
+            int which;
+            break_h(x, z, -1, &fl, &which);
+            col = mixhex(col, 0x2A2018, 0.4f * smoothstep(0.5f, 1, fl));
+        }
         break;
     case STONE: {
         col = pick(pa.stone, pb.stone);
@@ -1861,6 +2352,15 @@ uint32_t World::ground_colour(float x, float z, V3 n, float y, float hv, Mat m) 
         }
         if (snow > 0 && n.y > 0.62f) {
             col = mixhex(col, 0xF2F6FA, snow);
+        }
+        if (n_breaks_ > 0) {  // a ravine's walls: darker the deeper (its shade), a crevasse's blue ice, deeper blue lower down
+            float fl;
+            int which;
+            break_h(x, z, -1, &fl, &which);
+            if (which >= 0 && breaks_[which].kind == 0 && fl > 0.05f) {
+                col = snow > 0.5f ? mixhex(hv > 0.5f ? 0xBFE0F2 : 0xA6D0EA, 0x4E84B8, 0.7f * smoothstep(0.2f, 1, fl))
+                      : mixhex(col, 0x241C16, 0.55f * smoothstep(0.1f, 1, fl));
+            }
         }
         break;
     }
