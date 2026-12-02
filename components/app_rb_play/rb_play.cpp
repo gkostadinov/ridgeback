@@ -240,7 +240,7 @@ void update_haptics(const games::Hud &h, uint32_t ev, int64_t now)
     }
     float r = 0;
     if (!S.menu.open && !h.map && h.cinematic < 0.5f && !h.quiet) {
-        r = std::max({h.jolt * 0.9f, h.engine_slip * 0.4f, h.strain * 0.35f});
+        r = std::max({h.jolt * 0.4f, h.engine_slip * 0.4f, h.strain * 0.35f});  // (rough ground: a light shake, not a buzz)
         if (h.tip > 0.4f) {  // (in step with the lights' pulse: its bright half)
             const float t = float(now % 60000000) / 1e6f;
             if (sinf(t * (2 + 7 * h.tip) * 6.2831853f) > 0.3f) {
