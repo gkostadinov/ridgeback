@@ -1111,6 +1111,11 @@ public:
             scan_ = camera_;
             return true;
         }
+        if (op == 7 && arg > M_NONE && arg <= M_PAINT3) {  // a card by its kind (MenuKind), to look at
+            menu_ = Menu{}, map_open_ = false;
+            open_menu(MenuKind(arg));
+            return true;
+        }
         if (op == 5) {  // a storm now (arg: how long it rages, in tens of seconds; 0 as it would)
             storm_wait_ = 0, storm_t_ = -1;
             storm_step(0);
@@ -4991,10 +4996,10 @@ private:
             snprintf(menu_.title, sizeof(menu_.title), "A new expedition?");
             snprintf(menu_.body, sizeof(menu_.body), "A new land to cross: new places, trails, crates and cabins, the passes closed again.");
             menu_.title_icon = ICON_FLAG;
-            row(0, true, "keep the garage", "A new land, same trucks");
-            deco(0, ICON_PEAK, "Rougher than this one");
-            row(1, true, "everything", "Start over from scratch");
-            deco(1, ICON_CLOSE, "The garage and Marks go too");
+            row(0, true, "", "A new land, same trucks");
+            deco(0, ICON_PEAK, "Rougher: more mud, rock and ravines");
+            row(1, true, "", "Start over from scratch");
+            deco(1, ICON_CLOSE, "The trucks and Marks go too");
             snprintf(menu_.close, sizeof(menu_.close), "Keep playing");
             break;
         default:
