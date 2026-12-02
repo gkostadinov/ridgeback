@@ -24,7 +24,8 @@ publishes snapshots under a spinlock.
   stalls, which is what a mechanical key fitted on a pad does (it shorts the pad
   to ground); from then on, for the run, they are read as plain switches. The
   LED under each key lights while it is held (the brake red, the throttle
-  amber). ESP-Iris RPC 0x4744/50 shows a colour on each of its six LEDs for 20 s
+  amber); the other four, a strip up its side, show the colours
+  `rb_input_lights()` was last given (app_rb_play's: the game's lights). ESP-Iris RPC 0x4744/50 shows a colour on each of its six LEDs for 20 s
   (18 bytes, r g b each), to see which is where.
 - **Haptics:** `rb_input_haptic()` buzzes the vibration motor (18 or 40 ms, an
   esp_timer switches it off), unless Glimdock's haptics setting is off.

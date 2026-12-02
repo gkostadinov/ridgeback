@@ -116,10 +116,85 @@ struct {
     int press_row = -1, press_button = -1;  // what a finger is down on now (drawn pressed in)
     int last_tap_x = -1000, last_tap_y = -1000;  // where the last tap that picked a row went down
     bool module = false;                    // the Interaction module is attached
+    float sweep = -1;                       // its lights: a sweep of gold going up the strip (-1: none), how many more
+    int sweeps = 0;
+    float flash = 0;                        // and a flash over it, fading (its colour)
+    uint32_t flash_rgb = 0;
     int still_frames = 0;                   // frames drawn since the scene stopped (paused)
     temperature_sensor_handle_t tsens = nullptr;  // the chip's own thermometer (for the log)
     uint8_t save_buf[2048];
 } S;
+
+// ---- the Interaction module's lights -------------------------------------------------------------
+// Its four spare LEDs, a strip up its side (bottom first). The engine's revs as a bar (green, green, amber, red at
+// the top); a rollover coming as a red pulse over all four, quicker and brighter the nearer it is; the fuel running
+// low as the bottom one blinking orange. For a moment: a sweep of gold up the strip at a flag or a find (two at a
+// trail run, a big step), a red flash at a knock, blue at a splash, white at lightning. Dimmer by night, and dark
+// off the road (the title, the count, pause, a card, the map, a view seen bare).
+uint32_t scale_rgb(uint32_t c, float k)
+{
+    k = std::clamp(k, 0.f, 1.f);
+    return uint32_t(float((c >> 16) & 255) * k) << 16 | uint32_t(float((c >> 8) & 255) * k) << 8 | uint32_t(float(c & 255) * k);
+}
+uint32_t max_rgb(uint32_t a, uint32_t b)
+{
+    return std::max(a & 0xFF0000, b & 0xFF0000) | std::max(a & 0xFF00, b & 0xFF00) | std::max(a & 0xFF, b & 0xFF);
+}
+
+void update_lights(const games::Hud &h, uint32_t ev, float dt, int64_t now)
+{
+    if (ev & (games::EV_FANFARE | games::EV_LEVEL | games::EV_SHIMMER)) {
+        S.sweep = 0, S.sweeps = 1;
+    } else if ((ev & (games::EV_PICKUP | games::EV_DISCOVER)) && S.sweep < 0) {
+        S.sweep = 0, S.sweeps = 0;
+    }
+    if (ev & games::EV_HIT) {
+        S.flash = 1, S.flash_rgb = 0xFF2010;
+    } else if (ev & games::EV_THUNDER) {
+        S.flash = 1, S.flash_rgb = 0xD8E4FF;
+    } else if (ev & games::EV_SPLASH) {
+        S.flash = 1, S.flash_rgb = 0x2878FF;
+    }
+    uint32_t out[4] = {};
+    const bool road = S.mode == Mode::Play && !S.menu.open && !h.map && h.cinematic < 0.5f && !h.quiet;
+    if (road) {
+        const float t = float(now % 60000000) / 1e6f;  // (seconds, for the blinking)
+        if (h.tip > 0.15f) {  // a rollover coming
+            const float pulse = 0.5f + 0.5f * sinf(t * (2 + 7 * h.tip) * 6.2831853f);
+            const uint32_t red = scale_rgb(0xFF1808, (0.35f + 0.65f * h.tip) * (h.tip > 0.97f ? 1.f : 0.3f + 0.7f * pulse));
+            std::fill(out, out + 4, red);
+        } else if (h.engine >= 0) {  // the revs (idling: the bottom one glows)
+            static const uint32_t BAR[4] = {0x18FF30, 0x90FF18, 0xFFA800, 0xFF2000};
+            const float level = std::clamp((h.engine - 0.08f) / 0.92f, 0.f, 1.f) * 4;
+            for (int k = 0; k < 4; ++k) {
+                out[k] = scale_rgb(BAR[k], std::clamp(level - float(k), 0.f, 1.f));
+            }
+            if (!strcmp(h.meter_name, "Fuel") && h.meter < 0.15f) {  // the fuel running low
+                out[0] = fmodf(t, 1.f) < 0.5f ? 0xFF6A00 : 0;
+            }
+        }
+        if (S.sweep >= 0) {  // a sweep of gold: 0.4 s up the strip, a soft tail
+            const float p = S.sweep * 12 - 1;
+            for (int k = 0; k < 4; ++k) {
+                out[k] = max_rgb(out[k], scale_rgb(0xFFC040, 1 - fabsf(p - float(k)) / 1.4f));
+            }
+        }
+        if (S.flash > 0) {
+            for (auto &c : out) {
+                c = max_rgb(c, scale_rgb(S.flash_rgb, S.flash));
+            }
+        }
+        const float dim = 1 - 0.6f * h.night;
+        for (auto &c : out) {
+            c = scale_rgb(c, dim);
+        }
+    }
+    if (S.sweep >= 0 && (S.sweep += dt) * 12 - 1 > 5.4f) {
+        S.sweep = S.sweeps-- > 0 ? 0 : -1;
+    }
+    S.flash = std::max(0.f, S.flash - dt * 3);
+    rb_input_lights(out);
+}
 
 // ---- the HUD -------------------------------------------------------------------------------------
 int button_x(int i, int count)
@@ -1046,6 +1121,7 @@ void game_task(void *)
                 }
             }
         }
+        update_lights(S.hud, ev, dt, now);
         if (S.mode == Mode::Play && (ev & (games::EV_HIT | games::EV_OVER))) {  // a knock: a buzz
             rb_input_haptic(true);
         } else if (S.mode == Mode::Play && (ev & (games::EV_LEVEL | games::EV_POWER | games::EV_PICKUP))) {

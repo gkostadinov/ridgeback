@@ -36,6 +36,9 @@ void rb_input_motion(rb_motion_t *out);
 // The Interaction module's two buttons (the game's pedals), when one is fitted
 // in either slot: false when none is.
 bool rb_input_buttons(bool *left, bool *right);
+// The Interaction module's four spare LEDs, the strip up its side (the bottom one first): 0xRRGGBB each (0: off),
+// shown until changed. The LEDs under its keys stay the keys'.
+void rb_input_lights(const uint32_t rgb[4]);
 // A buzz on the vibration motor (strong: a knock), unless haptics are off.
 void rb_input_haptic(bool strong);
 // A developer's command from the RPC 0x4744/49 (two bytes: op, arg), for the game's debug(); true once per

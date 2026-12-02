@@ -58,6 +58,7 @@ struct {
         false
     }, left{false}, right{false};
     std::atomic<int64_t> touch_frame{0};  // when its touch pads were last read (the scan's last frame)
+    std::atomic<uint32_t> lights[4] = {};  // the game's colours for its four spare LEDs (bottom first)
     // its LEDs shown a developer's colours (RPC 0x4744/50: which one is where), until then
     uint8_t chart[3 * MOSAICO_INTERACT_LED_COUNT] = {};
     std::atomic<int64_t> chart_until{0};
@@ -91,7 +92,8 @@ void module_task(void *)
     mosaico_interact_info_t info = {};
     bool keys = false;   // mechanical keys found on the pads: read as switches
     touch_lowlevel_handle_t frames[2] = {};  // watching the touch scan (while the pads are read by touch)
-    int lit = -1;        // what the LEDs last showed: bit 0 the left key's, bit 1 the right's, 4 a chart (-1: not yet)
+    mosaico_interact_rgb_t shown[MOSAICO_INTERACT_LED_COUNT] = {};  // what the LEDs last showed
+    bool known = false;  // (and whether they did: not since it was opened)
     const auto shut = [&] {
         for (auto &f : frames) {
             if (f) {
@@ -124,7 +126,7 @@ void module_task(void *)
                     touch_sensor_lowlevel_register(ti.channel_list[k], touch_frame, nullptr, &frames[k]);
                 }
             }
-            lit = -1;
+            known = false;
             ESP_LOGI(TAG, "Interaction module: its buttons are the pedals (%s)", info.button_mode == MOSAICO_INTERACT_BUTTON_MODE_TOUCH ? "touch pads" : "keys");
             I.module = true;
         }
@@ -146,22 +148,28 @@ void module_task(void *)
             shut();
             continue;
         }
-        const int show = now < I.chart_until.load() ? 4 : (I.left ? 1 : 0) | (I.right ? 2 : 0);
-        if (show != lit) {
-            mosaico_interact_rgb_t rgb[MOSAICO_INTERACT_LED_COUNT] = {};
-            const int n = std::min<int>(info.led_count, MOSAICO_INTERACT_LED_COUNT);
-            for (int k = 0; k < n; ++k) {
-                if (show == 4) {
-                    rgb[k] = {I.chart[3 * k], I.chart[3 * k + 1], I.chart[3 * k + 2]};
-                }
+        // the LEDs: a developer's chart, else the game's four (the strip) and each key's own while it is held
+        mosaico_interact_rgb_t rgb[MOSAICO_INTERACT_LED_COUNT] = {};
+        const int n = std::min<int>(info.led_count, MOSAICO_INTERACT_LED_COUNT);
+        const bool chart = now < I.chart_until.load();
+        for (int k = 0; k < n; ++k) {
+            if (chart) {
+                rgb[k] = {I.chart[3 * k], I.chart[3 * k + 1], I.chart[3 * k + 2]};
+            } else if (k < 4) {
+                const uint32_t c = I.lights[k].load(std::memory_order_relaxed);
+                rgb[k] = {uint8_t(c >> 16), uint8_t(c >> 8), uint8_t(c)};
             }
-            for (int k = 0; k < 2 && show != 4; ++k) {
-                if (show >> k & 1 && KEY_LED[k] < n) {
-                    rgb[KEY_LED[k]] = KEY_LIT[k];
-                }
+        }
+        const bool held[2] = {I.left, I.right};
+        for (int k = 0; k < 2 && !chart; ++k) {
+            if (held[k] && KEY_LED[k] < n) {
+                rgb[KEY_LED[k]] = KEY_LIT[k];
             }
+        }
+        if (!known || memcmp(rgb, shown, sizeof(rgb)) != 0) {
             if (mosaico_interact_led_write(board, rgb, size_t(n)) == ESP_OK) {
-                lit = show;
+                memcpy(shown, rgb, sizeof(rgb));
+                known = true;
             }
         }
         vTaskDelay(pdMS_TO_TICKS(15));
@@ -339,6 +347,13 @@ bool rb_input_buttons(bool *left, bool *right)
 {
     *left = I.left, *right = I.right;
     return I.module;
+}
+
+void rb_input_lights(const uint32_t rgb[4])
+{
+    for (int k = 0; k < 4; ++k) {
+        I.lights[k].store(rgb[k], std::memory_order_relaxed);
+    }
 }
 
 bool rb_input_dev(int *op, int *arg)

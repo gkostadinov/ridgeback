@@ -822,6 +822,8 @@ public:
         static const uint8_t VOICE[NTRUCKS] = {1, 1, 2, 3, 4};
         const int voice = vehicle_ <= 1 && tiers_[P_ENGINE] >= 2 ? 5 : VOICE[std::clamp(vehicle_, 0, NTRUCKS - 1)];
         out->engine_kind = uint8_t(voice | (tiers_[P_ENGINE] & 3) << 3);
+        const float lean = std::max(fabsf(atan2f(truck_.bx.y, truck_.by.y)), fabsf(atan2f(truck_.bz.y, truck_.by.y))) * (180 / PI);
+        out->tip = demo_ || map_open_ ? 0.f : truck_.by.y < 0.25f ? 1.f : clampf((lean - 24) / 14, 0, 1);
         out->engine_whine = truck_.winch_on && truck_.reeling ? clampf(0.35f + 0.65f * truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0.f;
         float slip = 0;
         for (const VehicleWheel &wh : truck_.wheel) {  // tyres spinning under power: grit in the hum
