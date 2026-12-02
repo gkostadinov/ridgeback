@@ -6,12 +6,14 @@ the game has the board to itself (fast internal RAM for its frame and hot code,
 both cores, frames sent straight to the panel).
 
 What it has: the whole game (four regions, jobs, challenge trails, meteorites,
-crates, cabins, five trucks, the garage, new lands), its title screen, HUD and
-menus at the panel's full 480 x 480 in Inter, the controls of Glimdock's Games
-app (tilt or two thumbs, drag to turn the view, the Interaction module's buttons
-as pedals), the engine's hum, the world's sound bed and the effects, haptics,
-and a saved expedition from Glimdock carries over. A locked 30 frames a second (the
-panel's limit); the scene draws in about 20-23 ms.
+crates, cabins, five trucks, the garage, achievements, new lands), its title
+screen, HUD and menus at the panel's full 480 x 480 in Inter, the controls of
+Glimdock's Games app (tilt or two thumbs, drag to turn the view, the Interaction
+module's buttons as pedals), the engine's hum, the world's sound bed, the music
+and the effects, haptics, and up to four drivers on one board, each with their
+own expedition (the first's is Glimdock's, so a saved expedition from it carries
+over). A locked 30 frames a second (the panel's limit); the scene draws in about
+20-23 ms.
 
 ![The title screen](store/covers/01-title.png)
 

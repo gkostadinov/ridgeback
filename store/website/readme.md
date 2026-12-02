@@ -26,6 +26,9 @@ game has the board to itself: a locked 30 frames a second.
 - **Controls.** Tilt to steer and drive, drag to turn the view (it stays put);
   or, tilt off, a thumb each side. The Interaction module's buttons are pedals.
   A Bluetooth game controller works too.
+- **Achievements.** Twenty-five to earn, kept from land to land, and the title
+  says how much of the land you have done.
+- **Drivers.** Up to four people on one board, each with their own expedition.
 - **It never ends.** Your expedition is kept; start over in a new land (every
   one is its own), with or without your garage.
 

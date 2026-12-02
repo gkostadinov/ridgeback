@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Tows priced by how far out you are from the nearest camp and how bad the
+  spot is (a bog, a slope, deep water, on its roof, night, a storm); repairs
+  by what the truck is worth. Short of Marks: pay what you have and owe the
+  rest, hand over a part, or wait for someone passing (a search party far out).
+- Round tyres that stay inside their arches, fitted to each truck; wheels
+  spinning in mud, sand or snow dig in and show it.
+- Two new truck bodies, a low desert runner with a cage (the Jackal) and an
+  old flatbed crawler (the Ox), and each truck keeps its own paint.
+- Twenty-five achievements, a records card in the logbook, and how much of the
+  land is done on the title.
+- The title: the driver, Play or Continue, and Settings (the switches and the
+  volume on a card of their own); up to four drivers, each with their own
+  expedition; and music of its own.
+
 - Steadier land: new ground close by is worked out nearest first and never
   shows as a hole; big tiles near the truck take the average of the small ones
   they split into; the far land eases in and out instead of switching off.

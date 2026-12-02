@@ -25,27 +25,29 @@
 static const char *TAG = "ridgeback";
 
 // The saved game and settings live where Glimdock's Games app keeps
-// Ridgeback's (namespace "games", game 9), so progress carries over both ways.
+// Ridgeback's (namespace "games", game 9), so the first driver's progress
+// carries over both ways; the other drivers' saves are the game's own.
 #define GAMES_NS "games"
-#define SAVE_KEY "save9"
 #define BEST_KEY "best9"
 #define VOLUME_KEY "rb_volume"  // (the game's own: Glimdock's stays its own)
-enum { SAVE_CAP = 2048 };
+#define DRIVER_KEY "rb_driver"
+static const char *const SAVE_KEYS[RB_DRIVERS] = {"save9", "rb_save2", "rb_save3", "rb_save4"};
+enum { SAVE_CAP = RB_SAVE_CAP };
 enum { ASK_HEALTHY = 1 << 0, ASK_BACK = 1 << 1, ASK_SAVE = 1 << 2, ASK_PREFS = 1 << 3 };
 
 static struct {
     TaskHandle_t main_task;
     portMUX_TYPE lock;
-    uint8_t *save;        // the blob to write next (PSRAM), and its length
-    int save_len;
-    uint8_t *loaded;      // the blob read at start
-    int loaded_len;
+    uint8_t *save;        // the blob to write next (PSRAM), its length and whose
+    int save_len, save_driver;
+    uint8_t *loaded[RB_DRIVERS];  // the blobs read at start
+    int loaded_len[RB_DRIVERS];
     rb_prefs_t prefs;     // the settings to write next
 } M = {.lock = portMUX_INITIALIZER_UNLOCKED};
 
 static void load_saved(rb_prefs_t *prefs)
 {
-    prefs->tilt = true, prefs->flip = false, prefs->sound = true, prefs->pedals = true, prefs->best = 0;  // (the volume: set by app_main before)
+    prefs->tilt = true, prefs->flip = false, prefs->sound = true, prefs->pedals = true, prefs->driver = 0, prefs->best = 0;  // (the volume: set before)
     nvs_handle_t h;
     if (nvs_open(GAMES_NS, NVS_READONLY, &h) != ESP_OK) {
         return;
@@ -66,26 +68,31 @@ static void load_saved(rb_prefs_t *prefs)
     if (nvs_get_u8(h, VOLUME_KEY, &v) == ESP_OK) {
         prefs->volume = v > 100 ? 100 : v;
     }
+    if (nvs_get_u8(h, DRIVER_KEY, &v) == ESP_OK) {
+        prefs->driver = v < RB_DRIVERS ? v : 0;
+    }
     uint32_t best;
     if (nvs_get_u32(h, BEST_KEY, &best) == ESP_OK) {
         prefs->best = best;
     }
-    size_t len = SAVE_CAP;
-    if (M.loaded && nvs_get_blob(h, SAVE_KEY, M.loaded, &len) == ESP_OK) {
-        M.loaded_len = (int)len;
+    for (int d = 0; d < RB_DRIVERS; ++d) {
+        size_t len = SAVE_CAP;
+        if (M.loaded[d] && nvs_get_blob(h, SAVE_KEYS[d], M.loaded[d], &len) == ESP_OK) {
+            M.loaded_len[d] = (int)len;
+        }
     }
     nvs_close(h);
 }
 
 // ---- the game's requests (game task): copied, then written on app_main ---------------------------
-static void want_save(const uint8_t *data, int len)
+static void want_save(int driver, const uint8_t *data, int len)
 {
-    if (len <= 0 || len > SAVE_CAP || !M.save) {
+    if (len <= 0 || len > SAVE_CAP || !M.save || driver < 0 || driver >= RB_DRIVERS) {
         return;
     }
     taskENTER_CRITICAL(&M.lock);
     memcpy(M.save, data, (size_t)len);
-    M.save_len = len;
+    M.save_len = len, M.save_driver = driver;
     taskEXIT_CRITICAL(&M.lock);
     xTaskNotify(M.main_task, ASK_SAVE, eSetBits);
 }
@@ -105,12 +112,12 @@ static void write_save(void)
 {
     static uint8_t blob[SAVE_CAP];  // (app_main's: a copy taken out of the lock)
     taskENTER_CRITICAL(&M.lock);
-    const int len = M.save_len;
+    const int len = M.save_len, driver = M.save_driver;
     memcpy(blob, M.save, (size_t)len);
     taskEXIT_CRITICAL(&M.lock);
     nvs_handle_t h;
     if (len > 0 && nvs_open(GAMES_NS, NVS_READWRITE, &h) == ESP_OK) {
-        if (nvs_set_blob(h, SAVE_KEY, blob, (size_t)len) != ESP_OK || nvs_commit(h) != ESP_OK) {
+        if (nvs_set_blob(h, SAVE_KEYS[driver], blob, (size_t)len) != ESP_OK || nvs_commit(h) != ESP_OK) {
             ESP_LOGW(TAG, "the save wasn't written");
         }
         nvs_close(h);
@@ -128,6 +135,7 @@ static void write_prefs(void)
         nvs_set_u8(h, "sound", p.sound);
         nvs_set_u8(h, "rb_pedals", p.pedals);
         nvs_set_u8(h, VOLUME_KEY, p.volume);
+        nvs_set_u8(h, DRIVER_KEY, p.driver);
         nvs_set_u32(h, BEST_KEY, p.best);
         nvs_commit(h);
         nvs_close(h);
@@ -178,17 +186,21 @@ void app_main(void)
     ESP_LOGI(TAG, "internal RAM free: %u after the speaker, %u after the network, %u after Bluetooth, %u after the panel", (unsigned)ram0,
              (unsigned)ram1, (unsigned)ram2, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     M.save = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
-    M.loaded = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
+    for (int d = 0; d < RB_DRIVERS; ++d) {
+        M.loaded[d] = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
+    }
     rb_play_config_t play = {0};
     play.prefs.volume = (uint8_t)volume;
     load_saved(&play.prefs);
     play.volume = volume;
-    play.save = M.loaded_len > 0 ? M.loaded : NULL;
-    play.save_len = M.loaded_len;
+    for (int d = 0; d < RB_DRIVERS; ++d) {
+        play.save[d] = M.loaded_len[d] > 0 ? M.loaded[d] : NULL;
+        play.save_len[d] = M.loaded_len[d];
+    }
     play.want_save = want_save;
     play.want_prefs = want_prefs;
     play.want_back = want_back;
-    ESP_LOGI(TAG, "saved game: %d bytes; best %u", M.loaded_len, (unsigned)play.prefs.best);
+    ESP_LOGI(TAG, "saved games: %d, %d, %d, %d bytes; driver %d", M.loaded_len[0], M.loaded_len[1], M.loaded_len[2], M.loaded_len[3], play.prefs.driver + 1);
     if (rb_play_start(&play) != ESP_OK) {
         ESP_LOGE(TAG, "the game didn't start; Recovery remains active");
         return;

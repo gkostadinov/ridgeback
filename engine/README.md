@@ -25,7 +25,9 @@ an engine's revs, the world's sound bed, what is under the tyres and the
 music's mood), `menu()` a card of rows, `wants()`
 which controls it takes (pedals on a two-button module, a drag to look round,
 two thumbs), `take_events()` what happened (for sounds and haptics), and
-`save()`/`load()` a blob the app keeps. The app owns the screen, input, sound
+`save()`/`load()` a blob the app keeps (`progress()`: how much is done, per
+mille; Ridgeback's blob ends with it, read by `ridgeback_progress()` without
+loading). The app owns the screen, input, sound
 and storage; the game owns its world. For the sound, an app can run a
 `games::Mixer` (`games_audio.h`) on its audio task: hand it the Hud's levels,
 cue the events' sounds, and feed the speaker what `mix()` makes.

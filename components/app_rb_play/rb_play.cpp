@@ -53,9 +53,14 @@ int CARD_R = 20;
 constexpr int CARD_X = 18, CARD_Y = 12, CARD_W = 444, CARD_H = 456, HEAD_H = 46, CLOSE_W = 150;
 constexpr int ROW_X = 36, ROW_W = 408, ROW_Y0 = 124, ROW_H = 50, ROW_GAP = 5;  // (the sixth row ends at 449)
 constexpr int NOTE_Y = 78;             // the status line, and a message in its place (clear of the view's middle)
-constexpr int PLAY_X = 150, PLAY_Y = 352, PLAY_W = 180, PLAY_H = 52;
-constexpr int TOG_Y = 300, TOG_H = 34;
-constexpr int VOL_X = 124, VOL_H = 34, VOL_TITLE_Y = 244, VOL_PAUSE_Y = 352;  // the volume row: its name, -, ten steps, + (centred)
+// the title: the driver (a tap: the drivers' card), Play, Settings (a tap: the settings' card)
+constexpr int DRV_X = 80, DRV_Y = 200, DRV_W = 320, DRV_H = 54;
+constexpr int PLAY_X = 150, PLAY_Y = 274, PLAY_W = 180, PLAY_H = 52;
+constexpr int SET_X = 165, SET_Y = 344, SET_W = 150, SET_H = 42;
+// the title's two cards: the drivers, one a row; the settings, a switch a row and the volume
+constexpr int TC_X = 40, TC_Y = 70, TC_W = 400, TC_H = 352, TC_ROW0 = TC_Y + 7 + HEAD_H + 12, TC_ROW_H = 46, TC_DRV_H = 56;
+constexpr int TOG_H = 34;
+constexpr int VOL_X = 124, VOL_H = 34, VOL_TITLE_Y = TC_ROW0 + 4 * TC_ROW_H + 18, VOL_PAUSE_Y = 352;  // the volume row: its name, -, ten steps, +
 constexpr int TOP_BAND = 130;          // with two thumbs: above, a drag looks and a tap is the action
 constexpr float LOOK_REACH = 150;      // px of drag to look right round
 constexpr float THUMB_REACH = 60;      // px of thumb travel for full steering or pedal
@@ -70,7 +75,13 @@ constexpr int MINI_CX_FRAME = 31, MINI_CY_FRAME = 179;  // Ridgeback's minimap, 
 constexpr int COMPASS_X_FRAME = 120, COMPASS_Y_FRAME = 78;  // and its compass (a tap there turns the view back behind the truck)
 
 const char *TOGGLE_NAMES[4] = {"Tilt", "Flip", "Sound", "Pedals"};
-constexpr int TOG_X0 = 12, TOG_STEP = 116;  // four switches across the title: a name, then the switch
+const char *TOGGLE_WHAT[4] = {"Steer and drive by tilting the board", "Tip the other way to drive forward", "The engine, the land and the music",
+                              "The module's buttons drive and brake"
+                             };
+// the drivers: each a name and a colour, and an expedition of their own
+const char *const DRIVER_NAMES[RB_DRIVERS] = {"Fox", "Hawk", "Bear", "Elk"};
+constexpr uint32_t DRIVER_COLOURS[RB_DRIVERS] = {RUST, 0x4F7FA8, MOSS, BRASS_D};
+enum TitleCard { TC_NONE, TC_DRIVERS, TC_SETTINGS };
 
 enum class Mode { Title, Ready, Play, Paused };
 
@@ -122,7 +133,9 @@ struct {
     uint32_t flash_rgb = 0;
     int still_frames = 0;                   // frames drawn since the scene stopped (paused)
     temperature_sensor_handle_t tsens = nullptr;  // the chip's own thermometer (for the log)
-    uint8_t save_buf[2048];
+    int title_card = TC_NONE;               // a card over the title: the drivers, or the settings
+    uint8_t *store[RB_DRIVERS] = {};        // each driver's saved expedition (PSRAM), its length, how far along (per mille; -1: not known)
+    int store_len[RB_DRIVERS] = {}, done[RB_DRIVERS] = {};
 } S;
 
 // ---- the Interaction module's lights -------------------------------------------------------------
@@ -606,13 +619,12 @@ void draw_menu(rb_overlay_t *o, const games::Menu &m, const char *notice)
     }
 }
 
-void draw_toggle(rb_overlay_t *o, int x, const char *name, bool on, bool dim = false)  // (dim: nothing to work on now)
+void draw_switch(rb_overlay_t *o, int x, int y, bool on, bool dim = false)  // (dim: nothing to work on now)
 {
     const int a = dim ? 110 : 255;
-    rb_text(o, RB_TEXT_16, x, TOG_Y + 7, 50, RB_ALIGN_RIGHT, CREAM, a, 0, 1, name);  // (a name, a short switch: a clear gap to the next)
-    rb_fill_round(o, x + 55, TOG_Y + 3, 44, TOG_H - 3, TOG_H / 2, on ? MOSS_D : LEATHER_D, dim ? 110 : 245);
-    rb_fill_round(o, x + 55, TOG_Y, 44, TOG_H - 3, TOG_H / 2, on ? MOSS : LEATHER_L, dim ? 110 : 245);
-    rb_fill_circle(o, on ? x + 55 + 44 - 15 : x + 55 + 15, TOG_Y + 15, 11, PAPER_L, a);
+    rb_fill_round(o, x, y + 3, 44, TOG_H - 3, TOG_H / 2, on ? MOSS_D : PAPER_E, dim ? 110 : 245);
+    rb_fill_round(o, x, y, 44, TOG_H - 3, TOG_H / 2, on ? MOSS : PAPER_D, dim ? 110 : 245);
+    rb_fill_circle(o, on ? x + 44 - 15 : x + 15, y + 15, 11, PAPER_L, a);
 }
 
 // The volume row at y: its name, a minus, ten rising steps (lit to the volume), a plus; dim with the sound off.
@@ -668,6 +680,28 @@ void set_volume(int v)
     }
 }
 
+// A driver's badge: a disc in their colour, their initial on it.
+void badge(rb_overlay_t *o, int cx, int cy, int r, int d)
+{
+    rb_fill_circle(o, cx + 1, cy + 3, r, BLACK, 80);
+    rb_fill_circle(o, cx, cy, r, CREAM2, 255);  // (a pale rim round it)
+    rb_fill_circle(o, cx, cy, r - 2, DRIVER_COLOURS[d], 255);
+    const char s[2] = {DRIVER_NAMES[d][0], 0};
+    rb_text(o, RB_TEXT_20, cx - r, cy - rb_text_height(RB_TEXT_20) / 2, 2 * r, RB_ALIGN_CENTER, CREAM, 255, 0, 1, s);
+}
+
+// How far a driver's expedition is, in words.
+void done_words(char *out, int n, int d)
+{
+    if (S.store_len[d] <= 0) {
+        snprintf(out, size_t(n), "No expedition yet");
+    } else if (S.done[d] < 0) {
+        snprintf(out, size_t(n), "An expedition under way");
+    } else {
+        snprintf(out, size_t(n), "%d%% of the land done", S.done[d] / 10);
+    }
+}
+
 void draw_title(rb_overlay_t *o)
 {
     rb_fill_fade(o, 0, 250, 175, 0);  // shade under the words, as Glimdock's title does
@@ -684,22 +718,68 @@ void draw_title(rb_overlay_t *o)
     rb_fill_round(o, 52, 146, 376, 40, 6, RUST, 235);  // the tagline on a rust ribbon
     rb_text(o, RB_TEXT_13, 62, 150, 356, RB_ALIGN_CENTER, CREAM, 255, 1, 2,
             "Four wild regions in a 4x4: crest the hills, find what's out there, winch on through.");
-    char s[40];
-    snprintf(s, sizeof(s), "Earned  %u Marks", unsigned(S.prefs.best));
-    const int sw = rb_text_width(RB_TEXT_16, s), sx = (PW - sw - 32) / 2;
-    icon(o, games::ICON_COIN, sx, 196, BRASS_D, BRASS, 255);
-    rb_text(o, RB_TEXT_16, sx + 32, 199, sw + 4, RB_ALIGN_LEFT, CREAM, 255, 0, 1, s);
-    const bool v[4] = {S.prefs.tilt, S.prefs.flip, S.prefs.sound, S.prefs.pedals};
-    for (int i = 0; i < 4; ++i) {
-        draw_toggle(o, TOG_X0 + i * TOG_STEP, TOGGLE_NAMES[i], v[i], i == 3 && !S.module);  // (Pedals: dim without the module)
-    }
-    draw_volume(o, VOL_TITLE_Y, false);
+    // the driver: their badge, name and how far their expedition is (a tap: the others)
+    const int d = S.prefs.driver;
+    char s[48], how[40];
+    done_words(how, sizeof(how), d);
+    rb_fill_round(o, DRV_X + 3, DRV_Y + 4, DRV_W, DRV_H, DRV_H / 2, BLACK, 90);
+    rb_fill_round(o, DRV_X, DRV_Y, DRV_W, DRV_H, DRV_H / 2, LEATHER, 240);
+    stitch(o, DRV_X + 4, DRV_Y + 4, DRV_W - 8, DRV_H - 8, LEATHER_L, DRV_H / 2 - 4);
+    badge(o, DRV_X + DRV_H / 2 + 2, DRV_Y + DRV_H / 2, 19, d);
+    snprintf(s, sizeof(s), "%s, driving", DRIVER_NAMES[d]);
+    rb_text(o, RB_TEXT_16, DRV_X + DRV_H + 12, DRV_Y + 7, DRV_W - DRV_H - 60, RB_ALIGN_LEFT, CREAM, 255, 0, 1, s);
+    rb_text(o, RB_TEXT_13, DRV_X + DRV_H + 12, DRV_Y + 28, DRV_W - DRV_H - 60, RB_ALIGN_LEFT, CREAM2, 255, 0, 1, how);
+    rb_text(o, RB_TEXT_13, DRV_X + DRV_W - 66, DRV_Y + (DRV_H - rb_text_height(RB_TEXT_13)) / 2, 50, RB_ALIGN_RIGHT, BRASS, 255, 0, 1, "Change");
     raised(o, PLAY_X, PLAY_Y, PLAY_W, PLAY_H + 4, PLAY_H / 2, RUST, RUST_D, 255, false);
-    rb_text(o, RB_TEXT_20, PLAY_X, PLAY_Y + (PLAY_H - rb_text_height(RB_TEXT_20)) / 2, PLAY_W, RB_ALIGN_CENTER, CREAM, 255, 0, 1, "Play");
+    rb_text(o, RB_TEXT_20, PLAY_X, PLAY_Y + (PLAY_H - rb_text_height(RB_TEXT_20)) / 2, PLAY_W, RB_ALIGN_CENTER, CREAM, 255, 0, 1,
+            S.store_len[d] > 0 ? "Continue" : "Play");
+    raised(o, SET_X, SET_Y, SET_W, SET_H + 4, SET_H / 2, PAPER_L, PAPER_E, 255, false);
+    icon(o, games::ICON_COG, SET_X + 16, SET_Y + (SET_H - 24) / 2, INK, INK3, 255);
+    rb_text(o, RB_TEXT_16, SET_X + 46, SET_Y + (SET_H - rb_text_height(RB_TEXT_16)) / 2, SET_W - 56, RB_ALIGN_LEFT, INK, 255, 0, 1, "Settings");
     rb_text(o, RB_TEXT_13, 50, 414, PW - 100, RB_ALIGN_CENTER, CREAM2, 255, 1, 2,
             S.prefs.tilt ? (S.prefs.pedals && S.module ? "Tilt to steer, the module's buttons drive and brake  \xC2\xB7  drag to turn the view  \xC2\xB7  tap for the menu"
                             : "Tilt to steer and drive  \xC2\xB7  drag to turn the view  \xC2\xB7  tap for the menu, the minimap for the map")
             : "Left thumb steers, right thumb drives  \xC2\xB7  drag along the top to turn the view, tap it for the menu");
+}
+
+// Over the title: the drivers, a row each (a tap: that one drives), or the settings (a switch a row, the volume).
+void draw_title_card(rb_overlay_t *o)
+{
+    rb_fill_fade(o, 0, PH, 150, 150);
+    card(o, TC_X, TC_Y, TC_W, TC_H, S.title_card == TC_DRIVERS ? "Drivers" : "Settings", S.title_card == TC_DRIVERS ? games::ICON_TRUCK : games::ICON_COG, TC_W - 80);
+    rb_text(o, RB_TEXT_16, TC_X + TC_W - 92, TC_Y + 7 + (HEAD_H - rb_text_height(RB_TEXT_16)) / 2, 70, RB_ALIGN_RIGHT, CREAM, 255, 0, 1, "Done");
+    if (S.title_card == TC_DRIVERS) {
+        for (int d = 0; d < RB_DRIVERS; ++d) {
+            const int y = TC_ROW0 + d * (TC_DRV_H + 6);
+            const bool on = d == S.prefs.driver;
+            if (on) {
+                rb_fill_round(o, TC_X + 13, y - 3, TC_W - 26, TC_DRV_H + 6, 13, BRASS, 255);
+            }
+            raised(o, TC_X + 16, y, TC_W - 32, TC_DRV_H - 4, 10, PAPER_L, PAPER_E, 255, false);
+            badge(o, TC_X + 16 + 30, y + (TC_DRV_H - 4) / 2, 18, d);
+            char how[40];
+            done_words(how, sizeof(how), d);
+            rb_text(o, RB_TEXT_16, TC_X + 16 + 60, y + 6, TC_W - 32 - 150, RB_ALIGN_LEFT, INK, 255, 0, 1, DRIVER_NAMES[d]);
+            rb_text(o, RB_TEXT_13, TC_X + 16 + 60, y + 27, TC_W - 32 - 70, RB_ALIGN_LEFT, INK2, 255, 0, 1, how);
+            if (on) {
+                rb_text(o, RB_TEXT_13, TC_X + TC_W - 110, y + 6, 80, RB_ALIGN_RIGHT, MOSS_D, 255, 0, 1, "driving");
+            }
+        }
+        return;
+    }
+    const bool v[4] = {S.prefs.tilt, S.prefs.flip, S.prefs.sound, S.prefs.pedals};
+    for (int i = 0; i < 4; ++i) {
+        const int y = TC_ROW0 + i * TC_ROW_H;
+        const bool dim = i == 3 && !S.module;  // (Pedals: dim without the module)
+        rb_text(o, RB_TEXT_16, TC_X + 24, y + 2, 120, RB_ALIGN_LEFT, INK, dim ? 140 : 255, 0, 1, TOGGLE_NAMES[i]);
+        rb_text(o, RB_TEXT_13, TC_X + 24, y + 22, TC_W - 110, RB_ALIGN_LEFT, INK2, dim ? 140 : 255, 0, 1,
+                dim ? "With the Interaction module: its buttons drive" : TOGGLE_WHAT[i]);
+        draw_switch(o, TC_X + TC_W - 72, y + 4, v[i], dim);
+        if (i < 3) {
+            rb_fill_round(o, TC_X + 20, y + TC_ROW_H - 4, TC_W - 40, 1, 0, PAPER_E, 255);
+        }
+    }
+    draw_volume(o, VOL_TITLE_Y, true);
 }
 
 void draw_paused(rb_overlay_t *o)
@@ -770,7 +850,8 @@ bool update_hud(int64_t now)
     snprintf(key, sizeof(key), "%u|%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s", unsigned(marks), int(S.mode), h.score,
              int(h.meter * 60), int(h.meter2 * 60), h.meter_color != 0xFF6A3A, h.line, int(h.toast[0] && now < S.toast_until), h.toast,
              h.button[0].on, h.button[1].on, h.button[2].on, h.button[3].on, h.button[0].label, h.button[1].label, h.button[2].label,
-             h.button[3].label, unsigned(m.seq), int(m.open), unsigned(S.prefs.best), S.prefs.tilt, S.prefs.flip, S.prefs.sound * 1000 + S.prefs.volume + S.prefs.pedals * 100000 + S.module * 1000000,
+             h.button[3].label, unsigned(m.seq), int(m.open),
+             unsigned(S.title_card * 100000 + S.prefs.driver * 10000 + (S.store_len[S.prefs.driver] > 0) * 5000 + S.done[S.prefs.driver] + 1), S.prefs.tilt, S.prefs.flip, S.prefs.sound * 1000 + S.prefs.volume + S.prefs.pedals * 100000 + S.module * 1000000,
              unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000,
              int(h.cinematic * 10) + int(h.cargo * 50) * 10000000 + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000 + int(h.night * 4) * 100000 +
              int(h.quiet) * 1000000, h.title,
@@ -784,6 +865,9 @@ bool update_hud(int64_t now)
     switch (S.mode) {
     case Mode::Title:
         draw_title(o);
+        if (S.title_card != TC_NONE) {
+            draw_title_card(o);
+        }
         break;
     case Mode::Ready:
         draw_play_hud(o, h, now);
@@ -963,9 +1047,12 @@ void start_play(bool fresh)
     }
     if (fresh) {
         S.game->reset(uint32_t(esp_timer_get_time()) ^ 0x5A5A1234u, false);
-        if (S.cfg.save && S.cfg.save_len > 0) {
-            S.game->load(S.cfg.save, S.cfg.save_len);
+        const int d = S.prefs.driver;
+        if (S.store[d] && S.store_len[d] > 0) {  // (the driver's expedition: on where they left it)
+            S.game->load(S.store[d], S.store_len[d]);
+            S.done[d] = S.game->progress();  // (a save from before progress was kept: known from here)
         }
+        S.title_card = TC_NONE;
         S.game->take_events();
     }
     S.mode = Mode::Ready;
@@ -975,10 +1062,56 @@ void start_play(bool fresh)
 
 void keep_save()
 {
-    const int n = S.game->save(S.save_buf, sizeof(S.save_buf));
-    if (n > 0 && S.cfg.want_save) {
-        S.cfg.want_save(S.save_buf, n);
-        S.cfg.save = S.save_buf, S.cfg.save_len = n;  // the next Play goes on from it
+    const int d = S.prefs.driver;
+    const int n = S.store[d] ? S.game->save(S.store[d], RB_SAVE_CAP) : 0;
+    if (n > 0) {  // the driver's next Play goes on from it, and the title says how far it is
+        S.store_len[d] = n, S.done[d] = games::ridgeback_progress(S.store[d], n);
+        if (S.cfg.want_save) {
+            S.cfg.want_save(d, S.store[d], n);
+        }
+    }
+}
+
+void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
+{
+    if (S.title_card != TC_NONE) {
+        if (!in_box(tx, ty, TC_X, TC_Y, TC_W, TC_H) || ty < TC_Y + 7 + HEAD_H) {  // (off the card, or its band: Done)
+            S.title_card = TC_NONE;
+            return;
+        }
+        if (S.title_card == TC_DRIVERS) {
+            for (int d = 0; d < RB_DRIVERS; ++d) {
+                if (in_box(tx, ty, TC_X + 10, TC_ROW0 + d * (TC_DRV_H + 6) - 3, TC_W - 20, TC_DRV_H + 6)) {
+                    S.prefs.driver = uint8_t(d);  // (their expedition: Play goes on with it)
+                    S.title_card = TC_NONE;
+                    if (S.cfg.want_prefs) {
+                        S.cfg.want_prefs(&S.prefs);
+                    }
+                    if (S.prefs.sound) {
+                        rb_audio_effect(RB_SOUND_PICKUP);
+                    }
+                }
+            }
+            return;
+        }
+        set_volume(volume_tap(tx, ty, VOL_TITLE_Y));
+        for (int i = 0; i < 4; ++i) {
+            if (in_box(tx, ty, TC_X + 10, TC_ROW0 + i * TC_ROW_H - 4, TC_W - 20, TC_ROW_H)) {
+                bool *v[4] = {&S.prefs.tilt, &S.prefs.flip, &S.prefs.sound, &S.prefs.pedals};
+                *v[i] = !*v[i];
+                if (S.cfg.want_prefs) {
+                    S.cfg.want_prefs(&S.prefs);
+                }
+            }
+        }
+        return;
+    }
+    if (in_box(tx, ty, DRV_X - 6, DRV_Y - 6, DRV_W + 12, DRV_H + 10)) {
+        S.title_card = TC_DRIVERS;
+    } else if (in_box(tx, ty, SET_X - 10, SET_Y - 6, SET_W + 20, SET_H + 14)) {
+        S.title_card = TC_SETTINGS;
+    } else if (in_box(tx, ty, PLAY_X - 10, PLAY_Y - 8, PLAY_W + 20, PLAY_H + 16)) {
+        start_play(true);
     }
 }
 
@@ -1042,6 +1175,13 @@ void game_task(void *)
                 }
             } else if ((S.mode == Mode::Title || S.mode == Mode::Paused) && (pressed & (RB_PAD_LEFT | RB_PAD_RIGHT))) {
                 set_volume(std::clamp(S.prefs.volume + ((pressed & RB_PAD_RIGHT) ? 10 : -10), 0, 100));  // the d-pad: the volume
+            } else if (S.mode == Mode::Title && S.title_card != TC_NONE && (pressed & (RB_PAD_B2 | RB_PAD_START | RB_PAD_B1))) {
+                S.title_card = TC_NONE;  // (a card over the title: closed)
+            } else if (S.mode == Mode::Title && (pressed & RB_PAD_SELECT)) {
+                S.prefs.driver = uint8_t((S.prefs.driver + 1) % RB_DRIVERS);  // the next driver
+                if (S.cfg.want_prefs) {
+                    S.cfg.want_prefs(&S.prefs);
+                }
             } else if (S.mode == Mode::Title && (pressed & (RB_PAD_START | RB_PAD_B1))) {
                 start_play(true);
             } else if (S.mode == Mode::Paused && (pressed & (RB_PAD_START | RB_PAD_B1))) {
@@ -1064,19 +1204,7 @@ void game_task(void *)
         case Mode::Title:
             S.game->step(dt, games::Input{});
             if (title_tap >= 0) {
-                set_volume(volume_tap(tx, ty, VOL_TITLE_Y));
-                for (int i = 0; i < 4; ++i) {
-                    if (in_box(tx, ty, TOG_X0 + i * TOG_STEP, TOG_Y - 8, TOG_STEP - 4, TOG_H + 16)) {
-                        bool *v[4] = {&S.prefs.tilt, &S.prefs.flip, &S.prefs.sound, &S.prefs.pedals};
-                        *v[i] = !*v[i];
-                        if (S.cfg.want_prefs) {
-                            S.cfg.want_prefs(&S.prefs);
-                        }
-                    }
-                }
-                if (in_box(tx, ty, PLAY_X - 10, PLAY_Y - 8, PLAY_W + 20, PLAY_H + 16)) {
-                    start_play(true);
-                }
+                on_title_tap(tx, ty);
             }
             break;
         case Mode::Ready:
@@ -1204,6 +1332,9 @@ void game_task(void *)
                 rb_audio_world(still ? 0 : S.hud.crunch, S.hud.ground, still ? 0 : S.hud.wade, still ? 0 : S.hud.reel, still ? 0 : S.hud.strain,
                                S.hud.music, S.hud.key);
             }
+        } else if (S.prefs.sound && S.mode == Mode::Title) {  // the title: its own music (every region's tunes in turn), the land soft under it
+            rb_audio_ambient(S.hud.ambient_wind * 0.4f, S.hud.ambient_rain * 0.4f, S.hud.ambient_birds * 0.5f, S.hud.ambient_crickets * 0.5f);
+            rb_audio_world(0, 0, 0, 0, 0, 6, 0);
         }
         if ((ev & games::EV_SAVE) && S.mode != Mode::Title) {
             keep_save();
@@ -1241,6 +1372,15 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
 {
     S.cfg = *config;
     S.prefs = config->prefs;
+    S.prefs.driver = std::min<uint8_t>(S.prefs.driver, RB_DRIVERS - 1);
+    for (int d = 0; d < RB_DRIVERS; ++d) {  // each driver's expedition, copied: the game saves into it as it goes
+        S.store[d] = static_cast<uint8_t *>(heap_caps_malloc(RB_SAVE_CAP, MALLOC_CAP_SPIRAM));
+        const int n = config->save[d] && S.store[d] ? std::min(config->save_len[d], int(RB_SAVE_CAP)) : 0;
+        if (n > 0) {
+            memcpy(S.store[d], config->save[d], size_t(n));
+        }
+        S.store_len[d] = n, S.done[d] = n > 0 ? games::ridgeback_progress(S.store[d], n) : 0;
+    }
     nvs_handle_t h;  // the panel's corner radius, as Glimdock keeps it
     if (nvs_open("mshell", NVS_READONLY, &h) == ESP_OK) {
         uint8_t r = uint8_t(corner_r);
