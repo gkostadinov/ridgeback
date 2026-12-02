@@ -149,8 +149,13 @@ struct TreeSlot {
 class World : public VehicleWorld, public WheelFxWorld {
 public:
     // A land from its seed. rough (0..1) grows with each new land the garage crosses to: more mud and rock on
-    // the trails, softer mud (0, the first land, as it always was).
-    void build(uint32_t seed, float rough = 0);
+    // the trails, softer mud (0, the first land, as it always was). The land already built: nothing to do (false),
+    // as all of it follows from these two (on the board, making one takes seconds).
+    bool build(uint32_t seed, float rough = 0);
+    bool built() const
+    {
+        return built_;
+    }
     float rough() const
     {
         return rough_;
@@ -402,6 +407,7 @@ private:
     uint32_t seed_ = 1;
     uint32_t salt_ = 0;
     float rough_ = 0;
+    bool built_ = false;
     Landform landforms_[MAX_LANDFORMS];
     V3 path_[64];  // a summit track being laid (make_landforms' scratch)
     int n_landforms_ = 0;

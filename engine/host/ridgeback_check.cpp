@@ -2,10 +2,13 @@
 // Ridgeback's self-check on a desktop (it never ends, so it is checked for its pilot, its menus and its saved
 // progress): the pilot drives the trails for minutes and finds places that pay; a played run opens its camp's menu,
 // takes a job, keeps the job and the Marks through save() and load() (its progress readable at the save's end), and pays
-// for paint. 30 steps a second with fixed seeds; exits non-zero when a check fails.
+// for paint; a save in a new land goes on from the title (resume) as reset() and load() have it, its land made once,
+// and the title keeps the land. 30 steps a second with fixed seeds; exits non-zero when a check fails.
 //   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
 #include <stdio.h>
 #include <string.h>
+
+#include <chrono>
 
 #include "game_ridgeback.h"
 
@@ -135,6 +138,59 @@ void scanned()
     check(n > 0 && g2->load(blob, n) && g2->save(blob, sizeof(blob)) == n, "a save keeps the truck's own colour");
 }
 
+// A save in a new land (the new expedition card's first row), gone on with from the title by resume(): the same run as
+// reset() then load() make, without the first land made on the way; back to the title, that land kept (nothing
+// made); a new driver's run on the first land again.
+void lands()
+{
+    using C = std::chrono::steady_clock;
+    auto ms = [](C::time_point t0) {
+        return std::chrono::duration<double, std::milli>(C::now() - t0).count();
+    };
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    static uint8_t first[2048], blob[2048], a[2048], b[2048];
+    const int nf = g->save(first, sizeof(first));
+    for (int i = 0; i < 30; ++i) {
+        g->step(DT, {});
+    }
+    g->debug(7, 8);  // the new expedition card (M_CONFIRM)
+    Input pick;
+    pick.choice = 0;  // a new land, same trucks
+    g->step(DT, pick);
+    for (int i = 0; i < 30; ++i) {
+        g->step(DT, {});
+    }
+    const int n = g->save(blob, sizeof(blob));
+    uint32_t land_first = 0, land_new = 0;
+    memcpy(&land_first, first + 8, 4), memcpy(&land_new, blob + 8, 4);  // (the save's land: after its magic and version)
+    check(nf > 0 && n > 0 && land_new != land_first, "the new expedition card's first row: a new land");
+    auto ga = games::make_ridgeback();
+    ga->reset(1, false);
+    const bool la = ga->load(blob, n);
+    const int na = ga->save(a, sizeof(a));
+    auto gb = games::make_ridgeback();
+    gb->reset(1, true);  // the title (the first land)
+    auto t0 = C::now();
+    const bool lb = gb->resume(1, blob, n);
+    const double resumed = ms(t0);
+    const int nb = gb->save(b, sizeof(b));
+    check(la && lb && na == nb && !memcmp(a, b, size_t(na)), "resume() from the title: the run reset() and load() make");
+    t0 = C::now();
+    gb->reset(1, true);
+    const double title = ms(t0);
+    t0 = C::now();
+    gb->resume(1, blob, n);
+    const double again = ms(t0);
+    printf("    resumed in %.1f ms (the save's land made), back to the title in %.1f ms, on again in %.1f ms\n", resumed, title, again);
+    check(title * 3 < resumed && again * 3 < resumed, "the title keeps the land last driven, and a resume there makes none");
+    gb->reset(1, false);
+    const int nn = gb->save(b, sizeof(b));
+    uint32_t land_driver = 0;
+    memcpy(&land_driver, b + 8, 4);
+    check(nn > 0 && land_driver == land_first, "a new driver's run (from that title): the first land");
+}
+
 }  // namespace
 
 int main()
@@ -143,6 +199,7 @@ int main()
     pilot();
     played();
     scanned();
+    lands();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

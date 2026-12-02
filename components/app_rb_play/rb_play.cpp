@@ -1289,11 +1289,13 @@ void start_play(bool fresh)
         rb_audio_effect(RB_SOUND_START);
     }
     if (fresh) {
-        S.game->reset(uint32_t(esp_timer_get_time()) ^ 0x5A5A1234u, false);
+        const uint32_t seed = uint32_t(esp_timer_get_time()) ^ 0x5A5A1234u;
         const int d = S.prefs.driver;
-        if (S.store[d] && S.store_len[d] > 0) {  // (the driver's expedition: on where they left it)
-            S.game->load(S.store[d], S.store_len[d]);
+        if (S.store[d] && S.store_len[d] > 0) {  // (the driver's expedition: on where they left it, its land made once)
+            S.game->resume(seed, S.store[d], S.store_len[d]);
             S.done[d] = S.game->progress();  // (a save from before progress was kept: known from here)
+        } else {
+            S.game->reset(seed, false);
         }
         S.title_card = TC_NONE;
         S.game->take_events();

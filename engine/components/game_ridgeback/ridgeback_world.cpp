@@ -339,8 +339,12 @@ void World::index_trails()
     }
 }
 
-void World::build(uint32_t seed, float rough)
+bool World::build(uint32_t seed, float rough)
 {
+    if (built_ && seed == seed_ && clampf(rough, 0, 1) == rough_) {
+        return false;  // (this land: it stands as it is, its caches too)
+    }
+    built_ = true;
     seed_ = seed;
     rough_ = clampf(rough, 0, 1);
     salt_ = seed == FIRST_LAND ? 0 : (seed * 2654435761u) >> 4 | 1;
@@ -608,6 +612,7 @@ void World::build(uint32_t seed, float rough)
         crates_[i] = {best.x, height_fn(best.x, best.z), best.z};
     }
     make_posts();
+    return true;
 }
 
 // Marker posts: along each trail line, one every ~30 m (the first 15 m in), on alternate sides 3.1 m off the middle;

@@ -250,12 +250,31 @@ public:
         cam_.focal = 150;
     }
 
+    // A new run: played, on the first land; the title's, on the land there (the one last driven: no new one made
+    // to go to the title), or the first.
     void reset(uint32_t seed, bool demo) override
     {
-        demo_ = demo, over_ = false, events_ = 0;
         (void)seed;
+        start(demo, demo);
+    }
+
+    // On from a save: the land there kept until the load makes the save's (if it is another), so it is made once.
+    bool resume(uint32_t seed, const uint8_t *d, int size) override
+    {
+        start(false, true);
+        if (load(d, size)) {
+            return true;
+        }
+        reset(seed, false);
+        return false;
+    }
+
+    void start(bool demo, bool keep_land)
+    {
+        demo_ = demo, over_ = false, events_ = 0;
         feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
-        new_expedition();
+        const bool keep = keep_land && world_.built();
+        new_expedition(keep ? world_.seed() : FIRST_LAND, keep ? world_.rough() : 0);
         if (demo) {  // the title screen: a kitted truck exploring at a gentle pace
             tiers_[P_TYRES] = tiers_[P_SUSPENSION] = 1;
             livery_ = 0;
@@ -378,8 +397,7 @@ public:
         }
         salvaged_ = salvaged, tow_ = -1, tow_free_ = false;  // (a tow under way when it was kept: the wreck back where it lay)
         feats_ = feats, night_m_ = std::max(0.f, night_m), hooks_ = hooks, flips_ = flips, tows_ = tows, feat_wait_ = 3;
-        if (seed != world_.seed() || land_rough() != world_.rough()) {
-            world_.build(seed, land_rough());
+        if (world_.build(seed, land_rough())) {  // (another land than the one there)
             scenery_.build(world_);
             index_lines();
         }
@@ -1398,12 +1416,13 @@ private:
     Rng rng_{5};
 
     // ---- set-up ------------------------------------------------------------------------------------
-    // A new expedition: the first land (or a new one, by its seed), everything from the start.
-    void new_expedition(uint32_t land = FIRST_LAND)
+    // A new expedition: the first land (or another, by its seed and roughness), everything from the start.
+    void new_expedition(uint32_t land = FIRST_LAND, float rough = 0)
     {
         lands_ = 0;
-        world_.build(land);
-        scenery_.build(world_);
+        if (world_.build(land, rough)) {  // (the land there already: its scenery stands too)
+            scenery_.build(world_);
+        }
         index_lines();
         marks_ = 150, lifetime_ = 0, rep_ = 0, livery_ = 0, owned_ = 1, cans_ = 1, jobs_done_ = 0;
         memcpy(paint_, FACTORY_PAINT, NTRUCKS);
@@ -1463,8 +1482,9 @@ private:
         lands_ = std::min(lands_ + 1, 200);
         // (the count mixed in too: two new lands in a row with no job or distance between would cancel back to the first)
         const uint32_t land = world_.seed() ^ (uint32_t(jobs_done_ + 7) * 2654435761u) ^ uint32_t(distance_) ^ (uint32_t(lands_) * 0x9E3779B9u);
-        world_.build(land, land_rough());
-        scenery_.build(world_);
+        if (world_.build(land, land_rough())) {
+            scenery_.build(world_);
+        }
         index_lines();
         found_ = 0;
         memset(explored_, 0, sizeof(explored_));
