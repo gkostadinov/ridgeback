@@ -896,11 +896,15 @@ void Scenery::draw_cell(uint16_t *fb, const Camera &cam, World &w, const View &v
         tri(0);
         tri(1);
     } else {
-        const float wl = c.water;
+        // (the surface slopes along the river, from its level at this cell's one edge to the other's: no steps)
+        const float w0 = w.river_top(reg, x0), w1 = w.river_top(reg, x0 + CELL);
+        auto wl = [&](float x) {
+            return w0 + (w1 - w0) * (x - x0) * (1 / CELL);
+        };
         for (int pass = 0; pass < 2; ++pass) {
             for (int k = 0; k < 2; ++k) {
-                const float cy = (tris[k][0].y + tris[k][1].y + tris[k][2].y) * (1.f / 3);
-                if ((pass == 0) == (cy < wl)) {
+                const V3 ctr = (tris[k][0] + tris[k][1] + tris[k][2]) * (1.f / 3);
+                if ((pass == 0) == (ctr.y < wl(ctr.x))) {
                     tri(k);
                 }
             }
@@ -908,7 +912,7 @@ void Scenery::draw_cell(uint16_t *fb, const Camera &cam, World &w, const View &v
                 break;
             }
             if (reg != SNOW) {  // water over what is under it, glints running downstream
-                V3 q[4] = {{x0, wl, z0}, {x0 + CELL, wl, z0}, {x0 + CELL, wl, z0 + CELL}, {x0, wl, z0 + CELL}};
+                V3 q[4] = {{x0, w0, z0}, {x0 + CELL, w1, z0}, {x0 + CELL, w1, z0 + CELL}, {x0, w0, z0 + CELL}};
                 for (V3 &p : q) {
                     p.y += 0.035f * sinf(v.time * 1.6f + p.x * 0.9f + p.z * 0.5f);
                 }
@@ -916,17 +920,19 @@ void Scenery::draw_cell(uint16_t *fb, const Camera &cam, World &w, const View &v
                 cam.tint_world(fb, q, 4, to565(mixc(wc, c3(l.haze), l.fog(dist) * 0.7f)), 21);
                 const float u = fmodf(hash2(i, j, 71) + v.time * 0.35f, 1.f);
                 if (sinf(v.time * 2.3f + hash2(i, j, 76) * 20) > 0.2f) {
-                    const V3 gp{x0 + CELL * u, wl + 0.03f, z0 + CELL * hash2(i, j, 72)};
-                    cam.edge_world(fb, gp, gp + V3{0.22f, 0, 0}, to565(mixc(c3(0xF4FAFF), c3(l.haze), l.fog(dist))));
+                    const float gx = x0 + CELL * u;
+                    const V3 gp{gx, wl(gx) + 0.03f, z0 + CELL * hash2(i, j, 72)};
+                    cam.edge_world(fb, gp, {gx + 0.22f, wl(gx + 0.22f) + 0.03f, gp.z}, to565(mixc(c3(0xF4FAFF), c3(l.haze), l.fog(dist))));
                 }
             } else {  // ice: pale, cracked
-                const V3 q[4] = {{x0, wl, z0}, {x0 + CELL, wl, z0}, {x0 + CELL, wl, z0 + CELL}, {x0, wl, z0 + CELL}};
+                const V3 q[4] = {{x0, w0, z0}, {x0 + CELL, w1, z0}, {x0 + CELL, w1, z0 + CELL}, {x0, w0, z0 + CELL}};
                 cam.tint_world(fb, q, 4, l.px(palette(SNOW).water, {0, 1, 0}, q[0], cam.pos, 0.8f), 27);
                 if (hash2(i, j, 73) > 0.55f) {
-                    const V3 a{x0 + CELL * hash2(i, j, 74), wl + 0.01f, z0 + CELL * hash2(i, j, 75)};
+                    const float ax = x0 + CELL * hash2(i, j, 74), az = z0 + CELL * hash2(i, j, 75);
+                    const V3 a{ax, wl(ax) + 0.01f, az};
                     const uint16_t cc = to565(mixc(c3(0xFFFFFF), c3(l.haze), l.fog(dist)));
-                    cam.edge_world(fb, a, a + V3{0.7f, 0, 0.4f}, cc);
-                    cam.edge_world(fb, a, a + V3{-0.3f, 0, 0.6f}, cc);
+                    cam.edge_world(fb, a, {ax + 0.7f, wl(ax + 0.7f) + 0.01f, az + 0.4f}, cc);
+                    cam.edge_world(fb, a, {ax - 0.3f, wl(ax - 0.3f) + 0.01f, az + 0.6f}, cc);
                 }
             }
         }

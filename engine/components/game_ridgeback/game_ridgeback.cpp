@@ -835,7 +835,7 @@ public:
         if (!demo_) {
             const int reg = region_at(truck_.p.z);
             const float night = dusk(), height = clampf((truck_.p.y - 6) / 30, 0, 1);
-            out->ambient_wind = clampf(0.36f + 0.35f * height + 0.6f * weather_.dust + 0.45f * weather_.snow + 0.3f * weather_.rain + 0.55f * weather_.storm * (0.6f + 0.6f * gust_), 0, 1);
+            out->ambient_wind = clampf(0.36f + 0.35f * height + 0.6f * weather_.dust + 0.15f * weather_.snow + 0.3f * weather_.rain + 0.55f * weather_.storm * (0.6f + 0.6f * gust_), 0, 1);
             out->ambient_rain = weather_.rain;
             out->ambient_birds = (reg == PINE || reg == AUTUMN) && night < 0.3f && weather_.rain < 0.3f ? 0.7f : 0.f;
             out->ambient_crickets = night > 0.6f && reg != SNOW && weather_.rain < 0.3f ? 0.6f : 0.f;

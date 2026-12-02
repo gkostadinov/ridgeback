@@ -458,6 +458,7 @@ void World::build(uint32_t seed, float rough)
     make_landforms();
     make_joints();
     make_breaks();  // (from their own stream, after the trails and landforms they keep clear of)
+    make_ledges();  // (the same, clear of the breaks too)
     hf.init(CELL, [](void *ctx, float x, float z) {
         return static_cast<const World *>(ctx)->height_fn(x, z);
     }, this);
@@ -492,6 +493,28 @@ void World::build(uint32_t seed, float rough)
                 lv = std::min(lv, height_fn(x, zr + off) - 0.25f);
             }
             river_lv_[reg][k] = lv;
+        }
+        // Then eased along its course, so its surface slopes gently instead of zigzagging wherever a bank dips:
+        // averaged twice over 4 m each way, then over 2 m four times, never more than 0.2 m over where it was (which
+        // was 0.25 m under the banks: still in its channel, and about as much of it under water as before).
+        float *lv = river_lv_[reg], raw[RIVER_N], a[RIVER_N];
+        std::copy(lv, lv + RIVER_N, raw);
+        auto ease = [&](int r) {
+            for (int k = 0; k < RIVER_N; ++k) {
+                float s = 0;
+                for (int m = k - r; m <= k + r; ++m) {
+                    s += lv[std::clamp(m, 0, RIVER_N - 1)];
+                }
+                a[k] = s / float(2 * r + 1);
+            }
+            for (int k = 0; k < RIVER_N; ++k) {
+                lv[k] = std::min(a[k], raw[k] + 0.2f);
+            }
+        };
+        for (int r : {
+                    2, 2, 1, 1, 1, 1
+                }) {
+            ease(r);
         }
     }
     make_challenges(r);
@@ -804,6 +827,58 @@ void World::make_crawls(Rng &r)
         c.flag[c.n++] = {B.x, height_fn(B.x, B.z), B.z};
         ++n_challenges_;
     }
+    // Each region's second and third trails: their ledge's boulders, fallen from the wall above (the way past them by
+    // the edge), and a boulder field over the third's two rockiest legs. Smaller and fewer on an easy trail.
+    for (int ci = 0; ci < n_challenges_; ++ci) {
+        const Challenge &c = challenges_[ci];
+        const int k = c.name < 12 ? c.name % 3 : -1;
+        const float big = c.level <= 1 ? 0.55f : c.level == 2 ? 0.8f : 1.f;
+        if (k == 1) {
+            for (int l = 0; l < n_ledges_; ++l) {
+                const Ledge &L = ledges_[l];
+                if (L.region != c.region) {
+                    continue;
+                }
+                for (float s = 9; s < L.len - 6; s += r.range(8, 12)) {  // (all on its inner half: the lane by the edge kept)
+                    switch (int(r.below(3))) {
+                    case 0:  // a boulder against the wall: round it by the edge
+                        add(L.at(s, Ledge::HALF - 0.5f * big), 1.1f * big, 0.9f * big, 0.15f);
+                        break;
+                    case 1:  // a scatter by the wall, the odd one to straddle in the middle
+                        for (int n = 0; n < 2; ++n) {
+                            add(L.at(s + r.range(-1.5f, 1.5f), n ? r.range(1.6f, Ledge::HALF - 0.6f) : r.range(0.6f, 1.4f)), r.range(0.35f, 0.55f) * big, r.range(0.25f, 0.4f) * big, 0.08f);
+                        }
+                        break;
+                    default:  // a step of rock across its inner half: over it, or round it by the edge
+                        add(L.at(s, 1.9f), 1.2f * big, 0.35f * big, 0.1f);
+                    }
+                }
+            }
+        } else if (k == 2 && c.n >= 3) {
+            int legs[2] = {-1, -1};
+            float rough[2] = {-1, -1};
+            for (int f = 1; f < c.n; ++f) {
+                const float m = rockiness((c.flag[f - 1].x + c.flag[f].x) / 2, (c.flag[f - 1].z + c.flag[f].z) / 2);
+                if (m > rough[0]) {
+                    legs[1] = legs[0], rough[1] = rough[0], legs[0] = f, rough[0] = m;
+                } else if (m > rough[1]) {
+                    legs[1] = f, rough[1] = m;
+                }
+            }
+            for (int leg : legs) {
+                if (leg < 0) {
+                    continue;
+                }
+                const V3 a = c.flag[leg - 1], b = c.flag[leg];
+                const float lg = std::max(1.f, length(V3{b.x - a.x, 0, b.z - a.z}));
+                const V3 dir{(b.x - a.x) / lg, 0, (b.z - a.z) / lg}, side{-dir.z, 0, dir.x};
+                for (int n = 0; n < 6; ++n) {  // (clear of its flags: those are driven through)
+                    const V3 m = V3{a.x, 0, a.z} + dir * (lg * r.range(0.2f, 0.8f)) + side * (r.range(0.6f, 2.6f) * (n % 2 ? 1.f : -1.f));
+                    add(m, r.range(0.45f, 0.8f) * big, r.range(0.35f, 0.6f) * big * (1 + 0.08f * float(c.region)), 0.1f);
+                }
+            }
+        }
+    }
     std::sort(crawl_rocks_, crawl_rocks_ + n_crawl_rocks_, [](const CrawlRock & a, const CrawlRock & b) {
         return a.key < b.key;
     });
@@ -835,6 +910,252 @@ float World::crawl_distance(float x, float z) const
         best = std::min(best, sq(x - a.x - dx * t) + sq(z - a.z - dz * t));
     }
     return sqrtf(best);
+}
+
+// ---- ledges --------------------------------------------------------------------------------------
+V3 Ledge::at(float along, float across, V3 *way) const
+{
+    int i = 0;
+    while (i + 2 < n && s[i + 1] < along) {
+        ++i;
+    }
+    const V3 a = p[i], b = p[i + 1];
+    const float l = std::max(0.01f, s[i + 1] - s[i]), t = (along - s[i]) / l;
+    const V3 dir{(b.x - a.x) / l, 0, (b.z - a.z) / l};
+    const float sg = -dir.z * up[i].x + dir.x * up[i].z > 0 ? 1.f : -1.f;  // (the side of its way uphill lies)
+    if (way) {
+        *way = dir;
+    }
+    return {a.x + (b.x - a.x) * t - dir.z * sg * across, a.y + (b.y - a.y) * clampf(t, 0, 1), a.z + (b.z - a.z) * t + dir.x * sg * across};
+}
+
+bool Ledge::nearest(float x, float z, float *along, float *across, float *level) const
+{
+    if (x < x0 || x > x1 || z < z0 || z > z1) {
+        return false;
+    }
+    float best = 1e30f;
+    for (int i = 0; i + 1 < n; ++i) {
+        const V3 a = p[i], b = p[i + 1];
+        const float dx = b.x - a.x, dz = b.z - a.z, l = sqrtf(dx * dx + dz * dz);
+        const float t = clampf(((x - a.x) * dx + (z - a.z) * dz) / (l * l), i == 0 ? -1e9f : 0.f, i + 2 == n ? 1e9f : 1.f);
+        const float qx = a.x + dx * t, qz = a.z + dz * t, d2 = sq(x - qx) + sq(z - qz);
+        if (d2 < best) {
+            best = d2;
+            const float sg = -dz * up[i].x + dx * up[i].z > 0 ? 1.f : -1.f;
+            *along = s[i] + t * l;
+            *across = ((x - qx) * -dz + (z - qz) * dx) / l * sg;
+            *level = a.y + (b.y - a.y) * clampf(t, 0, 1);
+        }
+    }
+    return true;
+}
+
+// Each region's ledge, from its own stream (the rest of the land as it was). Of up to 1200 tries on its steep flanks
+// (17 to 54 degrees across; most round its landforms, where they are): from there, round the flank both ways at the
+// level of the shelf's outer edge there, 5 m a step (back onto the level each step, at most 1.5 m across; never
+// bending more than 26 degrees a step), until the flank eases, or it comes by a road, a place, water, a break or a
+// summit, 110 m at most. A ledge 50 m or more long whose run-outs end on gentle ground (a way on and off it), within the
+// region's second trail's reach (no further out of its way than its length allows; in at the end nearer its start),
+// with a wall of 2 m or more above it and a drop of 3.5 m or more 12 m out. The highest drop (and the longest) wins.
+void World::make_ledges()
+{
+    Rng r(seed_ ^ 0x1ED6Eu);
+    n_ledges_ = 0;
+    auto flat = [](V3 a, V3 b) {
+        return sqrtf(sq(a.x - b.x) + sq(a.z - b.z));
+    };
+    auto slope = [&](V3 c, float * g) {  // uphill (unit, level) and how steep
+        const float e = 2, gx = (height_fn(c.x + e, c.z) - height_fn(c.x - e, c.z)) / (2 * e), gz = (height_fn(c.x, c.z + e) - height_fn(c.x, c.z - e)) / (2 * e);
+        *g = sqrtf(gx * gx + gz * gz);
+        return *g > 1e-4f ? V3{gx / *g, 0, gz / *g} : V3{0, 0, 1};
+    };
+    for (int reg = 0; reg < NREGIONS; ++reg) {
+        const float z0 = float(reg) * BAND;
+        int rs[16], ns = 0;  // (the second trail's places, as make_challenges picks them)
+        for (int s = 0; s < n_sites_ && ns < 16; ++s) {
+            if (sites_[s].region == reg) {
+                rs[ns++] = s;
+            }
+        }
+        if (ns < 2) {
+            continue;
+        }
+        const int from = rs[4 % ns], to = rs[8 % ns] == from ? rs[9 % ns] : rs[8 % ns];
+        const V3 pf = sites_[from].p, pt = sites_[to].p;
+        const float direct = flat(pf, pt), reach = std::max(1.9f * direct + 120, 300 + 150 * float(std::min(2, (reg + 1) / 2)));
+        int forms[MAX_LANDFORMS], nforms = 0;
+        for (int k = 0; k < n_landforms_; ++k) {
+            if (landforms_[k].region == reg) {
+                forms[nforms++] = k;
+            }
+        }
+        // room for a ledge's line there (a road's bench reaches 8.5 m from its middle; the wall and the fill stop a
+        // metre or two past the shelf)
+        auto clear = [&](V3 c, float road) {
+            float lv;
+            bool ok = fabsf(c.x) < HALF_W - 70 && c.z > z0 + 30 && c.z < z0 + BAND - 30 && trail_distance(c.x, c.z) > road && in_break(c.x, c.z, 10) < 0 && !water(c.x, c.z, &lv);
+            for (int si = 0; si < n_sites_ && ok; ++si) {
+                ok = flat(sites_[si].p, c) > 35;
+            }
+            for (int k = 0; k < n_landforms_ && ok; ++k) {
+                ok = sq(landforms_[k].x - c.x) + sq(landforms_[k].z - c.z) > 16 * 16;
+            }
+            return ok;
+        };
+        Ledge best;
+        float best_score = -1e9f;
+        int tried = 0;
+        for (int t = 0; t < 4000 && tried < 80; ++t) {
+            V3 p{r.range(-HALF_W + 100, HALF_W - 100), 0, z0 + r.range(70, BAND - 70)};
+            if (nforms > 0 && t % 4 != 3) {  // (on a landform's flanks, mostly)
+                const Landform &f = landforms_[forms[t % nforms]];
+                const float ang = r.range(0, TAU), d = r.range(8, std::max(f.r, f.len) + 30);
+                p = V3{f.x + cosf(ang) * d, 0, f.z + sinf(ang) * d};
+            }
+            if (flat(pf, p) + flat(p, pt) > reach - 60) {  // (only where the trail can reach it)
+                continue;
+            }
+            float g;
+            const V3 up0 = slope(p, &g);
+            if (g < 0.3f || g > 1.4f || !clear(p, 11)) {
+                continue;
+            }
+            ++tried;
+            const V3 e0 = p - up0 * Ledge::HALF;
+            const float level = height_fn(e0.x, e0.z);
+            // round the flank each way from p: its points, the far ones first
+            V3 pts[2][Ledge::MAX_PTS / 2], ups[2][Ledge::MAX_PTS / 2];
+            int np[2] = {0, 0};
+            for (int side = 0; side < 2; ++side) {
+                V3 c = p, a = V3{-up0.z, 0, up0.x} * (side ? -1.f : 1.f);
+                while (np[side] < Ledge::MAX_PTS / 2 - 1) {
+                    V3 q = c + a * Ledge::STEP, u = slope(q, &g);
+                    if (g < 0.25f) {
+                        break;
+                    }
+                    const V3 eq = q - u * Ledge::HALF;
+                    q = q - u * clampf((height_fn(eq.x, eq.z) - level) / g, -1.5f, 1.5f);  // (back onto the level)
+                    u = slope(q, &g);
+                    const V3 an = norm(V3{q.x - c.x, 0, q.z - c.z});
+                    if (g < 0.25f || an.x * a.x + an.z * a.z < 0.9f || !clear(q, 11)) {
+                        break;
+                    }
+                    c = q, a = an;
+                    pts[side][np[side]] = q, ups[side][np[side]] = u, ++np[side];
+                }
+            }
+            Ledge L;
+            L.region = uint8_t(reg);
+            for (int k = np[1] - 1; k >= 0; --k) {
+                L.p[L.n] = pts[1][k], L.up[L.n++] = ups[1][k];
+            }
+            L.p[L.n] = p, L.up[L.n++] = up0;
+            for (int k = 0; k < np[0]; ++k) {
+                L.p[L.n] = pts[0][k], L.up[L.n++] = ups[0][k];
+            }
+            if (L.n < 11) {
+                continue;
+            }
+            if (flat(L.p[L.n - 1], pf) < flat(L.p[0], pf)) {  // (in at the end nearer the trail's start)
+                std::reverse(L.p, L.p + L.n);
+                std::reverse(L.up, L.up + L.n);
+            }
+            L.s[0] = 0;
+            for (int k = 0; k < L.n; ++k) {
+                L.p[k].y = level;
+                L.s[k] = k ? L.s[k - 1] + flat(L.p[k], L.p[k - 1]) : 0;
+            }
+            L.len = L.s[L.n - 1];
+            const float way = flat(pf, L.p[0]) + L.len + flat(L.p[L.n - 1], pt);
+            // a way on and off: straight on past each run-out's end, 4 m a step (40 m at most), to gentle ground, none of
+            // it steeper than a kitted truck takes; the run-outs graded (no more than 5 m to make up) and clear of roads
+            auto way_off = [&](float from_s, float dir, float * to_s) {
+                for (float s = from_s; fabsf(s - from_s) <= 40; s += 4 * dir) {
+                    const V3 c = L.at(s, 0);
+                    float g;
+                    slope(c, &g);
+                    if (g > 0.5f || !clear(c, -1)) {
+                        return false;
+                    }
+                    if (g < 0.3f) {
+                        *to_s = s;
+                        return true;
+                    }
+                }
+                return false;
+            };
+            const V3 ra = L.at(-Ledge::RUN, 0), rb = L.at(L.len + Ledge::RUN, 0);
+            if (way > reach || fabsf(height_fn(ra.x, ra.z) - level) > 5 || fabsf(height_fn(rb.x, rb.z) - level) > 5 || !clear(L.at(-Ledge::RUN / 2, 0), 6) ||
+                    !clear(L.at(L.len + Ledge::RUN / 2, 0), 6) || !way_off(-Ledge::RUN, -1, &L.in) || !way_off(L.len + Ledge::RUN, 1, &L.out)) {
+                continue;
+            }
+            // its wall above, its drop below; the outer edge at the shelf's level all along (a ledge, not a trench)
+            bool ok = true;
+            float wall = 0, drop = 0;
+            for (int k = 0; k < L.n && ok; ++k) {
+                const V3 c = L.p[k], u = L.up[k], o = c - u * Ledge::HALF, hi = c + u * (Ledge::HALF + 2), lo = c - u * (Ledge::HALF + 12);
+                ok = fabsf(height_fn(o.x, o.z) - level) < 1.5f;
+                wall += height_fn(hi.x, hi.z) - level, drop += level - height_fn(lo.x, lo.z);
+            }
+            wall /= float(L.n), drop /= float(L.n);
+            if (!ok || drop < 3.5f || wall < 2) {
+                continue;
+            }
+            const float m = Ledge::HALF + 16 + Ledge::RUN;
+            L.x0 = L.z0 = 1e9f, L.x1 = L.z1 = -1e9f;
+            for (int k = 0; k < L.n; ++k) {
+                L.x0 = std::min(L.x0, L.p[k].x - m), L.x1 = std::max(L.x1, L.p[k].x + m), L.z0 = std::min(L.z0, L.p[k].z - m), L.z1 = std::max(L.z1, L.p[k].z + m);
+            }
+            const float score = drop + 0.5f * std::min(wall, 6.f) + L.len / 20 - 0.01f * (way - direct) + r.range(0, 2);
+            if (score > best_score) {
+                best_score = score, best = L;
+            }
+        }
+        if (best_score > -1e8f) {
+            ledges_[n_ledges_++] = best;
+        }
+    }
+}
+
+bool World::by_ledge(float x, float z, float reach, float *along, float *across, int *which) const
+{
+    for (int i = 0; i < n_ledges_; ++i) {
+        float s, d, y;
+        if (ledges_[i].nearest(x, z, &s, &d, &y) && s > -Ledge::RUN - reach && s < ledges_[i].len + Ledge::RUN + reach && fabsf(d) < Ledge::HALF + reach) {
+            if (along) {
+                *along = s;
+            }
+            if (across) {
+                *across = d;
+            }
+            if (which) {
+                *which = i;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+// The shelf level across (at its line's level), a wall above it rising 2.8 m a metre until it meets the flank, the
+// flank below it as it falls (a hollow filled at most 1.3 m a metre down), all eased back into the flank over the
+// run-outs past its ends.
+float World::ledge_h(float x, float z, float h) const
+{
+    constexpr float WALL = 2.8f, FILL = 1.3f, REACH = 16;
+    for (int i = 0; i < n_ledges_; ++i) {
+        const Ledge &L = ledges_[i];
+        float s, d, y;
+        if (!L.nearest(x, z, &s, &d, &y) || s <= -Ledge::RUN || s >= L.len + Ledge::RUN || fabsf(d) >= Ledge::HALF + REACH) {
+            continue;
+        }
+        const float e = fabsf(d) - Ledge::HALF;
+        const float cut = e <= 0 ? y : y + clampf(h - y, -e * FILL, e * WALL);
+        const float k = smoothstep(-Ledge::RUN, 0, s) * (1 - smoothstep(L.len, L.len + Ledge::RUN, s));
+        return h + (cut - h) * k;
+    }
+    return h;
 }
 
 // ---- breaks: ravines and rock walls ------------------------------------------------------------
@@ -1290,7 +1611,10 @@ void World::make_challenges(Rng &r)
 {
     // Each trail leaves a place for another in its region by way of the
     // roughest ground near (two detours for the brutal ones): about 300, 450
-    // and 600 m by level; the longest of three tries is kept.
+    // and 600 m by level; the longest of three tries is kept. Each of a region's
+    // three has its own: the first the frozen river (in the snow), the second
+    // the region's ledge along its whole shelf, the third a boulder field
+    // (World::make_crawls lays it).
     n_challenges_ = 0;
     for (int reg = 0; reg < NREGIONS; ++reg) {
         const float z0 = float(reg) * BAND;
@@ -1306,17 +1630,30 @@ void World::make_challenges(Rng &r)
             if (to == from) {
                 to = region_sites[(k * 3 + 6) % ns];
             }
-            const int level = 1 + std::min(2, (reg + k) / 2);
+            const Ledge *region_ledge = nullptr;
+            for (int l = 0; l < n_ledges_ && k == 1; ++l) {
+                region_ledge = ledges_[l].region == reg ? &ledges_[l] : region_ledge;
+            }
+            const int level = std::max(region_ledge ? 2 : 1, 1 + std::min(2, (reg + k) / 2));  // (a ledge is never an easy trail)
             const float want = 150 + 150 * float(level);
+            const bool river = reg == SNOW && k == 0;  // (one trail on the ice, not all three: the others cross it, not follow it)
             Challenge &best = challenges_[n_challenges_];
             best.n = 0;
             float best_len = 0;
-            for (int attempt = 0; attempt < 3 && best_len < want; ++attempt) {
+            // (three tries; for the ledge's trail three more without it if none came out: never a trail short)
+            for (int attempt = 0; attempt < 3 ? best_len < want : region_ledge && best.n < 6 && attempt < 6; ++attempt) {
+                const Ledge *ledge = attempt < 3 ? region_ledge : nullptr;
                 Challenge &c = scratch_;
-                V3 way[3];
-                int nw = 0;
+                V3 way[4];
+                int nw = 0, rail = -1;
                 V3 at = sites_[from].p;
-                for (int d = 0; d < (level == 3 ? 2 : 1); ++d) {  // a detour through rock, mud or ice
+                if (ledge) {  // the ledge: to its way on, along its run-out and shelf (rail), off the far end
+                    way[nw++] = ledge->at(ledge->in, 0);
+                    rail = nw;
+                    way[nw++] = ledge->p[0];
+                    way[nw++] = ledge->at(ledge->out, 0);
+                }
+                for (int d = 0; d < (ledge ? 0 : level == 3 ? 2 : 1); ++d) {  // a detour through rock, mud or ice
                     V3 pick = at;
                     float ps = -1e9f;
                     for (int t = 0; t < 24; ++t) {
@@ -1326,7 +1663,8 @@ void World::make_challenges(Rng &r)
                         if (dist < 110 || dist > 240 || water(q.x, q.z, &lv)) {
                             continue;
                         }
-                        const float sc = rockiness(q.x, q.z) + softness(q.x, q.z) + (reg == SNOW && fabsf(q.z - river_z(reg, q.x)) < 12 ? 0.8f : 0) + r.range(0, 0.4f);
+                        const float on_ice = reg == SNOW && fabsf(q.z - river_z(reg, q.x)) < 12 ? (river ? 0.8f : -0.8f) : 0;
+                        const float sc = rockiness(q.x, q.z) + softness(q.x, q.z) + on_ice + r.range(0, 0.4f);
                         if (sc > ps) {
                             ps = sc, pick = q;
                         }
@@ -1346,11 +1684,32 @@ void World::make_challenges(Rng &r)
                 for (int step = 0; step < 48 && c.n < MAX_FLAGS; ++step) {
                     V3 goal = way[wi];
                     float gd = length(V3{goal.x - p.x, 0, goal.z - p.z});
-                    if (gd < 28 && wi + 1 < nw) {  // on to the next leg
+                    if (gd < (wi + 1 == rail ? 12 : 28) && wi + 1 < nw && wi != rail) {  // on to the next leg (right to a ledge's run-out)
                         goal = way[++wi];
                         gd = length(V3{goal.x - p.x, 0, goal.z - p.z});
                     }
-                    if (gd < 28 && c.n >= 6) {
+                    if (wi == rail) {  // at the ledge: in up its run-out, a flag every 12 m or so down the lane by its edge, off the far end
+                        auto flag = [&](float along, float across) {
+                            const V3 q = ledge->at(along, across);
+                            c.flag[c.n++] = {q.x, height_fn(q.x, q.z), q.z};
+                        };
+                        const int nf = std::max(3, int(ledge->len / 12));
+                        if (ledge->in < -Ledge::RUN - 6) {
+                            flag((ledge->in - Ledge::RUN) / 2, 0);
+                        }
+                        flag(-Ledge::RUN / 2, -0.5f);
+                        for (int f = 0; f <= nf && c.n < MAX_FLAGS - 6; ++f) {
+                            flag(ledge->len * float(f) / float(nf), -0.9f);
+                        }
+                        flag(ledge->len + Ledge::RUN / 2, -0.5f);
+                        if (ledge->out > ledge->len + Ledge::RUN + 6) {
+                            flag((ledge->out + ledge->len + Ledge::RUN) / 2, 0);
+                        }
+                        flag(ledge->out, 0);
+                        p = ledge->at(ledge->out, 0), ++wi;
+                        continue;
+                    }
+                    if (gd < 28 && c.n >= 6 && wi + 1 != rail) {  // (there; or as near as it gets)
                         arrived = wi + 1 >= nw;
                         break;
                     }
@@ -1363,67 +1722,78 @@ void World::make_challenges(Rng &r)
                     const float head = atan2f(goal.x - p.x, goal.z - p.z);
                     float score_best = -1e9f;
                     V3 pick = p;
-                    for (int a = -6; a <= 6; ++a) {
-                        const float ang = head + float(a) * 0.22f;
-                        const V3 q{p.x + sinf(ang) * L, 0, p.z + cosf(ang) * L};
-                        if (q.z < z0 + 22 || q.z > z0 + BAND - 26 || fabsf(q.x) > HALF_W - 70) {
-                            continue;
-                        }
-                        // drivable? the steepest stretch and the deepest water on the way
-                        float slope = 0, h0 = height_fn(p.x, p.z), water_hit = 0;
-                        bool ok = true;
-                        for (int t = 1; t <= 8 && ok; ++t) {
-                            const float u = float(t) / 8;
-                            const float x = p.x + (q.x - p.x) * u, z = p.z + (q.z - p.z) * u, h = height_fn(x, z);
-                            slope = std::max(slope, fabsf(h - h0) / (L / 8));
-                            h0 = h;
-                            float lv;
-                            if (water(x, z, &lv) && lv - h > 0.45f) {
-                                ok = false;
-                            } else if (water(x, z, &lv) && lv > h) {
-                                water_hit = 1;
-                            }
-                        }
-                        // (no trunk on the line between flags)
-                        for (int t = 1; t <= 6 && ok; ++t) {
-                            const float u = float(t) / 7, x = p.x + (q.x - p.x) * u, z = p.z + (q.z - p.z) * u;
-                            Tree tr;
-                            const int bi = int(floorf(x / (CELL * 3))), bj = int(floorf(z / (CELL * 3)));
-                            ok = !(tree_in(bi, bj, &tr) && tr.kind != 3 && sq(tr.base.x - x) + sq(tr.base.z - z) < 2.2f * 2.2f);
-                        }
-                        if (!ok || slope > MAX_SLOPE[level]) {
-                            continue;
-                        }
-                        const float mx = (p.x + q.x) / 2, mz = (p.z + q.z) / 2;
-                        const float hard = 0.4f + 0.3f * float(level);  // (the hard parts count for more the harder the trail)
-                        float cross = 0;  // (an easy trail keeps off bogs and off rock tilted across its way)
-                        if (level == 1) {  // (looked at every metre: never through a bog, nor over rock tilted across its way)
-                            const float sx = -(q.z - p.z) / L, sz = (q.x - p.x) / L;
-                            cross = fabsf(height_fn(mx + sx * 1.5f, mz + sz * 1.5f) - height_fn(mx - sx * 1.5f, mz - sz * 1.5f)) / 3;
-                            bool bad = false;
-                            for (int t2 = 0; t2 <= int(L) && !bad; ++t2) {
-                                const float u = float(t2) / L, ux = p.x + (q.x - p.x) * u, uz = p.z + (q.z - p.z) * u;
-                                bad = softness(ux, uz) > 0.8f || (rockiness(ux, uz) > 0.6f && fabsf(height_fn(ux + sx * 1.5f, uz + sz * 1.5f) - height_fn(ux - sx * 1.5f, uz - sz * 1.5f)) / 3 > 0.4f);
-                            }
-                            if (bad) {
+                    for (int relax = 0; relax < (ledge ? 2 : 1) && score_best < -1e8f; ++relax) {  // (to a ledge, boxed in: tilted ground too, any way round)
+                        for (int a = -6; a <= 7; ++a) {  // (and near a ledge's run-out: right to it, if it can be)
+                            if (a == 7 && !(wi + 1 == rail && gd < 30)) {
                                 continue;
                             }
-                        }
-                        float score = (hurry ? 8.f : 1.6f) * (gd - length(V3{goal.x - q.x, 0, goal.z - q.z})) / L;  // getting there
-                        score += (rockiness(mx, mz) > 0.68f ? (level == 1 && cross > 0.2f ? -2.f : 2.f) : 0) * hard;
-                        score += (softness(mx, mz) > 0.7f ? (level == 1 ? -2.f : 1.5f) : 0) * hard;
-                        score += water_hit * 2 * hard;
-                        score += (reg == SNOW && fabsf(mz - river_z(reg, mx)) < 10 ? 1.5f : 0) * hard;  // the frozen river
-                        score += level > 1 && slope > 0.25f ? (slope - 0.25f) * 6 : 0;
-                        score += trail_distance(mx, mz) > 7 ? 0.6f : -1.f;  // off the beaten track
-                        for (int f = 0; f + 1 < c.n; ++f) {                // never doubling back on itself
-                            if (length(V3{c.flag[f].x - q.x, 0, c.flag[f].z - q.z}) < L * 0.8f) {
-                                score -= 3;
+                            const float ang = head + float(a) * (relax ? 0.5f : 0.22f), seg = a == 7 ? std::max(1.f, gd) : L;
+                            const V3 q = a == 7 ? V3{goal.x, 0, goal.z} : V3{p.x + sinf(ang) * seg, 0, p.z + cosf(ang) * seg};
+                            if (q.z < z0 + 22 || q.z > z0 + BAND - 26 || fabsf(q.x) > HALF_W - 70) {
+                                continue;
                             }
-                        }
-                        score += r.range(-0.5f, 0.5f);
-                        if (score > score_best) {
-                            score_best = score, pick = q;
+                            // drivable? the steepest stretch and the deepest water on the way
+                            float slope = 0, h0 = height_fn(p.x, p.z), water_hit = 0;
+                            bool ok = true;
+                            for (int t = 1; t <= 8 && ok; ++t) {
+                                const float u = float(t) / 8;
+                                const float x = p.x + (q.x - p.x) * u, z = p.z + (q.z - p.z) * u, h = height_fn(x, z);
+                                slope = std::max(slope, fabsf(h - h0) / (seg / 8));
+                                h0 = h;
+                                float lv;
+                                if (water(x, z, &lv) && lv - h > 0.45f) {
+                                    ok = false;
+                                } else if (water(x, z, &lv) && lv > h) {
+                                    water_hit = 1;
+                                }
+                            }
+                            // (no trunk on the line between flags)
+                            for (int t = 1; t <= 6 && ok; ++t) {
+                                const float u = float(t) / 7, x = p.x + (q.x - p.x) * u, z = p.z + (q.z - p.z) * u;
+                                Tree tr;
+                                const int bi = int(floorf(x / (CELL * 3))), bj = int(floorf(z / (CELL * 3)));
+                                ok = !(tree_in(bi, bj, &tr) && tr.kind != 3 && sq(tr.base.x - x) + sq(tr.base.z - z) < 2.2f * 2.2f);
+                            }
+                            // (on the way to a ledge, nor across ground too steep to stand on, by level: never a roll, where it can be helped)
+                            static const float MAX_CROSS[4] = {0, 0.42f, 0.5f, 0.58f};
+                            for (int t = 1; t <= 4 && ok && ledge && !relax; ++t) {  // (across its wheels, every quarter)
+                                const float u = float(t) / 4, x = p.x + (q.x - p.x) * u, z = p.z + (q.z - p.z) * u, sx = -(q.z - p.z) / seg * 1.5f, sz = (q.x - p.x) / seg * 1.5f;
+                                ok = fabsf(height_fn(x + sx, z + sz) - height_fn(x - sx, z - sz)) / 3 <= MAX_CROSS[level];
+                            }
+                            if (!ok || slope > MAX_SLOPE[level]) {
+                                continue;
+                            }
+                            const float mx = (p.x + q.x) / 2, mz = (p.z + q.z) / 2;
+                            const float hard = 0.4f + 0.3f * float(level);  // (the hard parts count for more the harder the trail)
+                            float cross = 0;  // (an easy trail keeps off bogs and off rock tilted across its way)
+                            if (level == 1) {  // (looked at every metre: never through a bog, nor over rock tilted across its way)
+                                const float sx = -(q.z - p.z) / seg, sz = (q.x - p.x) / seg;
+                                cross = fabsf(height_fn(mx + sx * 1.5f, mz + sz * 1.5f) - height_fn(mx - sx * 1.5f, mz - sz * 1.5f)) / 3;
+                                bool bad = false;
+                                for (int t2 = 0; t2 <= int(seg) && !bad; ++t2) {
+                                    const float u = float(t2) / seg, ux = p.x + (q.x - p.x) * u, uz = p.z + (q.z - p.z) * u;
+                                    bad = softness(ux, uz) > 0.8f || (rockiness(ux, uz) > 0.6f && fabsf(height_fn(ux + sx * 1.5f, uz + sz * 1.5f) - height_fn(ux - sx * 1.5f, uz - sz * 1.5f)) / 3 > 0.4f);
+                                }
+                                if (bad) {
+                                    continue;
+                                }
+                            }
+                            float score = (hurry ? 8.f : 1.6f) * (gd - length(V3{goal.x - q.x, 0, goal.z - q.z})) / L;  // getting there
+                            score += (rockiness(mx, mz) > 0.68f ? (level == 1 && cross > 0.2f ? -2.f : 2.f) : 0) * hard;
+                            score += (softness(mx, mz) > 0.7f ? (level == 1 ? -2.f : 1.5f) : 0) * hard;
+                            score += water_hit * 2 * hard;
+                            score += (reg == SNOW && fabsf(mz - river_z(reg, mx)) < 10 ? (river ? 1.5f : -1.f) : 0) * hard;  // the frozen river
+                            score += level > 1 && slope > 0.25f ? (slope - 0.25f) * 6 : 0;
+                            score += trail_distance(mx, mz) > 7 ? 0.6f : -1.f;  // off the beaten track
+                            for (int f = 0; f + 1 < c.n; ++f) {                // never doubling back on itself
+                                if (length(V3{c.flag[f].x - q.x, 0, c.flag[f].z - q.z}) < L * 0.8f) {
+                                    score -= 3;
+                                }
+                            }
+                            score += r.range(-0.5f, 0.5f) + (a == 7 ? 4.f : 0.f);
+                            if (score > score_best) {
+                                score_best = score, pick = q;
+                            }
                         }
                     }
                     if (score_best < -1e8f) {
@@ -1431,6 +1801,9 @@ void World::make_challenges(Rng &r)
                     }
                     p = pick;
                     c.flag[c.n++] = {p.x, height_fn(p.x, p.z), p.z};
+                }
+                if (ledge && wi <= rail) {  // (never got to its ledge: not this one)
+                    c.n = 0;
                 }
                 float len = 0;
                 for (int f = 1; f < c.n; ++f) {
@@ -2068,6 +2441,9 @@ float World::height_fn(float x, float z) const
     if (n_breaks_ > 0) {  // ravines and rock walls across the open country
         h += break_h(x, z, d);
     }
+    if (n_ledges_ > 0) {  // a shelf along a flank
+        h = ledge_h(x, z, h);
+    }
     // the ridges between regions, crossed at a gate; mountains at the sides and ends
     for (int k = 0; k < NREGIONS - 1; ++k) {
         const float zb = BAND * float(k + 1), dzb = (z - zb) / 16;
@@ -2124,6 +2500,10 @@ Mat World::material(float x, float z, float ny, float h) const
     const float zr = river_z(reg, x);
     if (fabsf(z - zr) < 24 && h < river_level(reg, x) + 0.45f) {
         return BANK;
+    }
+    float across;
+    if (n_ledges_ > 0 && by_ledge(x, z, 0.4f, nullptr, &across) && fabsf(across) < Ledge::HALF + 0.4f) {  // a ledge's shelf: rock
+        return STONE;
     }
     const float d = trail_distance(x, z);
     if (n_breaks_ > 0 && d > 4.5f) {
@@ -2214,7 +2594,7 @@ bool World::rock_in(int i, int j, Rock *out) const
             return false;
         }
     }
-    if (fabsf(z - river_z(reg, x)) < 12) {
+    if (fabsf(z - river_z(reg, x)) < 12 || by_ledge(x, z, 3)) {
         return false;
     }
     const float r = mixf(r0, r1, hash2(i, j, 80u + salt_));
@@ -2242,7 +2622,7 @@ bool World::tree_in(int bi, int bj, Tree *out) const
     if (hash2(bi, bj, 53u + salt_) > chance) {
         return false;
     }
-    if (fabsf(z - river_z(region_at(z), x)) < 14 || in_break(x, z, 1.5f) >= 0) {  // (nor on a ravine's walls or a wall's flanks)
+    if (fabsf(z - river_z(region_at(z), x)) < 14 || in_break(x, z, 1.5f) >= 0 || by_ledge(x, z, 6)) {  // (nor on a ravine's walls, a wall's flanks or a ledge)
         return false;
     }
     for (int s = 0; s < n_sites_; ++s) {
@@ -2287,16 +2667,14 @@ const CellInfo &World::cell(int i, int j)
         c->trail = trail_distance(x0 + CELL / 2, z0 + CELL / 2, &way, &c->toff);
         c->tdx = way.x, c->tdz = way.z;
         const int reg = region_at(z0 + CELL / 2);
+        // The river (or the frozen river's ice): its surface slopes along its course, so wet where a corner lies
+        // under the surface at that corner's edge (the level kept for the middle).
         float level;
-        c->water = water(x0 + CELL / 2, z0 + CELL / 2, &level) ? level : -1e9f;
-        const float lo = std::min(std::min(p00.y, p10.y), std::min(p01.y, p11.y));
-        c->wet = c->water > -1e8f && lo < c->water;
-        if (reg == SNOW && fabsf(z0 - river_z(reg, x0)) < 26) {  // the frozen river
-            const float ice = river_level(reg, x0) - 0.1f;
-            if (lo < ice) {
-                c->wet = true;
-                c->water = ice;
-            }
+        c->water = -1e9f, c->wet = false;
+        if (water(x0 + CELL / 2, z0 + CELL / 2, &level) || (reg == SNOW && fabsf(z0 + CELL / 2 - river_z(reg, x0 + CELL / 2)) < 26)) {
+            const float t0 = river_top(reg, x0), t1 = river_top(reg, x0 + CELL);
+            c->water = (t0 + t1) * 0.5f;
+            c->wet = p00.y < t0 || p01.y < t0 || p10.y < t1 || p11.y < t1;
         }
         const V3 tris[2][3] = {{p00, p10, p11}, {p00, p11, p01}};
         for (int k = 0; k < 2; ++k) {
@@ -2450,9 +2828,9 @@ Contact World::touch(float x, float z) const
     const int ci = int(floorf(x / CELL)), cj = int(floorf(z / CELL));
     const CellInfo &info = const_cast<World *>(this)->cell(ci, cj);
     c.surface = uint8_t(info.mat[0] + NMATS * reg);
-    if (reg == SNOW && info.wet && info.water > c.h) {  // the frozen river: a flat, slippery top
-        c.h = info.water;
-        c.n = {0, 1, 0};
+    if (reg == SNOW && info.wet && river_top(reg, x) > c.h) {  // the frozen river: a slippery top, sloping gently along it
+        c.h = river_top(reg, x);
+        c.n = norm(V3{(river_top(reg, x - 0.5f) - river_top(reg, x + 0.5f)), 1, 0});
         c.ice = true;
         c.surface = uint8_t(ICE + NMATS * reg);
     }

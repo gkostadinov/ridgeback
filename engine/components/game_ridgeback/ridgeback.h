@@ -79,6 +79,27 @@ struct Crossing {
     uint8_t brk;
 };
 const char *break_name(int kind, int region);  // "a gully", "an arroyo", "a crevasse", "a rock fin"...
+// Ledges: a shelf cut round a steep flank at one level (a rock wall above it, the drop below), one a region where a
+// flank on the way allows: the region's second trail runs its length, by the edge, boulders fallen against the wall.
+struct Ledge {
+    static constexpr int MAX_PTS = 24;
+    static constexpr float STEP = 5;     // (its points' spacing, roughly)
+    static constexpr float HALF = 3.6f;  // half the shelf's width (the land's 2 m grid takes a metre or so of it into the wall)
+    static constexpr float RUN = 16;     // how far past each end it eases back into the flank
+    V3 p[MAX_PTS];   // its line round the flank (y: the shelf's level); the trail comes in at the first
+    V3 up[MAX_PTS];  // uphill across it at each (unit, level)
+    float s[MAX_PTS];  // how far along each is
+    int n = 0;
+    float len = 0;
+    float in = 0, out = 0;  // where a trail comes onto it and leaves it (along: on gentle ground past each run-out)
+    float x0 = 0, z0 = 0, x1 = 0, z1 = 0;  // its reach: the shelf, its run-outs and its faces
+    uint8_t region = 0;
+    // The point s along it (past its ends: straight on) and d across (uphill +); its way there if asked
+    V3 at(float along, float across, V3 *way = nullptr) const;
+    // The nearest point of its line to (x, z): how far along it (past its ends: along their way), across it (uphill +),
+    // and the shelf's level there. False: out of its reach.
+    bool nearest(float x, float z, float *along, float *across, float *level) const;
+};
 
 // Where a region blends into the next (near the ridge between them): a, b, k.
 struct Blend {
@@ -161,6 +182,10 @@ public:
     }
     float river_z(int region, float x) const;  // the river's line
     float river_level(int region, float x) const;  // its water (or ice), kept below the land on its banks
+    float river_top(int region, float x) const  // its surface as drawn and driven on (the ice a little lower)
+    {
+        return river_level(region, x) - (region == SNOW ? 0.1f : 0.f);
+    }
     float water_level(int region) const
     {
         return water_[region];
@@ -278,6 +303,17 @@ public:
     float break_h(float x, float z, float td, float *floor = nullptr, int *which = nullptr) const;
     // In a break, or at its foot or rim (none of the land's things stand there): the break, or -1.
     int in_break(float x, float z, float margin = 0) const;
+    int ledge_count() const
+    {
+        return n_ledges_;
+    }
+    const Ledge &ledge(int i) const
+    {
+        return ledges_[i];
+    }
+    // (x, z) by a ledge (its shelf, its run-outs and its faces, within reach more): how far along it from a and
+    // across it (uphill +), and which
+    bool by_ledge(float x, float z, float reach, float *along = nullptr, float *across = nullptr, int *which = nullptr) const;
     float break_ease(const Break &b, float along, float x, float z) const;  // its depth's share there: its ends, notches, a river
     // The way by trail from a point to every place (m, along the trails; -1 none): for a job's pay.
     void road_from(V3 a, float *to_sites) const;
@@ -400,11 +436,15 @@ private:
         int32_t key;  // its cell: j * 65536 + (i + 32768)
         float x, z, r, ry, sink;  // its middle, its size, how far its middle sits below the ground
     };
-    static constexpr int MAX_CRAWL_ROCKS = 256;
+    static constexpr int MAX_CRAWL_ROCKS = 400;  // (the crawls', the ledges' and the boulder fields')
     CrawlRock crawl_rocks_[MAX_CRAWL_ROCKS];
     int n_crawl_rocks_ = 0, n_crawls_ = 0;
     V3 crawl_a_[NREGIONS], crawl_b_[NREGIONS];  // each crawl's line: its foot, its end below the top
     void make_crawls(Rng &r);
+    Ledge ledges_[NREGIONS];
+    int n_ledges_ = 0;
+    void make_ledges();
+    float ledge_h(float x, float z, float h) const;  // the land as a ledge cuts it
     bool crawl_rock(int i, int j, Rock *out) const;
     float crawl_distance(float x, float z) const;
     static constexpr int RIVER_N = int(2 * HALF_W / 2) + 2;
