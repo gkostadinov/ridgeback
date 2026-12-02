@@ -27,6 +27,12 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   loop looks ten times a second for a touch, a button, a stick or (sensors on)
   the motion sensor; the touch that wakes it does nothing more. Driving never
   sleeps.
+- **The board's heat:** the chip's own thermometer is read every two seconds.
+  At 70 C the game eases off to 20 frames a second, at 73 C to 15, each step
+  going back once the chip is 4 C under it; the cores rest for the rest of each
+  frame, so the board settles instead of climbing on. The pause card says so,
+  and the log line every ten seconds gives the chip's temperature and the step.
+  `debug 90 N` (the dev RPC) adds N degrees to the reading, to try it.
 - **The camera (app_rb_camera):** open only while one of its cards is up: the
   title's photo card, or the paint shop's scan (the game asks with
   `Hud::scan`; the card shows the camera's view with a ring in its middle, the

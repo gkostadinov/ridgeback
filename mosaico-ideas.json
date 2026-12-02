@@ -7,8 +7,8 @@
     "boards": [],
     "tags": ["game", "off-road", "4x4", "exploration", "open world", "3D", "retro", "tilt", "Interaction module"],
     "external_links": [
-      {"label": "Source code", "url": "https://github.com/gkostadinov/ridgeback-mosaico", "platform": "github"},
-      {"label": "Report a problem", "url": "https://github.com/gkostadinov/ridgeback-mosaico/issues", "platform": "github"}
+      {"label": "Source code", "url": "https://github.com/gkostadinov/ridgeback", "platform": "github"},
+      {"label": "Report a problem", "url": "https://github.com/gkostadinov/ridgeback/issues", "platform": "github"}
     ]
   },
   "firmware": "build/ridgeback-system-update.irisfw",

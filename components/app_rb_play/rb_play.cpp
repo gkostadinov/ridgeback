@@ -84,6 +84,12 @@ const char *TOGGLE_ALONE[TOGGLES] = {"", "", "", "With the Interaction module: i
 // Asleep: the title or the pause card left alone this long goes dark (no game drawn, the panel dim), until a touch, a
 // button or (the room sensors on) someone moving near the board wakes it.
 constexpr int64_t SLEEP_US = 180000000;
+// The board's heat: the chip's own thermometer, read every two seconds. Warm, the game eases off to 20 frames a second;
+// hot, to 15; back up a step once it has cooled a few degrees below. The cores rest between frames and the board
+// settles, instead of climbing on (a long drive took it to 74 C) to where it would have to stop.
+constexpr float WARM_C = 70, HOT_C = 73, EASED_C = 4;  // (eased: how far under its mark a step goes back)
+constexpr int64_t HEAT_LOOK_US = 2000000;
+constexpr int64_t HEAT_FRAME_US[3] = {0, 50000, 66667};  // a frame's shortest time: cool, warm, hot
 // the drivers: each a name and a colour, and an expedition of their own
 const char *const DRIVER_NAMES[RB_DRIVERS] = {"Fox", "Hawk", "Bear", "Elk"};
 constexpr uint32_t DRIVER_COLOURS[RB_DRIVERS] = {RUST, 0x4F7FA8, MOSS, BRASS_D};
@@ -157,7 +163,10 @@ struct {
     float flash = 0;                        // and a flash over it, fading (its colour)
     uint32_t flash_rgb = 0;
     int still_frames = 0;                   // frames drawn since the scene stopped (paused)
-    temperature_sensor_handle_t tsens = nullptr;  // the chip's own thermometer (for the log)
+    temperature_sensor_handle_t tsens = nullptr;  // the chip's own thermometer
+    float chip_c = 0;                       // what it read last (0: not known), plus a test's degrees (debug 90)
+    int heat = 0, heat_test = 0;            // 0 cool, 1 warm, 2 hot (HEAT_FRAME_US)
+    int64_t heat_at = 0;
     int title_card = TC_NONE;               // a card over the title: the drivers, or the settings
     // a slow change asked for (seconds of making a land): its button is drawn pressed and the card says what comes
     // first, then (once that frame is out) it is made
@@ -1011,7 +1020,9 @@ void draw_paused(rb_overlay_t *o)
     rb_text(o, RB_TEXT_16, 140, 270 + (leaving ? 3 : 0) + (50 - rb_text_height(RB_TEXT_16)) / 2, 200, RB_ALIGN_CENTER, INK, 255, 0, 1, "Title screen");
     draw_volume(o, VOL_PAUSE_Y, true);
     rb_text(o, RB_TEXT_13, 60, 404, PW - 120, RB_ALIGN_CENTER, INK2, 255, 1, 2,
-            leaving ? "Saved. Going to the title screen..." : "Tilt levels to how you hold the board on resume.");
+            leaving ? "Saved. Going to the title screen..."
+            : S.heat ? "The board is warm: the game runs a little slower until it cools."
+            : "Tilt levels to how you hold the board on resume.");
 }
 
 void draw_ready(rb_overlay_t *o)
@@ -1082,7 +1093,7 @@ bool update_hud(int64_t now)
     const int cam = int(rb_camera_state()) + rb_camera_fitted() * 8 + S.scanning * 16 + S.photo_driver * 32 + S.has_photo[0] * 128 + S.has_photo[1] * 256 +
                     S.has_photo[2] * 512 + S.has_photo[3] * 1024 + S.prefs.camera * 2048;
     char key[512];  // everything shown, as text: redraw only when it differs
-    snprintf(key, sizeof(key), "%u|%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s|%d|%d", unsigned(marks), int(S.mode) + S.busy * 10, h.score,
+    snprintf(key, sizeof(key), "%u|%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s|%d|%d|%d", unsigned(marks), int(S.mode) + S.busy * 10, h.score,
              int(h.meter * 60), int(h.meter2 * 60), h.meter_color != 0xFF6A3A, h.line, int(h.toast[0] && now < S.toast_until), h.toast,
              h.button[0].on, h.button[1].on, h.button[2].on, h.button[3].on, h.button[0].label, h.button[1].label, h.button[2].label,
              h.button[3].label, unsigned(m.seq), int(m.open),
@@ -1090,7 +1101,7 @@ bool update_hud(int64_t now)
              unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000,
              int(h.cinematic * 10) + int(h.cargo * 50) * 10000000 + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000 + int(h.night * 4) * 100000 +
              int(h.quiet) * 1000000, h.title,
-             h.subtitle, S.ribbon, cam);  // (a bare view: its fade in steps, its words; what is pressed in)
+             h.subtitle, S.ribbon, cam, S.heat);  // (a bare view: its fade in steps, its words; what is pressed in)
     if (!strcmp(key, S.drawn)) {
         return false;
     }
@@ -1464,6 +1475,32 @@ void update_room(int64_t now, float dt, bool touched)
     }
 }
 
+// The board's heat: the chip read every two seconds, and how far the game eases off for it (see WARM_C).
+void update_heat(int64_t now)
+{
+    if (now < S.heat_at) {
+        return;
+    }
+    S.heat_at = now + HEAT_LOOK_US;
+    float c = 0;
+    if (!S.tsens || temperature_sensor_get_celsius(S.tsens, &c) != ESP_OK) {
+        return;
+    }
+    S.chip_c = c += float(S.heat_test);
+    int h = c >= HOT_C ? 2 : c >= WARM_C ? std::max(S.heat, 1) : S.heat;
+    if (h == 2 && c < HOT_C - EASED_C) {
+        h = 1;
+    }
+    if (h == 1 && c < WARM_C - EASED_C) {
+        h = 0;
+    }
+    if (h != S.heat) {
+        ESP_LOGI(TAG, "%s (%.0f C): %s", h > S.heat ? (h == 2 ? "hot" : "warm") : (h ? "cooler" : "cool again"), c,
+                 h ? (h == 2 ? "15 frames a second while it cools" : "20 frames a second while it cools") : "full speed");
+        S.heat = h;
+    }
+}
+
 // The panel's brightness: Glimdock's, dimmer in a dim room (the room sensors on), low asleep. A change comes in
 // steps of a few percent (a sleep or a wake at once), and only once it is worth one (no hunting round a level).
 void update_brightness(int64_t now)
@@ -1678,7 +1715,12 @@ void game_task(void *)
                 }
             }
             if (int op, arg; rb_input_dev(&op, &arg)) {
-                ESP_LOGI(TAG, "debug %d %d: %s", op, arg, S.game->debug(op, arg) ? "done" : "not known");
+                if (op == 90) {  // (a test of the heat: these degrees added to the chip's from now; 0 ends it)
+                    S.heat_test = std::clamp(arg, 0, 60), S.heat_at = 0;
+                    ESP_LOGI(TAG, "debug 90: the chip read %d C warmer", S.heat_test);
+                } else {
+                    ESP_LOGI(TAG, "debug %d %d: %s", op, arg, S.game->debug(op, arg) ? "done" : "not known");
+                }
             }
             in.camera = rb_camera_fitted();  // (the paint shop can scan a colour)
             S.game->step(dt, in);
@@ -1797,6 +1839,7 @@ void game_task(void *)
             rb_overlay_swap();
         }
         update_brightness(now);  // (before the frame goes: the panel's link is free then)
+        update_heat(now);
         if (!S.asleep || S.still_frames <= 2 || drew) {
             rb_display_present();
         }
@@ -1805,16 +1848,19 @@ void game_task(void *)
             vTaskDelay(pdMS_TO_TICKS(100));  // (asleep: ten looks a second for a touch or someone near)
         } else if (S.still_frames > 2) {
             vTaskDelay(pdMS_TO_TICKS(30));  // (still quick to a tap)
+        } else if (S.heat) {  // (warm: the rest of the frame's time, in ticks, spent resting)
+            const int64_t spare = now + HEAT_FRAME_US[S.heat] - esp_timer_get_time();
+            const int64_t ticks = (spare + portTICK_PERIOD_MS * 500) / (portTICK_PERIOD_MS * 1000);
+            if (ticks > 0) {
+                vTaskDelay(TickType_t(ticks));
+            }
         }
         ++frames;
         if (now >= log_at) {
             prof[0] = 0;
             S.game->profile(prof, sizeof(prof));
-            float chip_c = 0;
-            if (!S.tsens || temperature_sensor_get_celsius(S.tsens, &chip_c) != ESP_OK) {
-                chip_c = 0;
-            }
-            ESP_LOGI(TAG, "game: %.1f fps%s, chip %.0f C, light %d, panel %d%%, touch skips %u; %s", frames / 10.0, S.asleep ? " (asleep)" : "", chip_c,
+            ESP_LOGI(TAG, "game: %.1f fps%s, chip %.0f C%s, light %d, panel %d%%, touch skips %u; %s", frames / 10.0, S.asleep ? " (asleep)" : "", S.chip_c,
+                     S.heat == 2 ? " (hot: eased to 15 fps)" : S.heat ? " (warm: eased to 20 fps)" : "",
                      int(lroundf(S.light)), S.bright_now, unsigned(rb_input_skipped()), prof);
             frames = 0, log_at = now + 10000000;
         }

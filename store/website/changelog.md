@@ -30,6 +30,11 @@
   to be made (another driver's, a new land), the button says so at once
   ("Going to the title screen..." or "Loading Fox's expedition..."), and a tap
   made meanwhile no longer lands on the screen that comes up.
+- The game looks after the board's heat: when the chip runs warm on a long
+  drive it eases off to 20 frames a second (15 if it is hot) until it has
+  cooled, and the pause card says so.
+- The store page's links (the source code, reporting a problem) go to the
+  right place.
 
 - Steadier land: new ground close by is worked out nearest first and never
   shows as a hole; big tiles near the truck take the average of the small ones
