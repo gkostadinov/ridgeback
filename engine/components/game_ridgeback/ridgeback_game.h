@@ -1,0 +1,875 @@
+// SPDX-License-Identifier: Apache-2.0
+// Ridgeback's game (game_ridgeback.cpp says what it is): its tables and the class, which keeps the state and
+// declares the steps; the steps are in the files by what they do:
+// - game_ridgeback.cpp: the Game's calls (a run, a save, a step, a frame, the HUD), setting up a land and a truck;
+// - ridgeback_drive.cpp: light and weather, driving, what happens as it drives;
+// - ridgeback_jobs.cpp: achievements, tows, jobs;
+// - ridgeback_menus.cpp: the player's taps, the menus;
+// - ridgeback_map.cpp: the truck's look, the pilot (the title screen, tests), the minimap, compass and map.
+#pragma once
+
+#include <stdarg.h>
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "ridgeback.h"
+
+namespace games {
+namespace rb {
+
+constexpr PartInfo PARTS[NPARTS] = {
+    {"Engine", 4, {0, 400, 1100, 2600}, {"Stock 2.4 four", "Ported 2.4 four", "4.0 V6", "4.0 V6 turbo"}},  // (the pickup's: ENGINES)
+    {"Tyres", 4, {0, 300, 900, 2200}, {"All-terrain 31", "Mud-terrain 32", "Mud 33", "Competition 35"}},
+    {"Suspension", 4, {0, 350, 1000, 2400}, {"Stock", "Lift kit", "Long travel", "Remote reservoir"}},
+    {"Lockers", 4, {0, 300, 1200, 2500}, {"Open diffs", "Lockers", "Low gears", "Crawl gears"}},
+    {"Winch", 4, {0, 400, 1000, 2200}, {"Hand winch, 12 m", "9 kN, 18 m", "13 kN, 25 m", "18 kN, 34 m"}},
+    {"Snorkel", 4, {0, 250, 700, 1600}, {"Wades 0.5 m", "Wades 0.8 m", "Wades 1.0 m", "Wades 1.2 m"}},
+    {"Fuel tank", 4, {0, 200, 600, 1400}, {"50 L, 1 can", "65 L, 1 can", "80 L, 2 cans", "100 L, 2 cans"}},
+    {"Lights", 4, {0, 200, 550, 1300}, {"Headlamps", "Light bar", "Bright bar", "Spot lamps"}},
+    {"Armour", 4, {0, 300, 850, 2000}, {"None", "Skid plate", "Sliders", "Full armour"}},
+    {"Rack", 4, {0, 250, 700, 1600}, {"1 crate", "Rack, 2 crates", "3 crates", "4 crates"}},
+};
+// what each part does, and its picture (the garage's rows)
+constexpr const char *PART_FOR[NPARTS] = {
+    "Power up climbs and through deep mud", "Grip on mud, rock and snow", "Lift: clears rocks, wheels stay down",
+    "Both wheels pull; then lower gears", "Pulls the truck free from farther off", "Wades deeper water",
+    "Farther between camps; a second can", "Sees farther down the trail at night", "Rocks and knocks do less harm",
+    "Carries more crates on a job",
+};
+constexpr uint8_t PART_ICON[NPARTS] = {ICON_ENGINE, ICON_TYRE, ICON_SPRING, ICON_LOCK, ICON_HOOK, ICON_WATER, ICON_CAN, ICON_LAMP, ICON_SHIELD, ICON_CRATE};
+constexpr int REP_GATE[NREGIONS] = {0, 120, 400, 750};  // reputation that opens each region (with a deed in the one before: region_done)
+constexpr float REGION_PAY[NREGIONS] = {1, 1.3f, 1.6f, 1.95f};
+constexpr int LIVERY_PRICE = 150, SCAN_PRICE = 150;  // a colour from the shop; one taken with the camera
+constexpr const char *SURFACE_NAMES[NMATS][NREGIONS] = {
+    {"Grass", "Meadow", "Sand", "Snow"},       {"Trail", "Trail", "Trail", "Snow trail"}, {"Mud", "Mud", "Soft sand", "Deep snow"},
+    {"Rock", "Rock", "Slickrock", "Rock"},     {"Bank", "Bank", "Wash", "Bank"},          {"Ice", "Ice", "Ice", "Ice"},
+};
+
+constexpr float STEP = 1.f / 120;  // physics
+constexpr float DAY = 1440;        // seconds a day takes: a minute an hour
+constexpr int EXX = 46, EXZ = 72;  // the explored map: 20 m cells
+constexpr float EXC = 20;
+constexpr int EXPLORED_BYTES = (EXX * EXZ + 7) / 8;
+constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
+constexpr uint16_t SAVE_VERSION = 14;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed; 10: wrecks salvaged; 11: the next storm; 12: each truck's paint, achievements, progress; 13: notes for the title; 14: each truck's own colour (the camera's)
+constexpr uint16_t PROGRESS_TAG = 0x2550;  // "P%": a save's last two bytes, after its progress (per mille)
+constexpr int NOTES = 3, NOTE_LEN = 64;    // the title's message board: what is next, from the save's end
+// How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
+// truck was left or the pin (the ground there may be a hill now): it starts at its camp.
+constexpr uint16_t WORLD_GEN = 20;  // (19: the ridge crawls' rock; 20: ravines and rock walls)
+constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
+constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate (more as the passes open: slate_max)
+constexpr float NEAR_TRAIL = 150;     // m: near enough a trail for someone passing to stop (farther: a search party)
+constexpr int SEARCH_REP = 8;         // what a search party costs in the camps' trust
+constexpr int COMPASS_Y = 78;  // the compass's row (a tap on it turns the view back behind the truck)
+constexpr int MINI_R = 27, MINI_CX = 4 + MINI_R, MINI_CY = 206 - MINI_R;  // the minimap's disc (a tap on it opens the map)
+
+// The hull: points of the body that touch the ground.
+constexpr V3 HULL[] = {
+    {-0.78f, 0.06f, 2.05f}, {0.78f, 0.06f, 2.05f}, {-0.78f, 0.06f, -2.09f}, {0.78f, 0.06f, -2.09f}, {-0.78f, 0.54f, 1.9f},
+    {0.78f, 0.54f, 1.9f},   {-0.78f, 0.8f, -1.92f}, {0.78f, 0.8f, -1.92f},  {-0.68f, 1.4f, 0.5f},   {0.68f, 1.4f, 0.5f},
+    {-0.68f, 1.42f, -0.78f}, {0.68f, 1.42f, -0.78f}, {0, 0.05f, 0},         {-0.78f, 0.3f, 0},      {0.78f, 0.3f, 0},
+};
+
+// The trucks: what they are like, and how many challenge trails unlock each.
+constexpr int NTRUCKS = 5;  // (each on one of the bodies, NTRUCKS)
+struct TruckInfo {
+    const char *name, *what;
+    int trails, price;  // challenge trails that unlock it, or Marks that buy it
+    float mass, power, drive, top, steer, inertia;
+    int crates;  // carried without the rack
+    uint8_t body;
+    float tyre;   // its tyres' size, times the garage's
+    float winch;  // its winch's pull, times the garage's
+    float bias;   // its open diffs' bias (VehicleSpec::diff_bias): the Burro's limited slips pass most
+    float grip;   // its tyres' grip, times the garage's (the Burro's soft, light-loaded ones bite)
+    float low;    // its low range's pull, times the garage's (the Ox's crawler gears)
+    float com;    // its weight's height, added (m: the Burro's low, the Jackal's high on its tall tyres)
+    float tough;  // what knocks cost it, times the armour's (the Bison's heavy frame shrugs off more)
+};
+constexpr TruckInfo TRUCKS[NTRUCKS] = {
+    {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1, PICKUP, 1, 1, 0.22f, 1, 1, 0, 1},
+    {"Burro", "Short, light and low, soft tyres and limited slips: climbs well for its price, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1, 0.9f, 0.55f, 1.14f, 1.12f, -0.07f, 1},
+    {"Bison", "A big wagon: strong, steady and tough, knocks cost it less, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1, 1.15f, 0.15f, 1.02f, 1.05f, -0.06f, 0.7f},
+    {"Jackal", "A low desert runner on tall tyres, a cage over its bed: the quickest, with the clearance to roll over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, JACKAL, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f, 1},
+    {"Ox", "An old flatbed crawler on low gears and limited slips: climbs what stops others; hardy, a winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, OX, 1.08f, 1.5f, 0.65f, 1.06f, 1.3f, -0.02f, 0.9f},
+};
+
+// Each truck's engines by the garage's tier: its own, ported, a bigger one, that one with a turbo (as they sound:
+// games_audio's layouts, Ridgeback::hud's engine_kind).
+constexpr const char *ENGINES[NTRUCKS][4] = {
+    {"Stock 2.4 four", "Ported 2.4 four", "4.0 V6", "4.0 V6 turbo"},  // the Ridgeback
+    {"Stock 2.4 four", "Ported 2.4 four", "4.0 V6", "4.0 V6 turbo"},  // the Burro (the pickup's)
+    {"5.0 V8", "Ported 5.0 V8", "5.7 V8", "5.7 V8 turbo"},
+    {"2.0 turbo four", "Ported 2.0 turbo", "2.5 turbo four", "2.5, bigger turbo"},
+    {"4.2 diesel six", "Ported 4.2 diesel", "4.5 diesel six", "4.5 turbodiesel"},
+};
+
+constexpr const char *SPECIES_SHORT[NSPECIES] = {"Red deer", "Fox", "Wild boar", "Jackrabbit", "Coyote", "Mountain goat", "Snow hare"};
+
+// Each truck's paint as it comes from the dealer (the paint shop repaints the one driven).
+constexpr uint8_t FACTORY_PAINT[5] = {0, 3, 5, 1, 6};  // Ember, Olive, Slate, Crimson, Moss
+
+// Achievements: kept with the driver's progress (a new expedition keeps them), each said once as it is earned.
+enum Feat {
+    F_FIRST_FIND, F_LOGBOOK, F_MAPPER, F_PASS2, F_PASS3, F_PASS4, F_TRAIL, F_CLEAN, F_TRAILS, F_SUMMITS, F_JOBS10, F_JOBS50, F_SALVAGE,
+    F_CABIN, F_FLEET, F_KITTED, F_ALBUM, F_FAR, F_SELF, F_NIGHT, F_WINCH, F_RIGHTED, F_STAR, F_CRATES, F_RICH, NFEATS
+};
+struct FeatInfo {
+    const char *name, *what;
+    uint8_t icon;
+};
+constexpr FeatInfo FEATS[NFEATS] = {
+    {"First find", "Find a place out in the wild", ICON_PIN},
+    {"Every corner", "Find every place in a region", ICON_BOOK},
+    {"Mapmaker", "Drive over a quarter of the map", ICON_PIN},
+    {"Over the pass", "Open the way to Birch Hollow", ICON_SIGN},
+    {"Red dust", "Open the way to Red Mesa", ICON_SIGN},
+    {"Top of the world", "Open the way to Frost Pass", ICON_SIGN},
+    {"Trailblazer", "Finish a challenge trail", ICON_FLAG},
+    {"Clean run", "Finish a trail with no help at all", ICON_FLAG},
+    {"Every trail", "Finish every challenge trail", ICON_FLAG},
+    {"Summiteer", "Stand on five summits", ICON_PEAK},
+    {"Hired hand", "Finish 10 jobs", ICON_JOB},
+    {"Old hand", "Finish 50 jobs", ICON_JOB},
+    {"Salvage crew", "Haul a wreck back to a camp", ICON_HOOK},
+    {"Home again", "Put a cabin back in use", ICON_HOUSE},
+    {"The whole fleet", "Own all five trucks", ICON_TRUCK},
+    {"Fully kitted", "Fit the best of every part to a truck", ICON_COG},
+    {"Wildlife album", "Photograph every kind of animal", ICON_CAMERA},
+    {"Long haul", "Drive 100 km", ICON_TRUCK},
+    {"Self-reliant", "Drive 30 km with no tow", ICON_STAKE},
+    {"Night owl", "Drive 5 km by night", ICON_MOON},
+    {"Winch hand", "Winch the truck 10 times", ICON_HOOK},
+    {"Back on its wheels", "Right a truck that rolled", ICON_WRENCH},
+    {"Stargazer", "Find a fallen star", ICON_MOON},
+    {"Crate digger", "Find 10 crates", ICON_CRATE},
+    {"Well off", "Earn 20,000 Marks in all", ICON_COIN},
+};
+
+constexpr float WFORCE[4] = {5500, 9000, 13000, 18000};  // the garage's winches' pull, N (a truck's own winch times it)
+
+enum JobKind : uint8_t { J_NONE, J_DELIVER, J_SCOUT, J_OLD_TRIAL, J_RECOVER };  // (a trial in an old save is dropped)
+struct Job {
+    uint8_t kind = J_NONE, from = 0, to = 0, crates = 0;
+    bool fragile = false;
+    int pay = 0, rep = 0;
+    float par = 0, time = 0, value = 1;  // trial: par and the clock; deliver: what the cargo is still worth
+};
+enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM, M_DONE, M_TOW, M_RECORDS, M_FEATS, M_PAINT3 };
+
+inline float sq(float x)
+{
+    return x * x;
+}
+inline float flat_dist(V3 a, V3 b)
+{
+    return sqrtf(sq(a.x - b.x) + sq(a.z - b.z));
+}
+
+// The saved progress, written field by field.
+struct Writer {
+    uint8_t *p;
+    int cap, n = 0;
+    template <class T>
+    void put(const T &v)
+    {
+        if (n + int(sizeof(T)) <= cap) {
+            memcpy(p + n, &v, sizeof(T));
+        }
+        n += int(sizeof(T));
+    }
+    void bytes(const uint8_t *b, int len)
+    {
+        if (n + len <= cap) {
+            memcpy(p + n, b, size_t(len));
+        }
+        n += len;
+    }
+};
+struct Reader {
+    const uint8_t *p;
+    int size, n = 0;
+    bool ok = true;
+    template <class T>
+    T get()
+    {
+        T v{};
+        if (n + int(sizeof(T)) <= size) {
+            memcpy(&v, p + n, sizeof(T));
+        } else {
+            ok = false;
+        }
+        n += int(sizeof(T));
+        return v;
+    }
+    void bytes(uint8_t *b, int len)
+    {
+        if (n + len <= size) {
+            memcpy(b, p + n, size_t(len));
+        } else {
+            ok = false;
+        }
+        n += len;
+    }
+    const uint8_t *skip(int len)  // a block read in place (no copy on the stack)
+    {
+        const uint8_t *at = n + len <= size ? p + n : nullptr;
+        ok = ok && at;
+        n += len;
+        return at;
+    }
+};
+
+class Ridgeback : public Game {
+public:
+    Ridgeback();
+
+    // A new run: played, on the first land; the title's, on the land there (the one last driven: no new one made
+    // to go to the title), or the first.
+    void reset(uint32_t seed, bool demo) override
+    {
+        (void)seed;
+        start(demo, demo);
+    }
+
+    bool resume(uint32_t seed, const uint8_t *d, int size) override;
+
+    void start(bool demo, bool keep_land);
+
+    bool load(const uint8_t *d, int size) override;
+
+    void scanned(int32_t rgb) override;
+
+    int progress() const override;
+
+    void board(char out[NOTES][NOTE_LEN]) const;
+
+    int save(uint8_t *out, int cap) const override;
+
+    void step(float dt, const Input &input_in) override;
+
+    void render(uint16_t *fb) override;
+
+    void hud(Hud *out) const override;
+
+    const Menu *menu() const override
+    {
+        return &menu_;
+    }
+
+    bool debug(int op, int arg) override;
+
+    uint32_t wants() const override
+    {
+        return WANT_PEDALS | WANT_DRAG_LOOK | WANT_TWO_THUMBS | WANT_NO_SHAKE;
+    }
+
+    const char *ending() const override
+    {
+        return "Parked for the night";
+    }
+
+    void profile(char *out, int capacity) override;
+
+private:
+    World world_;
+    Scenery scenery_;
+    TruckModel model_;
+    Vehicle truck_;
+    VehicleFx wear_;
+    TruckLook look_;
+    Fx fx_;
+    Tracks tracks_;
+    Splats splats_;
+    Ripples ripples_;
+    Motes air_;
+    Camera cam_;
+    V3 eye_{0, 0, 0};
+    bool eye_set_ = false;
+    uint16_t mask_[W * H];
+    Profile prof_{{"scene", "overlay"}};
+    Profile prof_step_{{"phys", "fx", "wear", "air", "misc"}};
+    DrawStats stats_;
+    int64_t detail_[11] = {};
+    int detail_frames_ = 0, sky_frames_ = 0;
+    uint32_t frame_ = 0;
+    static constexpr bool prof_detail = true;
+    // progress
+    int marks_ = 0, lifetime_ = 0, rep_ = 0, livery_ = 0, owned_ = 1, cans_ = 1, camp_ = 0, jobs_done_ = 0;
+    int lands_ = 0;  // new lands crossed to with this garage: each rougher than the last (up to the fourth)
+    uint8_t tiers_[NPARTS] = {};           // the parts on the truck driven
+    uint8_t stash_[NTRUCKS][NPARTS] = {};  // each truck's own (tiers_ is copied back when it is parked)
+    uint64_t found_ = 0;
+    uint8_t explored_[EXPLORED_BYTES] = {};
+    float distance_ = 0;
+    int tows_ = 0;  // tows called (an achievement's: never once)
+    uint8_t paint_[NTRUCKS] = {0, 3, 5, 1, 6};  // each truck's paint (livery_ is the one driven)
+    uint32_t custom_[NTRUCKS] = {};             // and its own colour, from the camera (0xFFRRGGBB; 0: none taken)
+    bool camera_ = false, scan_ = false;         // the app has a camera; the paint shop waits for a colour from it
+    // achievements, and what some of them count (kept across expeditions)
+    uint32_t feats_ = 0, feats_due_ = 0;
+    float night_m_ = 0, feat_wait_ = 0;
+    int hooks_ = 0, flips_ = 0, feat_page_ = 0;
+    Job job_, offers_[3];
+    // the run
+    float time_ = 0, tod_ = 0.3f, fuel_ = 40, condition_ = 1;
+    bool low_ = false, lock_ = false, aired_ = false, map_open_ = false;
+    bool air_down_ = false;   // the tyres being let down (true) or pumped up: aired_ follows when tyre_air_ crosses half way
+    float tyre_air_ = 0;      // 0 pumped up .. 1 aired down (down in ~3 s, up in ~7 s with the compressor; slower on the move)
+    float bind_t_ = 0, heat_t_ = 0, wear_tip_t_ = 0;  // locked axles fighting a turn, tyres aired down at speed: how long; a tip's clock
+    bool bind_tip_ = false, heat_tip_ = false;
+    float map_zoom_ = 2, map_cx_ = 0, map_cz_ = 0, map_drag_x_ = 0, map_drag_z_ = 0;  // the map's view; where a drag began
+    bool map_dragging_ = false, map_neutral_ = false;
+    float map_x0_ = 0, map_y0_ = 0;  // the tilt as the map opened
+    int map_hints_ = 0;
+    uint16_t relief_[EXX * EXZ] = {};  // the map's cells, shaded when it opens
+    int region_ = 0, last_region_ = 0;
+    float knock_wait_ = 0, flipped_for_ = 0, explore_wait_ = 0, low_fuel_warned_ = 0, gate_wait_ = 0, deep_wait_ = 0, save_wait_ = 0;
+    int fuel_stage_ = 0;  // the fuel warnings given (1 low, 2 very low, 3 empty)
+    bool rolled_ = false, in_hit_ = false, in_thud_ = false;
+    uint16_t summits_ = 0;  // the summits reached (by landform)
+    bool pin_on_ = false;   // a place pinned on the map: the compass and the beam point at it till it is reached
+    int hint_ = 0;           // the first session's tips given so far
+    int truck_peek_ = -1;     // the truck whose row was tapped once (told of; a second tap buys or drives it)
+    int confirm_menu_ = -1, confirm_row_ = -1;  // a dear purchase waiting for its second tap, and when the first was
+    float confirm_at_ = -100, wall_ = 0;  // (wall_: seconds since start, menus and maps included)
+    V3 pin_{0, 0, 0};
+    Animal animals_[MAX_ANIMALS];
+    uint8_t species_ = 0, photos_ = 0;  // the kinds of animal seen in this land, and photographed (by Species)
+    float animal_wait_ = 2;
+    int boards_ = 2, kits_ = 1;           // traction boards (back in the truck at a base) and repair kits (bought at camps)
+    float boards_t_ = 0, stuck_t_ = 0;    // the boards under the wheels (s left); how long it has been stuck
+    float off_pedal_t_ = 0;               // how long since the pedal was last down
+    float strike_wait_[4] = {};  // until each wheel can strike again
+    int drive_dir_ = 1;          // which way the pedal last drove it (1 forward, -1 back)
+    int rattle_tip_ = 0;         // how often the rocks' warning was given (a few times, then the jolt alone)
+    float rattle_wait_ = 0, rattle_t_[4] = {};  // until the warning, and each wheel's rattle, may come again
+    bool locker_hint_ = false;   // the garage's lockers pointed out, once there are Marks for them
+    uint8_t break_told_ = 0;     // the breaks said (a bit by region and kind, this session): what one is the first time one is ahead
+    float break_wait_ = 0;
+    bool pennant_hint_ = false;  // what a red pennant means, said the first time one is in sight (none climbed to yet)
+    float pennant_wait_ = 0;     // until the next look for one
+    float pennant_seen_t_ = 0;   // how long one has stayed in sight (a second: then said)
+    Job done_{};                 // the job just finished (its card: what was done, what it paid)
+    int done_pay_ = 0, done_rep_ = 0;
+    bool done_card_ = false;     // its card waits for any other card to go
+    float reveal_t_ = 0;         // a part just fitted: the view on the truck for a moment, then the garage (reveal_menu_)
+    int reveal_menu_ = 0;
+    float reveal_yaw_ = 2.5f, reveal_pitch_ = -0.15f;  // where the view looks from: at that part, from a side clear of walls
+    int spot_ = -1;              // an animal just told of: a viewfinder's corners round it
+    float spot_t_ = 0;
+    int hit_tip_ = 0;                     // "hit hard" said (twice a session at most)
+    float power_base_ = 0;                // the engine's power as fitted (damage takes some of it)
+    static constexpr int LOCKER_PRICE = 300;  // (the garage's first lockers: PARTS)
+    static constexpr float STRIKE = 4.4f, STRIKE_K = 0.7f; // a wheel's travel closing faster than this (m/s): a strike
+    float air_t_ = 0;  // how long all four wheels have been off the ground
+    Weather weather_, weather_goal_;
+    float weather_wait_ = 60;
+    // a storm, every one to three days, as the land it is over makes it (a thunderstorm in the pines, a gale in the
+    // autumn woods, a sandstorm on the mesas, a blizzard in the snow): building for a minute, raging for two to four,
+    // clearing for one. Driven through while it rages, it pays.
+    float storm_wait_ = DAY, storm_t_ = -1, storm_len_ = 0, storm_run_ = 0, flash_wait_ = 0, thunder_in_ = -1;
+    float gust_ = 0, gust_to_ = 0, gust_wait_ = 0;  // the wind's gusts (0..1), eased
+    uint8_t ground_told_ = 0;                       // the ground's changes said (bits: soaked, drifted, snowed in)
+    float sheet_due_ = 0;                           // a sandstorm's or a blizzard's next sheet of sand or snow
+    MoteKind mote_ = MOTE_LEAF;
+    int motes_ = 0;
+    char line_[64] = "";
+    char toast_[96] = "", queued_[4][96] = {};
+    uint32_t toast_seq_ = 0;
+    int n_queued_ = 0;
+    float toast_left_ = 0;
+    Menu menu_;
+    MenuKind menu_kind_ = M_NONE;
+    int travel_[MENU_ROWS] = {}, n_travel_ = 0, found_site_ = 0, found_pay_ = 0, log_region_ = 0;
+    // challenge trails: found, done, the one under way and its next flag
+    uint16_t ch_found_ = 0, ch_done_ = 0, crates_ = 0;
+    int ch_ = -1, ch_next_ = 0;
+    bool ch_clean_ = true;  // no righting, no going back to a flag, no tow on this run
+    int sign_hint_ = -1;    // the trail sign last told about
+    int jacks_ = 2;         // rights after a roll left on this trip (the camps refill them)
+    bool pedals_used_ = false;  // the module's pedals drive: the tilt no longer does
+    bool tilt_ = true;          // steering by tilt (a tap anywhere acts), else two thumbs (only the top band acts)
+    bool pad_ = false;          // a game controller (its R1 acts)
+    const char *act(bool cap) const  // what to do to act, for the prompts
+    {
+        return pad_ ? (cap ? "Press R1" : "press R1") : tilt_ ? (cap ? "Tap" : "tap") : (cap ? "Tap up top" : "tap up top");
+    }
+    // the vistas: the far land's reach (m), grown while the frames have time to spare (with a clock), and
+    // the frame time it follows (a running average, ms)
+    static constexpr float FAR_MAX = 112, FAR_VIEW = 224, FAR_MIN = 64, FAR_SLOW_MS = 26;
+    float far_ = clock_us ? FAR_MIN : FAR_MAX, render_avg_ = 0, dt_avg_ = 1.f / 30;
+    float fog_far_ = 0;  // the far reach as the haze follows it (smoothed)
+    float far_drive_ = FAR_MIN;  // the reach outside a view (what the frames sustain while driving)
+    float far_cap_ = FAR_VIEW;   // where it got too slow (no growing past it again until the view or the place changes)
+    V3 far_cap_at_{0, 0, 0};     // (where that was)
+    float far_back_ = 12;        // how much more it may step back before it waits for the frames to show the change
+    bool far_in_view_ = false;
+    float far_seen_ = 0;  // (the log's count of its turns since the last report)
+    int far_dir_ = 0, far_turns_ = 0;
+    float vista_cam_ = 0, rest_t_ = 0, high_ = 0, drop_ = 0, high_wait_ = 0, summit_view_ = 0;  // the view camera: how far in, how long still, how high above the land round it
+    float view_yaw_ = 0, view_pan_ = 0;  // the way the land falls away most (as the view began), and its slow pan
+    float view_rim_ = 0;                 // how far out toward the edge the camera floats (a mesa's broad top: out to its rim)
+    float view_tower_ = 0;               // 1: the view is from a fire lookout's cab
+    float crest_ = 0, crest_t_ = 0, crest_wait_ = 0;  // a crest's camera (0..1), how long it lasts, until another may come
+    uint8_t seen_ago_[2] = {};  // how much of the land ahead was in sight a second and half a second ago (0..15)
+    int last_top_ = -1;         // the summit whose top's moment came last (again only once 80 m off it)
+    V3 seen_at_{1e9f, 0, 1e9f};  // where the truck was at the last look ahead
+    float insight_wait_ = 0;             // until the view says what is in sight
+    V3 marks_at_[4];                     // what it named, marked in the frame while the view lasts
+    uint8_t marks_kind_[4] = {};         // (0 a place to find, 1 a summit, 2 a camp: the pennant's colour)
+    int n_marks_ = 0;
+    float last_x_ = 0, last_y_ = 0;      // the last input (for debug's report)
+    bool last_look_ = false;
+    bool view_off_ = false;  // a tap ended the view: none again until it moves
+    float moment_t_ = 0;     // a moment's music still to play (a cabin reopened)
+    float swell_t_ = 0;  // a lesser opening's swell of the music (music 5)
+    float spin_tip_t_ = 0;   // until a stuck tip may come again (one clock for all of them)
+    int spin_tips_ = 0;      // the open-axle advice given (three at most a session)
+    int coach_tips_ = 0;     // "try low range, let the air down" given (three at most a session)
+    uint32_t steps_ = 0, toast_frame_ = 0;  // steps taken; the step the last message was shown in
+    float toast_full_ = 0;                  // how long the message showing was given (a card replays it only if barely read)
+    uint8_t hints_[NSPECIES] = {};  // "an animal ahead" said, by kind (this session)
+    float hint_wait_ = 0;           // until the next may be said
+    char view_title_[32] = "", view_sub_[48] = "";  // what the view is of (a summit's name, an overlook's)
+    int far_wait_ = 0;
+    float ch_lost_wait_ = 0;
+    int anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
+    // meteorites: falling at night, glowing where they land, winched out for Marks
+    Meteorite meteors_[MAX_METEORS] = {};
+    float meteor_wait_ = 20, streak_ = -1;
+    V3 streak_from_{0, 1, 0}, streak_to_{0, 1, 0};
+    int hooked_ = -1;  // the meteorite on the winch
+    float revs_ = 0.14f, spin_prev_ = 0, base_mass_ = 1650;
+    V3 accel_mean_{0, 0, 0};  // the body's acceleration, its running mean (a jolt is off it), and the jolt, 0..1
+    float jolt_ = 0;
+    static constexpr float JOLT_FROM = 1.2f, JOLT_SPAN = 10;  // m/s/s off the mean: from nothing to a full shake
+    int gear_ = 0;                            // the automatic box's gear (for the engine's voice)
+    float shift_t_ = 0, shift_wait_ = 0;      // a change under way, and the pause before the next
+    bool was_wading_ = false;  // the engine's revs (0..1) and the wheels' turn last step
+    uint64_t restored_ = 0;              // the cabins put back in use (by site)
+    uint64_t salvaged_ = 0;              // the wrecks hauled to a camp (by site): gone from where they lay
+    int tow_ = -1;                       // a wreck on the winch (being dragged free) or on the strap (being towed): its site
+    bool tow_free_ = false;              // dragged free: now on the strap behind the truck
+    float tow_pull_ = 0, tow_yaw_ = 0, tow_leave_at_ = -100;  // how far out of the ground it is; its heading; a tap to leave it
+    V3 tow_p_{0, 0, 0}, tow_from_{0, 0, 0};  // where it is now; where it lay
+    bool salvage_hint_ = false;
+    float tow_cam_ = 0;                  // the camera stood back and up for a tow (0..1)
+    float cargo_lost_ = 0, cargo_wait_ = 0;  // the load's worth lost since last told; until it may be told again
+    char done_prize_[48] = "";           // a salvage's find (a paint, a part), for its card
+    char done_news_[40] = "", done_news_sub_[48] = "";  // what a job opened (a pass, a cabin, supplies in), for its card
+    uint8_t done_news_icon_ = 0;
+    V3 stranded_{0, 0, 0};               // a recovery job's truck in the mud, and how it lies
+    float stranded_yaw_ = 0, stranded_pull_ = 0;
+    bool stranded_hooked_ = false, stranded_seen_ = false;
+    V3 stranded_start_{0, 0, 0};
+    float stranded_firm_ = 0, stranded_warn_ = 0, stranded_leave_ = 0;  // on firm ground for, a "won't budge" wait, driving off
+    uint8_t supplies_[MAX_SITES] = {};  // the loads each cabin has had
+    // the controls: the module's pedal (eased), the camera turned by a drag, the winch's aim
+    float crawl_ = 0, pedal_ = 0, look_yaw_ = 0, look_pitch_ = 0, look_yaw_goal_ = 0, look_pitch_goal_ = 0, look_hold_ = 0;
+    float look_base_yaw_ = 0, look_base_pitch_ = 0;  // the view when the drag began
+    bool looking_ = false;
+    float winch_aim_wait_ = 0;
+    bool aim_ok_ = false;
+    V3 aim_{0, 0, 0}, stake_{0, -1000, 0};
+    // the pilot
+    int pilot_i_ = -1, pilot_dir_ = 1;
+    float pilot_stuck_ = 0, pilot_back_ = 0, pilot_watch_ = 0;
+    V3 pilot_from_{0, 0, 0};  // where it was when the watch began (no headway: on along the trail)
+    int16_t line_of_[MAX_TRAIL] = {};
+    Rng rng_{5};
+
+    // ---- set-up ------------------------------------------------------------------------------------
+    void new_expedition(uint32_t land = FIRST_LAND, float rough = 0);
+
+    void new_land();
+
+    // How rough this land is: the first 0, then rougher by the land crossed to, the fourth on as rough as it gets.
+    float land_rough() const
+    {
+        return std::min(1.f, float(lands_) * 0.34f);
+    }
+
+    void index_lines();
+
+    void apply_parts();
+    float grip_base_ = 1, top_base_ = 20;
+    V3 hull_[20] = {};
+    int hull_n_ = 0;
+
+    float tank() const
+    {
+        static const float T[4] = {50, 65, 80, 100};
+        return T[tiers_[P_TANK]];
+    }
+    int cans_max() const
+    {
+        return tiers_[P_TANK] >= 2 ? 2 : 1;
+    }
+    float wade() const
+    {
+        static const float D[4] = {0.5f, 0.8f, 1.0f, 1.2f};
+        return D[tiers_[P_SNORKEL]];
+    }
+    float winch_reach() const
+    {
+        static const float R[4] = {12, 18, 25, 34};
+        return R[tiers_[P_WINCH]];
+    }
+    float armour() const
+    {
+        static const float A[4] = {1, 0.75f, 0.55f, 0.4f};
+        return A[tiers_[P_ARMOUR]] * TRUCKS[vehicle_].tough;
+    }
+    int crates_max() const
+    {
+        return std::min(TRUCKS[vehicle_].body == BURRO ? 2 : 4, TRUCKS[vehicle_].crates + tiers_[P_RACK]);
+    }
+    int open_regions();
+    void rep_text(char *out, size_t n);
+    bool region_done(int r) const;
+
+    void spawn_at_camp(int c);
+
+    void place_stranded();
+
+    // Where the job leads: its place, or the truck to recover.
+    V3 job_spot() const
+    {
+        return job_.kind == J_RECOVER ? stranded_ : world_.site(job_.to).p;
+    }
+
+    bool pulling() const  // the winch on something to drag out (a meteorite, a stuck truck)
+    {
+        return hooked_ >= 0 || stranded_hooked_;
+    }
+
+    // A base: a camp, or a cabin put back in use (fuel, repairs, rest and travel; the garage is at camps).
+    bool is_base(int s) const
+    {
+        const Site &site = world_.site(s);
+        return site.kind == CAMP || (site.kind == CABIN && (restored_ >> s & 1));
+    }
+
+    int nearest_base(V3 p) const;
+
+    // ---- light, weather ------------------------------------------------------------------------------
+    float sun_elevation() const
+    {
+        return sinf((tod_ - 0.25f) * TAU);
+    }
+    float dusk() const
+    {
+        return smoothstep(0.22f, -0.1f, sun_elevation());
+    }
+    V3 wind_now() const
+    {
+        // (a storm's wind, in gusts: a gale's the hardest)
+        const float storm = weather_.storm * (region_ == AUTUMN ? 3.5f : 2.2f) * (0.5f + 0.8f * gust_);
+        const float k = (1 + weather_.rain * 0.8f + weather_.dust * 1.6f + weather_.snow * 0.6f) * (1 + storm);
+        return V3{1.1f + 0.6f * sinf(time_ * 0.31f), 0, 0.35f + 0.2f * sinf(time_ * 0.17f)} * k;
+    }
+
+    // A storm's name, as said when it comes and when it goes.
+    const char *storm_name() const
+    {
+        return region_ == DESERT ? "sandstorm" : region_ == SNOW ? "blizzard" : region_ == AUTUMN ? "gale" : "thunderstorm";
+    }
+    void storm_step(float dt);
+
+    void weather_step(float dt);
+
+    void set_light(View *v) const;
+
+    // ---- driving -----------------------------------------------------------------------------------
+    void drive(float dt, const Input &in);
+
+    void drivetrain(float dt, float v);
+
+    void collide();
+
+    void chase(float dt, const Input &in);
+
+    float building_cut(V3 a, V3 b) const;
+
+    bool pennant_seen();
+    bool line_clear(V3 eye, V3 at);
+
+    // ---- what happens as it drives -----------------------------------------------------------------
+    void progress(float dt);
+
+    void recover(float dt);
+
+    void meteorites(float dt);
+
+    bool in_sight(const Animal &a, float ahead) const;
+    void log_species(const Animal &a, bool photo);
+    bool photo();
+
+    void wildlife(float dt);
+
+    void challenges(float dt);
+
+    const char *trail_name(int t) const  // a challenge trail's name (its own: the regions' crawls keep theirs)
+    {
+        return challenge_name(world_.challenge(std::clamp(t, 0, std::max(0, world_.challenge_count() - 1))).name);
+    }
+    static const char *level_name(int level)  // a challenge trail's grade, as said
+    {
+        return level <= 1 ? "easy" : level == 2 ? "hard" : level == 3 ? "brutal" : "expert ridge crawl";
+    }
+    static float trail_length(const Challenge &c)
+    {
+        float l = 0;
+        for (int f = 1; f < c.n; ++f) {
+            l += flat_dist(c.flag[f], c.flag[f - 1]);
+        }
+        return l;
+    }
+
+    // Trucks open up as challenge trails are done.
+    // A new truck comes with the first tier of each part fitted to the one driven (not bare stock).
+    const char *part_what(int p, int t) const  // a part's tier as the garage names it (the engines are each truck's own)
+    {
+        return p == P_ENGINE ? ENGINES[vehicle_][std::clamp(t, 0, 3)] : PARTS[p].what[std::clamp(t, 0, 3)];
+    }
+    void kit_out(int t)
+    {
+        owned_ |= 1 << FACTORY_PAINT[t];  // (its own colour is yours to wear on any truck)
+        for (int p = 0; p < NPARTS; ++p) {
+            stash_[t][p] = std::max<uint8_t>(stash_[t][p], std::min<uint8_t>(tiers_[p], 1));
+        }
+    }
+    // ---- achievements --------------------------------------------------------------------------------
+    uint32_t feats_met() const;  // those the progress so far has earned (a clean trail is told as it is run: feats_due_)
+    void check_feats(float dt);  // once a second: one new achievement at a time, told and kept
+
+    void unlock_trucks();
+
+    void mark_explored(float x, float z);
+    bool explored(float x, float z) const;
+
+    static int popcount(uint32_t v)
+    {
+        int n = 0;
+        for (; v; v &= v - 1) {
+            ++n;
+        }
+        return n;
+    }
+
+    void reveal(V3 c, float radius);
+
+    // Fuel by the litre where the camp is: dearer the farther out (it comes up the passes by truck).
+    float fuel_price() const
+    {
+        static const float PRICE[NREGIONS] = {1.5f, 2.f, 2.6f, 3.2f};
+        return PRICE[std::clamp<int>(world_.site(camp_).region, 0, NREGIONS - 1)];
+    }
+    int truck_worth() const;
+    // Mending it from nothing to as new: a twentieth of its worth (a stock pickup 300, a kitted crawler over 3,000).
+    float repair_rate() const
+    {
+        return 0.05f * float(truck_worth());
+    }
+    int repair_cost() const
+    {
+        return int((1 - condition_) * repair_rate() + 0.5f);
+    }
+    int kit_price() const  // (a kit mends a quarter in the field: a little less than the camp would charge for it)
+    {
+        return std::max(40, int(0.25f * 0.7f * repair_rate() + 0.5f));
+    }
+    int fuel_cost() const
+    {
+        return int((tank() - fuel_) * fuel_price() + 0.5f) + (cans_max() - cans_) * 15;
+    }
+    int service_cost() const
+    {
+        return fuel_cost() + repair_cost() + (2 - kits_) * kit_price();
+    }
+    // The most the camps put on the slate: more as the passes open (the tows out there cost more).
+    int slate_max() const
+    {
+        return DEBT_MAX + 400 * (opened_ - 1);
+    }
+
+    // A tow to the nearest base from p: a call-out and the way out there (the trails' winding, then crawling off them),
+    // times how hard the spot is to work in (steep, soft, dug in, deep water, on its roof, far off the trails, at night,
+    // in a storm), at the region's rates. Never cheap: about a job's pay from near a camp, several from deep in the hills.
+    struct TowQuote {
+        int camp = -1, cost = 0;
+        float way = 0, hard = 1, off = 0, deep = 0;  // m out; 1 an easy verge, 3 and more a bad spot; m off the trails; water, m
+        char why[48] = "";                           // what makes it hard, for the card
+    };
+    TowQuote tow_quote(V3 p, bool roof, float sink) const;
+    float off_trails(V3 p, V3 *on = nullptr) const;
+    float deepest_sink() const;
+    // What a part fitted now fetches handed over in place of Marks (half what its tier cost), and the part to give up for
+    // a bill: the least that covers it, else the most there is (-1: nothing above stock).
+    int part_trade(int p) const
+    {
+        return tiers_[p] > 0 ? PARTS[p].price[tiers_[p]] / 2 : 0;
+    }
+    int part_for(int bill) const;
+    const char *tier_name(int p, int t) const
+    {
+        return p == P_ENGINE ? ENGINES[vehicle_][t] : PARTS[p].what[t];
+    }
+    int settle(int bill, bool parts, char *how, int how_n);
+
+    void towed(const TowQuote &q, int paid, int slated, const char *part);
+    void passer_by(const TowQuote &q);
+
+    void service();
+
+    void earn(int m);
+    // What a camp does for a broke driver it adds to the slate.
+    // What is paid now, the rest on the slate (help when broke), never more than slate_max() owed.
+    void spend(int cost)
+    {
+        const int paid = std::min(marks_, cost);
+        marks_ -= paid;
+        owed_ = std::min(slate_max(), owed_ + cost - paid);
+    }
+
+    void region_complete(int reg);
+
+    // ---- jobs --------------------------------------------------------------------------------------
+    void make_offers(int camp);
+
+    void describe(const Job &j, char *out, int cap, char *note, int ncap) const;
+
+    void take_job(const Job &j);
+
+    void finish_job();
+
+    void knock_cargo(float k);
+
+    void salvage(float dt);
+
+    // ---- the player's taps -------------------------------------------------------------------------
+    void action();
+
+    void button(int b);
+
+    bool find_anchor(V3 *out) const;
+
+    void hook_to(V3 anchor);
+
+    void winch();
+
+    // ---- menus -------------------------------------------------------------------------------------
+    void row(int i, bool enabled, const char *note, const char *fmt, ...) __attribute__((format(printf, 5, 6)));
+    // A row's picture, and a second line saying what it is for (and its tiers, as pips).
+    void deco(int i, uint8_t icon, const char *sub = "", int have = -1, int of = 0)
+    {
+        menu_.icon[i] = icon;
+        snprintf(menu_.sub[i], sizeof(menu_.sub[i]), "%s", sub);
+        menu_.pips[i] = have >= 0 ? uint8_t(std::min(have, 15) | std::min(of, 15) << 4) : 0;
+    }
+
+    void open_menu(MenuKind k);
+
+    void choose(int c);
+
+    bool confirmed(int menu, int row, int price, const char *what);
+
+    void toast(const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+    void in_sight_toast(float yaw);
+
+    void show_toast(const char *text)
+    {
+        toast_frame_ = steps_;
+        snprintf(toast_, sizeof(toast_), "%s", text);
+        ++toast_seq_;
+        toast_left_ = toast_full_ = 2.f + 0.035f * float(strlen(text));  // (as long as it takes to read: 2.5 s to 5 s)
+    }
+    void toasts(float dt);
+
+    void refresh_hud_line();
+
+    // ---- the truck's look this frame ---------------------------------------------------------------
+    void fill_look();
+
+    // ---- the pilot (the title screen, tests) ------------------------------------------------------
+    int trail_step(int i, int dir) const
+    {
+        if (dir > 0) {
+            return world_.trail_next(i);
+        }
+        return i > 0 && world_.trail_next(i - 1) == i ? i - 1 : -1;
+    }
+
+    void junction();
+
+    Input autopilot(float dt);
+
+    // ---- the minimap, compass and map --------------------------------------------------------------
+    static void px(uint16_t *fb, int x, int y, uint16_t c)
+    {
+        if (x >= 0 && y >= 0 && x < W && y < H) {
+            fb[y * W + x] = c;
+        }
+    }
+    static void tint_px(uint16_t *fb, int x, int y, uint16_t c, int k)
+    {
+        if (x >= 0 && y >= 0 && x < W && y < H) {
+            fb[y * W + x] = mix565(fb[y * W + x], c, k);
+        }
+    }
+
+    void mark(uint16_t *fb, float x, float y, int s, bool big) const;
+
+    void draw_minimap(uint16_t *fb) const;
+
+    bool target(V3 *t) const;
+
+    void draw_tilt(uint16_t *fb) const;
+
+    void reveal_view(int part);
+
+    void draw_spot(uint16_t *fb) const;
+
+    void draw_compass(uint16_t *fb) const;
+
+    void open_map();
+
+    // The map's view: zoomed in (1: the whole world under the HUD, 5: a stretch of trail) about a point.
+    float map_scale() const
+    {
+        return WORLD_Z / 190 / map_zoom_;  // metres a pixel
+    }
+    void map_to_px(float x, float z, float *sx, float *sy) const
+    {
+        *sx = W / 2.f + (x - map_cx_) / map_scale();
+        *sy = H * 0.56f - (z - map_cz_) / map_scale();
+    }
+    void map_clamp()  // (the view kept on the world)
+    {
+        // (a margin round it; at the bottom, past the buttons' bar, so a truck at the world's south end stays above them)
+        const float sc = map_scale(), hx = W / 2.f * sc, below = (H * 0.44f - 46) * sc, above = (H * 0.56f - 14) * sc;
+        map_cx_ = hx >= HALF_W ? 0.f : clampf(map_cx_, -HALF_W + hx, HALF_W - hx);
+        map_cz_ = below + above >= WORLD_Z ? WORLD_Z / 2 : clampf(map_cz_, below, WORLD_Z - above);
+    }
+    void map_move(float dt, const Input &in);
+
+    bool map_tap(int tx, int ty);
+
+    bool base_of(int s) const  // (a camp or a cabin opened again: placed first, named always)
+    {
+        return world_.site(s).kind == CAMP || is_base(s);
+    }
+
+    void map_marks(Hud *out) const;
+
+    template <class ToPx>
+    void draw_breaks(uint16_t *fb, ToPx to_px, bool mini) const;
+
+    void draw_map(uint16_t *fb) const;
+};
+
+}  // namespace rb
+}  // namespace games

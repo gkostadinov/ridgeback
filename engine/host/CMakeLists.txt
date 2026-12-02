@@ -15,7 +15,7 @@ add_library(games_engine STATIC ${E}/games_common.cpp ${E}/games_3d.cpp ${E}/gam
     ${E}/games_terrain.cpp ${E}/games_model.cpp ${E}/games_vehicle.cpp ${E}/games_vehicle_fx.cpp ${E}/games_audio.cpp)
 target_include_directories(games_engine PUBLIC ${E})
 target_compile_options(games_engine PRIVATE -ffast-math)
-add_library(game_ridgeback STATIC ${R}/ridgeback_world.cpp ${R}/ridgeback_land.cpp ${R}/ridgeback_truck.cpp ${R}/ridgeback_draw.cpp ${R}/game_ridgeback.cpp)
+add_library(game_ridgeback STATIC ${R}/ridgeback_world.cpp ${R}/ridgeback_land.cpp ${R}/ridgeback_truck.cpp ${R}/ridgeback_draw.cpp ${R}/game_ridgeback.cpp ${R}/ridgeback_drive.cpp ${R}/ridgeback_jobs.cpp ${R}/ridgeback_menus.cpp ${R}/ridgeback_map.cpp)
 target_include_directories(game_ridgeback PUBLIC ${R})
 target_link_libraries(game_ridgeback PUBLIC games_engine)
 target_compile_options(game_ridgeback PRIVATE -ffast-math)

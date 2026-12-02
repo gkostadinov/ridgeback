@@ -1,0 +1,1641 @@
+// SPDX-License-Identifier: Apache-2.0
+// Ridgeback's light and weather, its driving and what happens as it drives (the class: ridgeback_game.h).
+#include "ridgeback_game.h"
+
+namespace games {
+namespace rb {
+
+// ---- light, weather ------------------------------------------------------------------------------
+
+void Ridgeback::storm_step(float dt)
+{
+    if (storm_t_ < 0) {
+        if (demo_ || (storm_wait_ -= dt) > 0) {
+            weather_.storm = std::max(0.f, weather_.storm - dt / 20);
+            return;
+        }
+        storm_t_ = 0, storm_len_ = rng_.range(240, 360), storm_run_ = 0, flash_wait_ = rng_.range(2, 6);
+        static const char *const COMING[NREGIONS] = {
+            "A thunderstorm is coming in. Ride it out for a bonus, or wait at a camp",
+            "A gale is rising: the gusts will shove the truck. Ride it out for a bonus",
+            "A sandstorm is coming: the land will vanish. Keep to the trail lamps",
+            "A blizzard is coming: a white-out. Keep to the trail lamps",
+        };
+        toast("%s", COMING[std::clamp(region_, 0, NREGIONS - 1)]);
+        events_ |= EV_WARN;
+    }
+    storm_t_ += dt;
+    // building a minute, raging, clearing a minute
+    const float s = std::min(smoothstep(0, 60, storm_t_), smoothstep(storm_len_, storm_len_ - 60, storm_t_));
+    weather_.storm = s;
+    if (s > 0.6f && !menu_.open && !map_open_) {
+        storm_run_ += fabsf(truck_.speed()) * dt;  // (driven while it raged)
+    }
+    // lightning in a thunderstorm and a gale's rain: a flash now and then, its thunder after (later, further off)
+    if (s > 0.5f && (region_ == PINE || region_ == AUTUMN) && (flash_wait_ -= dt) <= 0) {
+        flash_wait_ = rng_.range(5, 14);
+        weather_.flash = 1;
+        thunder_in_ = rng_.range(0.3f, 3.f);
+    }
+    if (storm_t_ >= storm_len_) {
+        storm_t_ = -1, storm_wait_ = rng_.range(1.f, 3.f) * DAY;
+        weather_goal_ = Weather{}, weather_wait_ = rng_.range(120, 240);  // (it clears)
+        if (storm_run_ >= 300) {
+            const int pay = std::min(260, 60 + int(storm_run_ / 10));
+            marks_ += pay, lifetime_ += pay, rep_ += 8;
+            toast("Weathered the %s: +%d Marks, +8 reputation", storm_name(), pay);
+            events_ |= EV_LEVEL | EV_SAVE;
+        } else {
+            toast("The %s has passed", storm_name());
+        }
+        return;
+    }
+    // what it brings: the region's weather at its full, held while it lasts
+    weather_goal_ = Weather{};
+    switch (region_) {
+    case DESERT:
+        weather_goal_.dust = 1;
+        break;
+    case SNOW:
+        weather_goal_.snow = weather_goal_.cloud = 1;
+        break;
+    case AUTUMN:
+        weather_goal_.cloud = 1, weather_goal_.rain = 0.5f;
+        break;
+    default:
+        weather_goal_.rain = weather_goal_.cloud = 1;
+    }
+    weather_wait_ = std::max(weather_wait_, 30.f);
+}
+
+void Ridgeback::weather_step(float dt)
+{
+    storm_step(dt);
+    weather_.flash = std::max(0.f, weather_.flash - dt * 5);
+    if (thunder_in_ >= 0 && (thunder_in_ -= dt) < 0) {
+        events_ |= EV_THUNDER;
+    }
+    // the ground as the weather leaves it: rain soaks it (a storm's in seconds, a shower's in minutes) and it dries
+    // over minutes; a sandstorm drifts loose sand over it, a snowfall leaves it deep; both settle after
+    {
+        const float stm = weather_.storm;
+        auto toward = [&](float & c, float up, float down) {
+            c = clampf(c + dt * (up > 0 ? up : -down), 0, 1);
+        };
+        toward(world_.wet, weather_.rain * (0.003f + 0.04f * stm), 0.008f);  // (a shower dampens it, a storm soaks it; dry in ~2 min)
+        toward(world_.drift, weather_.dust * stm * 0.03f, 0.003f);
+        toward(world_.fresh, weather_.snow * (0.006f + 0.03f * stm), 0.003f);
+        const float cond[3] = {world_.wet, world_.drift, world_.fresh};
+        static const char *const SAID[3] = {"The rain has soaked the ground: the trails are mud now, slower and slick",
+                                            "Sand has drifted over the trails: soft going till it settles",
+                                            "Fresh snow lies deep: slower going till it packs down"
+                                           };
+        static const int WHERE[3] = {-1, DESERT, SNOW};  // (soaked: in the woods)
+        for (int k = 0; k < 3; ++k) {
+            const bool here = WHERE[k] < 0 ? region_ != DESERT && region_ != SNOW : region_ == WHERE[k];
+            if (cond[k] > 0.6f && here && !(ground_told_ >> k & 1) && !demo_) {
+                ground_told_ |= uint8_t(1 << k);
+                toast("%s", SAID[k]);
+            } else if (cond[k] < 0.2f) {
+                ground_told_ &= uint8_t(~(1 << k));
+            }
+        }
+    }
+    // a sandstorm's and a blizzard's sheets of sand and snow, sweeping low across the ground round the truck on the
+    // wind (they count against the dust's budget like any cloud)
+    if (weather_.storm > 0.3f && (region_ == DESERT || region_ == SNOW) && !demo_) {
+        const V3 wn = wind_now();
+        const V3 up_wind = norm(V3{wn.x, 0, wn.z} + V3{1e-3f, 0, 0}) * -1.f;
+        for (sheet_due_ += dt * 9 * weather_.storm; sheet_due_ >= 1; sheet_due_ -= 1) {
+            const float a = fx_.rng.range(-1.3f, 1.3f), r = fx_.rng.range(6, 24);
+            const V3 dir = norm(up_wind * cosf(a) + V3{-up_wind.z, 0, up_wind.x} * sinf(a));
+            V3 at = cam_.pos + dir * r;
+            at.y = world_.ground(at.x, at.z) + fx_.rng.range(0.3f, 1.6f);
+            const bool sand = region_ == DESERT;
+            fx_.emit(sand ? FX_DUST : FX_POWDER, at, wn + V3{0, fx_.rng.range(0, 0.6f), 0}, fx_.rng.range(0.8f, 1.6f), fx_.rng.range(2.5f, 4.f),
+                     sand ? 0xC48A58 : 0xF0F4F8, 1, 0.5f);
+        }
+    }
+    if ((gust_wait_ -= dt) <= 0) {
+        gust_to_ = rng_.f(), gust_wait_ = rng_.range(0.6f, 2.5f);
+    }
+    gust_ += (gust_to_ - gust_) * std::min(1.f, dt * 2);
+    {
+        // a storm's gusts on the truck's side (a gale's hardest): felt at the wheel, never enough to roll it
+        const V3 wn = wind_now();
+        const float gale = weather_.storm * (region_ == AUTUMN ? 1.f : region_ == DESERT ? 0.6f : 0.45f);
+        truck_.push = demo_ ? V3{0, 0, 0} : V3{wn.x, 0, wn.z} * (gale * 220.f * (0.4f + gust_));
+    }
+    weather_wait_ -= dt;
+    if (weather_wait_ <= 0) {
+        weather_wait_ = rng_.range(120, 240);
+        weather_goal_ = Weather{};
+        const float r = rng_.f();
+        switch (region_) {
+        case DESERT:
+            weather_goal_.dust = r < 0.3f ? 1.f : 0;
+            break;
+        case SNOW:
+            weather_goal_.cloud = r < 0.7f ? 1.f : 0;
+            weather_goal_.snow = r < 0.42f ? 1.f : 0;
+            break;
+        default:
+            weather_goal_.cloud = r < 0.5f ? 1.f : 0;
+            weather_goal_.rain = r < 0.25f ? 1.f : 0;
+        }
+    }
+    auto ease = [&](float & v, float goal) {
+        v += clampf(goal - v, -dt / 20, dt / 20);
+    };
+    ease(weather_.rain, region_ == DESERT || region_ == SNOW ? 0 : weather_goal_.rain);
+    ease(weather_.snow, region_ == SNOW ? weather_goal_.snow : 0);
+    ease(weather_.dust, region_ == DESERT ? weather_goal_.dust : 0);
+    ease(weather_.cloud, std::max(weather_goal_.cloud, std::max(weather_.rain, weather_.snow)));
+    // what fills the air
+    const float st = weather_.storm;  // (a storm fills the air thicker)
+    if (weather_.rain > 0.1f) {
+        mote_ = MOTE_RAIN, motes_ = int(380 * weather_.rain + 160 * st);
+    } else if (weather_.snow > 0.1f || region_ == SNOW) {
+        mote_ = MOTE_SNOW, motes_ = int(40 + 300 * weather_.snow + 140 * st);
+    } else if (weather_.dust > 0.1f || region_ == DESERT) {
+        mote_ = MOTE_DUST, motes_ = int(20 + 140 * weather_.dust + 220 * st);
+    } else if (region_ == AUTUMN) {
+        mote_ = MOTE_LEAF, motes_ = 50;
+    } else {
+        mote_ = MOTE_DUST, motes_ = 16;
+    }
+    // (wet tyres a little; the ground's own state does the rest: World::grip)
+    world_.grip_k = grip_base_ * (1 - 0.05f * weather_.rain) * (boards_t_ > 0 ? 1.9f : 1.f);  // (traction boards: grip on anything)
+}
+
+void Ridgeback::set_light(View *v) const
+{
+    const Blend B = blend_at(truck_.p.z);
+    const Palette &a = palette(B.a), &b = palette(B.b);
+    auto mixp = [&](uint32_t pa, uint32_t pb) {
+        return B.k <= 0 ? pa : mixhex(pa, pb, B.k);
+    };
+    const float e = sun_elevation(), night = dusk(), golden = smoothstep(0.45f, 0.08f, e) * (1 - night);
+    const float storm = weather_.storm, flash = weather_.flash > 0.6f ? 1.f : weather_.flash * 0.8f;  // (a strike, a flicker after)
+    const float overcast = std::min(0.95f, weather_.cloud * 0.65f + weather_.rain * 0.2f + storm * 0.3f);
+    const V3 pal_sun = norm(V3{mixf(a.sun.x, b.sun.x, B.k), 0, mixf(a.sun.z, b.sun.z, B.k)});
+    const float az = atan2f(pal_sun.x, pal_sun.z) + (tod_ - 0.5f) * 1.4f;
+    const float el = std::max(0.12f, fabsf(e) * 0.95f);  // the moon lights the night from about where the sun was
+    Light &l = v->light;
+    l.sun = norm(V3{sinf(az) * cosf(el), sinf(el), cosf(az) * cosf(el)});
+    const uint32_t day_sun = mixp(a.sun_col, b.sun_col), day_amb = mixp(a.amb_col, b.amb_col);
+    l.sun_col = mixc(mixc(c3(day_sun), c3(0xFF9A58), golden * 0.8f), c3(0x8090C0), night);
+    l.amb_col = mixc(c3(day_amb), c3(0x5A6A9A), night * 0.85f);
+    const float moon = night * vista_cam_;  // (a view by night: the moon's light, enough to see the land below)
+    l.sun_k = mixf(a.sun_k, b.sun_k, B.k) * (1 - overcast) * (1 - 0.7f * night + 0.45f * moon);
+    l.amb_k = mixf(a.amb_k, b.amb_k, B.k) * (1 + overcast * 0.25f) * (1 - 0.45f * night + 0.35f * moon) * (1 - 0.25f * storm) + 1.2f * flash;
+    l.amb_col = mixc(l.amb_col, C3{215, 222, 255}, flash);
+    uint32_t haze = mixp(a.haze, b.haze);
+    haze = mixhex(haze, 0xF0A070, golden * 0.45f);
+    haze = mixhex(haze, 0xA8B0BA, overcast * 0.6f);
+    haze = mixhex(haze, 0xD89A60, weather_.dust * 0.7f);
+    // a storm's own air: a sandstorm's rust, a blizzard's white, a gale's grey-brown, a thunderstorm's slate
+    static const uint32_t STORM_HAZE[NREGIONS] = {0x5E6874, 0x8E8A7C, 0xB4723E, 0xDDE2EA};
+    haze = mixhex(haze, STORM_HAZE[std::clamp(region_, 0, NREGIONS - 1)], storm * 0.75f);
+    haze = mixhex(haze, 0xD8DCF0, flash * 0.5f);
+    haze = mixhex(haze, 0x1C2440, night * (1 - 0.35f * vista_cam_));
+    l.haze = haze;
+    const float lights = 0.55f + 0.12f * float(tiers_[P_LIGHTS]);
+    // the near land is drawn to 38 m: without the far land the haze closes in before it; with it, the
+    // haze thins out to the far land's edge (weather and night still pull it in)
+    const float dark = night * (1 - 0.8f * vista_cam_);  // (the headlamps' reach, but not in a moonlit view)
+    // (a storm closes the land in: a sandstorm and a blizzard to a few tens of metres)
+    const float closing = storm * (region_ == DESERT || region_ == SNOW ? 0.55f : 0.3f);
+    const float clear = (1 - 0.3f * weather_.rain - 0.45f * weather_.dust - 0.3f * weather_.snow) * mixf(1, lights, dark) * (1 - closing);
+    l.fog0 = mixf(a.fog0, b.fog0, B.k) * 0.8f * (1 - 0.4f * weather_.rain - 0.5f * weather_.dust - 0.35f * weather_.snow) * mixf(1, lights, dark) * (1 - closing);
+    l.fog1 = std::min(Scenery::DRAW - 2, mixf(a.fog1, b.fog1, B.k) * 0.82f) * clear;
+    const float ff = clock_us ? fog_far_ : far_;
+    if (ff > Scenery::DRAW + 8) {  // the haze thins out to the outer ring's edge (the land past the far land)
+        const float vista = smoothstep(Scenery::DRAW + 8, FAR_MAX, ff);
+        l.fog0 = mixf(l.fog0, l.fog0 * 1.4f, vista);
+        l.fog1 = std::max(l.fog1, std::min(Scenery::OUTER_MAX, ff + Scenery::OUTER_EXTRA) * clear);
+    }
+    SkyStyle &s = v->sky;
+    s.zenith = mixc(mixc(c3(mixp(a.zenith, b.zenith)), c3(0x8C96A2), overcast * 0.7f), c3(0x0A1024), night);
+    s.haze = c3(haze);
+    s.far_hills = mixc(c3(mixp(a.far_hills, b.far_hills)), c3(0x283252), night * 0.85f);
+    s.near_hills = mixc(c3(mixp(a.near_hills, b.near_hills)), c3(0x1E2640), night * 0.85f);
+    // golden hour: the sky round a low sun warms, the clouds catch it; the night: stars and the moon
+    const float dusk_k = smoothstep(0.36f, 0.03f, e) * smoothstep(-0.13f, -0.01f, e) * (1 - 0.8f * overcast);
+    s.dusk_k = dusk_k;
+    // (redder as it sets, and dimmer: the last of it a low ember under the stars)
+    s.dusk_glow = mixc(C3{255, 150, 78}, C3{250, 96, 70}, smoothstep(0.12f, -0.06f, e)) * (1 - 0.7f * smoothstep(0.02f, -0.11f, e));
+    s.cloud = mixc(mixc(mixc(c3(mixp(a.cloud, b.cloud)), c3(0xB8BEC6), overcast * 0.5f), C3{255, 168, 122}, dusk_k * 0.6f), c3(0x3A4462), night);
+    s.cloud = mixc(mixc(s.cloud, C3{70, 76, 86}, storm * 0.6f), C3{225, 230, 255}, flash * 0.7f);  // (a storm's heavy cloud, lit by a strike)
+    s.zenith = mixc(mixc(s.zenith, C3{60, 66, 76}, storm * 0.5f), C3{190, 200, 235}, flash * 0.6f);
+    if (region_ == DESERT || region_ == SNOW) {  // (a sandstorm and a blizzard: the sky and the hills lost in it)
+        const float lost = storm * 0.85f;
+        s.zenith = mixc(s.zenith, s.haze, lost), s.cloud = mixc(s.cloud, s.haze, lost);
+        s.far_hills = mixc(s.far_hills, s.haze, lost), s.near_hills = mixc(s.near_hills, s.haze, lost * 0.9f);
+    }
+    s.stars = smoothstep(0.55f, 0.95f, night) * (1 - overcast);
+    s.moon = smoothstep(0.35f, 0.8f, night) * (1 - 0.7f * overcast);
+    s.moon_dir = l.sun;  // (the moonlight comes from it)
+    // the far landmarks on the skyline: between the near and far hills' tones, darker, the land's own hue in it
+    s.landmarks = true;
+    s.landmark = mixc(mixc(s.far_hills, s.near_hills, 0.6f) * 0.9f, c3(mixp(a.ground[0], b.ground[0])) * (1 - 0.8f * night), 0.15f);
+    // the truck's lamps after dusk: a cone ahead (further with the light bar), lighting what is in it
+    const float lamps = smoothstep(0.25f, 0.55f, std::max(night, 0.75f * storm));  // (on in a storm's gloom too)
+    if (lamps > 0 && !demo_) {
+        l.lamp_k = lamps * (0.85f + 0.1f * float(tiers_[P_LIGHTS]));
+        l.lamp_p = truck_.at({0, 0.95f, 2.25f});
+        l.lamp_d = norm(truck_.bz - truck_.by * 0.14f);
+        l.lamp_reach = 24 + 7 * float(tiers_[P_LIGHTS]);
+        // and the other lights after dusk, four at most: the truck's tail lamps (on the brake, brighter), the nearest
+        // two camps' and lit cabins' lanterns (a flicker in them), a meteorite's cold glow
+        const bool braking = truck_.ctl.brake > 0.2f && fabsf(truck_.speed()) > 0.3f;
+        l.add_glow(truck_.at({0, 0.75f, -2.35f}), C3{255, 46, 34}, braking ? 5.5f : 3.5f, lamps * (braking ? 0.5f : 0.18f));
+        int near[2] = {-1, -1};
+        float nd[2] = {80 * 80, 80 * 80};
+        for (int k = 0; k < world_.site_count(); ++k) {
+            const Site &site = world_.site(k);
+            if (site.kind != CAMP && !(site.kind == CABIN && (restored_ >> k & 1))) {
+                continue;
+            }
+            const float d2 = sq(site.p.x - truck_.p.x) + sq(site.p.z - truck_.p.z);
+            if (d2 < nd[0]) {
+                nd[1] = nd[0], near[1] = near[0], nd[0] = d2, near[0] = k;
+            } else if (d2 < nd[1]) {
+                nd[1] = d2, near[1] = k;
+            }
+        }
+        for (const int k : near) {
+            if (k >= 0) {
+                const float flick = 0.93f + 0.07f * sinf(time_ * 7.3f + float(k)) * sinf(time_ * 3.1f + float(k));
+                l.add_glow(world_.site(k).p + V3{0, 3.f, 0}, C3{255, 178, 96}, world_.site(k).kind == CAMP ? 18.f : 12.f, lamps * 0.7f * flick);
+            }
+        }
+        for (const Meteorite &m : meteors_) {
+            if (m.on && flat_dist(m.p, truck_.p) < 50) {
+                l.add_glow(m.p + V3{0, 0.6f, 0}, C3{140, 205, 255}, 7 + 2 * m.size, lamps * 0.9f);
+                break;
+            }
+        }
+        int post = -1;  // the nearest trail lamp: a warm pool on the ground round it (if a light is still free)
+        float pd = 28 * 28;
+        for (int k = 0; k < world_.post_count(); ++k) {
+            const float d2 = sq(world_.post(k).x - truck_.p.x) + sq(world_.post(k).z - truck_.p.z);
+            if (d2 < pd) {
+                pd = d2, post = k;
+            }
+        }
+        if (post >= 0) {
+            const V3 pp = world_.post(post);
+            const int reg = region_at(pp.z);
+            l.add_glow(pp + V3{0, post_lamp_height(reg), 0}, reg == SNOW ? C3{255, 70, 54} : C3{255, 196, 110}, 6.5f,
+                       lamps * 0.5f * smoothstep(28.f, 12.f, sqrtf(pd)));  // (fading in as it comes near: no pop)
+        }
+    }
+    if (crest_ > 0.01f && vista_cam_ < 0.5f) {  // (over a crest: the haze a little thinner)
+        l.fog1 *= 1 + 0.2f * crest_;
+        l.fog0 = mixf(l.fog0, std::max(l.fog0, 0.4f * l.fog1), 0.6f * crest_);
+    }
+    if (vista_cam_ > 0.01f) {  // the view: the haze thinner, the far ridges deeper (layers, not one pale band)
+        l.fog1 *= 1 + 0.3f * vista_cam_;
+        l.fog0 = mixf(l.fog0, std::max(l.fog0, 0.5f * l.fog1), vista_cam_);  // (clear to the middle distance: haze on the horizon only)
+        s.near_hills = mixc(s.near_hills, s.near_hills * 0.62f, 0.8f * vista_cam_);
+        s.far_hills = mixc(s.far_hills, s.far_hills * 0.8f, 0.7f * vista_cam_);
+    }
+    if (storm > 0) {  // a storm closes the land in, whatever the far land's reach, a crest or a view: a sandstorm and a blizzard to ~30 m
+        static const float REACH[NREGIONS] = {45, 55, 30, 30};
+        const float reach = REACH[std::clamp(region_, 0, NREGIONS - 1)];
+        l.fog1 = mixf(l.fog1, std::min(l.fog1, reach), storm);
+        l.fog0 = std::min(l.fog0, l.fog1 * 0.2f);
+    }
+    const float snow = (B.a == SNOW ? 1 - B.k : 0) + (B.b == SNOW ? B.k : 0);
+    const float desert = (B.a == DESERT ? 1 - B.k : 0) + (B.b == DESERT ? B.k : 0);
+    s.snow_caps = snow;
+    s.face_glow = desert * golden;
+    s.birds = (B.a == PINE || B.a == AUTUMN) && night < 0.5f && weather_.rain < 0.3f ? 1.f : 0;
+    s.cloud_scale = 1 + snow * 0.6f + overcast;
+}
+
+// ---- driving -----------------------------------------------------------------------------------
+
+void Ridgeback::drive(float dt, const Input &in)
+{
+    VehicleControls &c = truck_.ctl;
+    const float v = truck_.speed();
+    const bool stalled = fuel_ <= 0 || condition_ <= 0;
+    c.steer = clampf(in.x, -1, 1) * (1 - 0.35f * clampf(fabsf(v) / 18, 0, 1));
+    float thr = 0, brk = 0;
+    float y = clampf(in.y, -1, 1);
+    pedals_used_ = in.module && (pedals_used_ || in.module_left || in.module_right);  // (the module gone: the tilt drives again)
+    if (pedals_used_ && in.absolute) {
+        y = 0;  // the module's pedals drive: the tilt only steers
+    }
+    if (in.module && (in.module_left || in.module_right || fabsf(pedal_) > 0.05f)) {  // the module's buttons are the pedals (right drives, left brakes, then backs up), eased in; tilt or a thumb otherwise
+        const float want = in.module_right && !in.module_left ? 1.f : in.module_left && !in.module_right ? -1.f : 0.f;
+        pedal_ += clampf(want - pedal_, -dt * 4, dt * 4);
+        if (want == 0 && fabsf(pedal_) < 0.05f) {
+            pedal_ = 0;
+        }
+        y = in.module_left && in.module_right ? 0 : pedal_;
+        if (in.module_left && in.module_right) {
+            brk = 1;  // both: stand on the brake
+        }
+    }
+    // (the other way to how it was driven: the brake first, then that way; but a truck sliding back down a climb
+    // it was driving up keeps its drive, so it claws on up rather than stopping dead)
+    if (y > 0.05f) {
+        if (v < -0.6f && (drive_dir_ < 0 || v < -2.5f)) {  // (rolling back fast: the brake, whichever way it was driven)
+            brk = y;
+        } else {
+            thr = y, drive_dir_ = 1;
+        }
+    } else if (y < -0.05f) {
+        if (v > 0.6f && (drive_dir_ > 0 || v > 2.5f)) {
+            brk = -y;
+        } else {
+            thr = y, drive_dir_ = -1;  // reverse
+        }
+    } else if (fabsf(v) < 1.5f) {
+        brk = std::max(brk, fabsf(v) < 0.6f ? 1.f : 0.6f);  // holds it on a slope (stopped: the full brake, past 35 degrees)
+    } else {  // off the pedal: the engine holds it back, hard in low range (a crawl down a slope)
+        brk = std::max(brk, low_ ? clampf((fabsf(v) - 1.2f) * 0.8f, 0, 1) : clampf((fabsf(v) - 5.f) * 0.2f, 0, 0.5f));
+    }
+    if (pulling() && fabsf(thr) < 0.1f) {
+        brk = 1;  // something on the winch to drag out: dig in while it pulls
+    }
+    if (truck_.winch_on && !truck_.reeling && !pulling()) {  // holding: slack taken up; cable let out while the pedal pulls away from the anchor
+        const float l = length(truck_.anchor - truck_.at(truck_.winch_mount));
+        if (thr * dot(truck_.anchor - truck_.p, truck_.bz) < 0 && fabsf(thr) > 0.1f) {
+            truck_.cable = std::min(winch_reach() + 4, std::max(truck_.cable, l - 0.05f) + 1.5f * fabsf(thr) * dt);
+        } else {
+            truck_.cable = std::max(1.f, std::min(truck_.cable, l));
+        }
+    }
+    if (stalled) {
+        thr = 0;
+    }
+    // the cargo's weight (70 kg a crate); a battered truck: less power below 60%, half the top speed below 30%
+    const bool towing = tow_ >= 0 && tow_free_;
+    truck_.spec.mass = base_mass_ + (job_.kind == J_DELIVER ? 70.f * float(job_.crates) : 0.f) + (towing ? 650.f : 0.f);  // (a wreck on the strap: heavy)
+    // the tyres' pressure: down quickly, up slowly (a compressor), both slower on the move; the soft tyre's grip and
+    // drag come in at half way
+    tyre_air_ = clampf(tyre_air_ + (air_down_ ? 1.f / 3 : -1.f / 7) * (fabsf(v) > 3 ? 0.5f : 1.f) * dt, 0, 1);
+    aired_ = tyre_air_ > 0.5f;
+    truck_.spec.top_speed = top_base_ * (condition_ < 0.3f ? 0.5f : 1) * (aired_ ? 0.9f : 1) * (towing ? 0.6f : 1);
+    truck_.spec.power = power_base_ * (0.6f + 0.4f * std::min(1.f, condition_ / 0.6f));
+    // (rearing up: the leading wheels going light, or the nose coming up fast: the throttle eased as a driver would,
+    // not flipped over; a steady steep climb with its wheels down keeps all of it)
+    const float way = thr > 0 ? 1.f : -1.f, rear = truck_.bz.y * way;  // (how far the nose is up, going forward; the tail, going back)
+    if (rear > 0.3f) {
+        const float share = truck_.spec.mass * 9.81f / 4;
+        float light = 1;
+        for (int k = 0; k < 2; ++k) {  // (the leading pair, both: one wheel up is the axle flexing over a rock, not rearing)
+            const VehicleWheel &wh = truck_.wheel[way > 0 ? k : k + 2];
+            light = std::min(light, wh.contact ? clampf(1 - wh.load / (0.3f * share), 0, 1) : 1.f);
+        }
+        const float rising = clampf((cross(truck_.w, truck_.bz).y * way - 0.15f) / 0.5f, 0, 1);  // (the nose coming up, rad/s)
+        thr *= 1 - 0.75f * std::max(light, rising) * smoothstep(0.3f, 0.45f, rear);
+    }
+    c.throttle = thr;
+    c.brake = brk;
+    c.low_range = low_, c.diff_lock = lock_, c.aired = aired_;
+    const int n = std::clamp(int(dt / STEP + 0.5f), 1, 8);
+    float shake = 0;  // (the body's acceleration off its running mean: a jolt, not a steady pull)
+    for (int k = 0; k < n; ++k) {
+        truck_.step(dt / float(n), world_);
+        if (truck_.winch_on && truck_.reeling && truck_.cable <= 2.4f && !pulling()) {
+            truck_.reeling = false;
+        }
+        shake = std::max(shake, length(truck_.accel - accel_mean_));
+        accel_mean_ = accel_mean_ + (truck_.accel - accel_mean_) * 0.1f;
+    }
+    jolt_ = std::max(jolt_ * expf(-dt * 9), clampf((shake - JOLT_FROM) / JOLT_SPAN, 0, 1));
+    collide();
+    // fuel: more in low range, more on soft tyres (they drag), more with the lockers in (and more again when they bind)
+    fuel_ = std::max(0.f, fuel_ - dt * (0.004f + 0.05f * fabsf(c.throttle) * (low_ ? 1.15f : 1) * (aired_ ? 1.25f : 1) *
+                                        (lock_ ? 1.15f + 0.35f * truck_.bind : 1) * (tow_ >= 0 && tow_free_ ? 1.4f : 1) * sqrtf(truck_.spec.power / 26000)));
+    drivetrain(dt, v);
+    distance_ += fabsf(v) * dt;
+    night_m_ += dusk() > 0.6f ? fabsf(v) * dt : 0.f;
+}
+
+// What the lockers and soft tyres cost beyond fuel. Locked axles bound up in a turn on ground that grips wind up and
+// let go with a clunk, and wear the drivetrain; soft tyres driven fast on hard ground heat and wear. Each said once.
+void Ridgeback::drivetrain(float dt, float v)
+{
+    wear_tip_t_ = std::max(0.f, wear_tip_t_ - dt);
+    const float bind = lock_ ? truck_.bind : 0;
+    bind_t_ = bind > 0.5f ? bind_t_ + dt : std::max(0.f, bind_t_ - dt * 2);
+    if (bind > 0.35f) {
+        condition_ = std::max(0.f, condition_ - dt * 0.0035f * bind);
+        if (bind_t_ > 2.6f) {  // (wound up hard a while: it lets go with a clunk; the Lock switch says "Bind!" meanwhile)
+            bind_t_ = 0;
+            events_ |= EV_CLUNK;
+        }
+        if (!bind_tip_ && !demo_ && !bot_ && wear_tip_t_ <= 0) {
+            bind_tip_ = true, wear_tip_t_ = 20;
+            toast("Lockers bind turning on hard ground: they push wide and wear. Off on the trail");
+        }
+    }
+    Contact g = world_.touch(truck_.p.x, truck_.p.z);
+    const int m = g.surface % NMATS;
+    const bool hard = m == TRAIL || m == STONE || m == GROUND;
+    // (soft tyres heat past ~6.5 m/s on hard ground, past 4 over stone; the faster, the more they wear)
+    const float over = clampf((fabsf(v) - (m == STONE || g.rock ? 4.f : 6.5f)) / 2.5f, 0, 1);
+    heat_t_ = aired_ && hard && over > 0 ? heat_t_ + dt : std::max(0.f, heat_t_ - dt * 0.5f);
+    if (heat_t_ > 3) {
+        condition_ = std::max(0.f, condition_ - dt * 0.0011f * (0.3f + 0.7f * over));
+        if (!heat_tip_ && !demo_ && !bot_ && wear_tip_t_ <= 0) {
+            heat_tip_ = true, wear_tip_t_ = 20;
+            toast("Soft tyres heat up fast on hard ground: pump them up on the trail");
+            events_ |= EV_WARN;
+        }
+    }
+}
+
+// Trees, buildings and closed passes are solid: the body (two circles) is pushed out of them.
+void Ridgeback::collide()
+{
+    const float r = 1.0f;
+    const V3 centres[2] = {truck_.at({0, 0.5f, 1.1f}), truck_.at({0, 0.5f, -1.1f})};
+    auto push = [&](V3 o, float ro) {
+        for (const V3 &c : centres) {
+            const float dx = c.x - o.x, dz = c.z - o.z, d = sqrtf(dx * dx + dz * dz), pen = r + ro - d;
+            if (pen <= 0 || d < 1e-4f || c.y > o.y + 12) {
+                continue;
+            }
+            const V3 n{dx / d, 0, dz / d};
+            truck_.p = truck_.p + n * pen;
+            const float vn = dot(truck_.v, n);
+            if (vn < 0) {
+                truck_.v = truck_.v - n * (vn * 1.25f);
+                truck_.w = truck_.w * 0.6f;
+                truck_.impact = std::max(truck_.impact, -vn);
+            }
+        }
+    };
+    const int bi = int(floorf(truck_.p.x / (CELL * 3))), bj = int(floorf(truck_.p.z / (CELL * 3)));
+    for (int j = bj - 1; j <= bj + 1; ++j) {
+        for (int i = bi - 1; i <= bi + 1; ++i) {
+            const Tree *t = world_.tree(i, j);
+            if (t && t->kind != 3) {
+                push(t->base, t->kind == 2 ? 0.22f : 0.3f);
+            }
+        }
+    }
+    for (int s = 0; s < world_.site_count(); ++s) {
+        const Site &site = world_.site(s);
+        if (flat_dist(site.p, truck_.p) > 14) {
+            continue;
+        }
+        const float yaw = site_yaw(s);
+        const V3 x{cosf(yaw), 0, -sinf(yaw)}, z{sinf(yaw), 0, cosf(yaw)};
+        auto at = [&](float lx, float lz) {
+            return site.p + x * lx + z * lz;
+        };
+        switch (site.kind) {
+        case CAMP:
+            push(at(0, 0), 2.6f);
+            push(at(3.15f, 1.6f), 0.35f);
+            break;
+        case CABIN:
+            push(at(0, 0), 2.4f);
+            break;
+        case TOWER:
+            for (int k = 0; k < 4; ++k) {
+                push(at((k & 1) ? 1.3f : -1.3f, (k & 2) ? 1.3f : -1.3f), 0.15f);
+            }
+            break;
+        case WRECK:
+            if (!(salvaged_ >> s & 1) && s != tow_) {  // (hauled away, or on the winch: not here)
+                push(at(0, 1.0f), 1.0f);
+                push(at(0, -1.0f), 1.0f);
+            }
+            break;
+        case ARCH:
+            push(at(-3.2f, 0), 1.4f);
+            push(at(3.2f, 0), 1.4f);
+            break;
+        case FALLS:
+            push(at(0, -2.0f), 3.0f);
+            break;
+        case GIANT:
+            push(at(0, 0), 1.4f);
+            break;
+        default:
+            break;
+        }
+    }
+    if (job_.kind == J_RECOVER || stranded_leave_ > 0) {  // the stuck truck is solid
+        const V3 f{sinf(stranded_yaw_), 0, cosf(stranded_yaw_)};
+        push(stranded_ + f * 1.2f, 1.0f);
+        push(stranded_ - f * 1.2f, 1.0f);
+    }
+    // a closed pass: the bar across it (the ridge either side is too steep to climb)
+    const float zmax = BAND * float(world_.open_regions) - 2.5f;
+    if (world_.open_regions < NREGIONS && truck_.p.z > zmax) {
+        truck_.p.z = zmax;
+        if (truck_.v.z > 0) {
+            truck_.v.z *= -0.3f;
+        }
+        if (gate_wait_ <= 0 && !demo_) {
+            const int r = world_.open_regions;
+            if (fabsf(truck_.p.x - world_.gate(r - 1).x) >= 30) {
+                toast("The ridge is closed off here: the pass is at the gate");
+            } else if (rep_ < REP_GATE[r]) {
+                toast("The pass to %s opens at %d reputation", region_name(r), REP_GATE[r]);
+            } else {
+                toast("Pass to %s: open a cabin or run a trail here first", region_name(r));
+            }
+            gate_wait_ = 6;
+        }
+    }
+}
+
+// The camera behind the truck, or round it where a drag has turned it: the
+// view stays where it was put (to watch the wheels on a tight trail), and a
+// new drag turns it on from there; let go near behind, it settles behind.
+void Ridgeback::chase(float dt, const Input &in)
+{
+    last_x_ = in.x, last_y_ = in.y, last_look_ = in.look;
+    if (in.look) {
+        if (!looking_) {
+            looking_ = true, look_base_yaw_ = look_yaw_goal_, look_base_pitch_ = look_pitch_goal_;
+        }
+        const float a = look_base_yaw_ + in.look_x * PI;
+        look_yaw_goal_ = atan2f(sinf(a), cosf(a)), look_pitch_goal_ = clampf(look_base_pitch_ - in.look_y, -1, 1);
+    } else if (looking_) {
+        looking_ = false;
+        if (fabsf(look_yaw_goal_) < 0.5f && fabsf(look_pitch_goal_) < 0.3f) {
+            look_yaw_goal_ = look_pitch_goal_ = 0;
+        }
+    }
+    look_yaw_ += angle_diff(look_yaw_, look_yaw_goal_) * std::min(1.f, dt * 6);
+    look_pitch_ += (look_pitch_goal_ - look_pitch_) * std::min(1.f, dt * 6);
+    V3 f{truck_.bz.x, 0, truck_.bz.z};
+    f = length(f) > 0.1f ? norm(f) : V3{0, 0, 1};
+    if (truck_.speed() < -1.5f && fabsf(look_yaw_) < 0.1f) {  // reversing: the camera swings to look the way it goes (a little)
+        f = norm(f + norm(V3{truck_.v.x, 0, truck_.v.z}) * 0.3f);
+    }
+    const float cy = cosf(look_yaw_), sy = sinf(look_yaw_);
+    const V3 dir{f.x * cy + f.z * sy, 0, f.z * cy - f.x * sy};  // the way the camera looks, turned round the truck
+    // crawling (slow in low range): closer and higher, to see where the wheels go
+    crawl_ += ((low_ && fabsf(truck_.speed()) < 3.5f ? 1.f : 0.f) - crawl_) * std::min(1.f, dt * 2);
+    // the view: stopped up high (or just on a summit), the camera draws back and up and looks out to the
+    // horizon; any pedal, steer, drag or tap brings it back (and none comes while winching)
+    const bool still = fabsf(truck_.speed()) < 0.8f && fabsf(in.y) < 0.1f && fabsf(in.x) < 0.15f && truck_.by.y > 0.7f && !truck_.winch_on;
+    rest_t_ = still && !in.look ? rest_t_ + dt : 0.f;
+    view_off_ = (view_off_ || (in.look && vista_cam_ > 0.2f)) && still;  // (a drag ends it: the look is the player's again)
+    if ((high_wait_ -= dt) <= 0) {  // how far it stands above the land round it, and above the lowest of it (now and then)
+        high_wait_ = 0.5f;
+        float around = 0, lowest = 1e9f;
+        for (int k = 0; k < 8; ++k) {
+            const float a = float(k) * TAU / 8, h = world_.coarse_h(truck_.p.x + sinf(a) * 75, truck_.p.z + cosf(a) * 75);
+            around += h, lowest = std::min(lowest, std::min(h, world_.coarse_h(truck_.p.x + sinf(a) * 130, truck_.p.z + cosf(a) * 130)));
+        }
+        high_ = truck_.p.y - around / 8, drop_ = truck_.p.y - lowest;
+        // a crest: driving on, high up, and the land falls away ahead (a valley opening): the camera draws back
+        const V3 fwd = norm(V3{truck_.bz.x, 0, truck_.bz.z} + V3{1e-4f, 0, 0});
+        // (over a rise: above the land within 50 m, and it falls 6 m or more 35-60 m ahead; the trails' own rises
+        // count, not only the big hills)
+        const float ahead = std::min(world_.coarse_h(truck_.p.x + fwd.x * 35, truck_.p.z + fwd.z * 35),
+                                     world_.coarse_h(truck_.p.x + fwd.x * 60, truck_.p.z + fwd.z * 60));
+        float near_ring = 0;
+        for (int k = 0; k < 4; ++k) {
+            const float a = float(k) * TAU / 4 + 0.4f;
+            near_ring += world_.coarse_h(truck_.p.x + sinf(a) * 50, truck_.p.z + cosf(a) * 50) * 0.25f;
+        }
+        // (or the view opening: from the eye along the way, how much of the land 100-240 m out is in sight, now
+        // against a second ago; topping a rise, it jumps from little to most: the land beyond comes into view)
+        const float eye = truck_.p.y + 2.2f;
+        float occ = -1e9f, low_seen = 1e9f;  // (and how deep it goes, of what is in sight out there)
+        int seen = 0;
+        for (int k = 1; k <= 24; ++k) {
+            const float dd = float(k) * 10, h = world_.coarse_h(truck_.p.x + fwd.x * dd, truck_.p.z + fwd.z * dd), a = (h - eye) / dd;
+            if (a >= occ) {
+                occ = a;
+                if (dd >= 100) {
+                    ++seen, low_seen = std::min(low_seen, h);
+                }
+            }
+        }
+        if (flat_dist(truck_.p, seen_at_) > 30) {  // (set down somewhere new: a camp, a tow, a load; what it saw is gone)
+            seen_ago_[0] = seen_ago_[1] = uint8_t(seen);
+        }
+        seen_at_ = truck_.p;
+        const int was = seen_ago_[0];
+        seen_ago_[0] = seen_ago_[1], seen_ago_[1] = uint8_t(seen);
+        const float reveal = seen > 0 ? truck_.p.y - low_seen : 0.f;  // (how far below, what came into view)
+        const bool opened = was <= 3 && seen >= 9 && truck_.p.y - near_ring > 1 && reveal > 6;
+        // (not on a hill's side: the land just ahead, within 30 degrees of the way, still rises over the truck; at a
+        // summit or a mesa's rim a crest may always come, the wait after a lesser one notwithstanding)
+        bool climbing = false;
+        for (int k = -1; k <= 1 && !climbing; ++k) {
+            const float a = atan2f(fwd.x, fwd.z) + float(k) * 0.5f;
+            for (int r = 1; r <= 2 && !climbing; ++r) {
+                climbing = world_.coarse_h(truck_.p.x + sinf(a) * 30 * float(r), truck_.p.z + cosf(a) * 30 * float(r)) > truck_.p.y + 2.5f;
+            }
+        }
+        int top = -1;
+        for (int i = 0; i < world_.landform_count(); ++i) {
+            const V3 s = world_.summit(i);
+            const float sd = flat_dist(s, truck_.p);
+            top = top < 0 && sd < 30 && truck_.p.y > s.y - 1.5f ? i : top;  // (on it, not passing round it)
+            // (winding up round it: its top still over the truck, whichever way the track turns, is still a climb)
+            climbing = climbing || (sd < 60 && s.y > truck_.p.y + 2.5f);
+        }
+        // (on reaching a summit's top: its moment, a mesa's flat one too; once, until the truck has been 80 m off it)
+        if (last_top_ >= 0 && flat_dist(world_.summit(last_top_), truck_.p) > 80) {
+            last_top_ = -1;
+            crest_wait_ = std::min(crest_wait_, 5.f);  // (off it: the land beyond may open again soon)
+        }
+        const bool arrived = top >= 0 && top != last_top_;
+        if (top >= 0) {
+            last_top_ = top;
+        }
+        if (arrived) {
+            crest_wait_ = 0;
+        }
+        if (((truck_.speed() > 2 && !climbing && ((truck_.p.y - near_ring > 2.5f && truck_.p.y - ahead > 6) || opened)) ||
+                (arrived && truck_.speed() > 1)) && crest_wait_ <= 0 && vista_cam_ < 0.1f) {
+            crest_t_ = 4.f, crest_wait_ = last_top_ >= 0 ? 90.f : 30.f;  // (round a summit just topped: its rims are no news)
+            if (arrived || truck_.p.y - ahead > 10 || reveal > 11) {
+                moment_t_ = std::max(moment_t_, 7.f);  // (the music's moment: a summit, or a real valley opening, not every dip)
+            } else if (truck_.p.y - ahead > 8 || reveal > 9) {
+                swell_t_ = std::max(swell_t_, 3.5f);  // (a lesser opening on the way: a short swell, the motif)
+            }
+        }
+    }
+    crest_t_ = std::max(0.f, crest_t_ - dt), crest_wait_ = std::max(0.f, crest_wait_ - dt);
+    crest_ += ((crest_t_ > 1 ? 1.f : 0.f) - crest_) * std::min(1.f, dt * (crest_t_ > 1 ? 1.6f : 0.9f));
+    int on_summit = -1, on_site = -1;  // at a summit's top or an overlook
+    for (int i = 0; i < world_.landform_count() && on_summit < 0; ++i) {
+        on_summit = flat_dist(world_.summit(i), truck_.p) < 22 ? i : -1;
+    }
+    for (int s = 0; s < world_.site_count() && on_summit < 0 && on_site < 0; ++s) {
+        // (a fire lookout's tower always gives a view: the camera goes up to its cab; an overlook, where it stands over something)
+        const Site &st = world_.site(s);
+        on_site = ((st.kind == TOWER) || (st.kind == OVERLOOK && drop_ > 9)) && flat_dist(st.p, truck_.p) < 20 ? s : -1;
+    }
+    const bool lookout = on_summit >= 0 || on_site >= 0;
+    const bool view = still && !view_off_ && !in.look && ((summit_view_ > 0 && on_summit >= 0) || (lookout && rest_t_ > 1.2f) || (rest_t_ > 3 && high_ > 12));
+    summit_view_ = std::max(0.f, summit_view_ - dt);
+    if (vista_cam_ < 0.05f && view) {  // the view begins: the way the land falls most (kept: it pans slowly about it)
+        float lowest = 1e9f, floor = 1e9f;
+        for (int k = 0; k < 16; ++k) {
+            const float a = float(k) * TAU / 16, sa = sinf(a), ca = cosf(a);
+            const float h0 = world_.coarse_h(truck_.p.x + sa * 75, truck_.p.z + ca * 75), h1 = world_.coarse_h(truck_.p.x + sa * 130, truck_.p.z + ca * 130);
+            floor = std::min(floor, std::min(h0, h1));
+            if (h0 + h1 < lowest) {
+                lowest = h0 + h1, view_yaw_ = a;
+            }
+        }
+        view_pan_ = 0;
+        // the edge that way: where the ground first falls 3 m below the truck. A hilltop's is close (the
+        // truck stays in the frame); a mesa's is far across its top, so the camera floats out to 10 m short
+        // of it, to see over
+        view_rim_ = 0;
+        for (float d = 6; d < 70 && on_summit >= 0 && world_.landform(on_summit).kind == 1; d += 4) {  // (a mesa's broad top only)
+            if (world_.ground(truck_.p.x + sinf(view_yaw_) * d, truck_.p.z + cosf(view_yaw_) * d) < truck_.p.y - 3) {
+                view_rim_ = d >= 18 ? std::min(d - 10, 24.f) : 0;
+                break;
+            }
+        }
+        const int below = int(truck_.p.y - floor + 0.5f);  // (how far the land falls away: the lowest ground round it)
+        if (on_summit >= 0) {
+            int climbed = 0;
+            for (int i = 0; i < world_.landform_count(); ++i) {
+                climbed += int(summits_ >> i & 1);
+            }
+            snprintf(view_title_, sizeof(view_title_), "%s", world_.summit_name(on_summit));
+            char sub[96];  // (formatted wide, then fitted)
+            snprintf(sub, sizeof(sub), "%d m above the land  ·  summit %d of %d", std::clamp(below, 0, 999), std::min(climbed, 99), std::min(world_.landform_count(), 99));
+            snprintf(view_sub_, sizeof(view_sub_), "%.47s", sub);
+        } else if (on_site >= 0) {
+            snprintf(view_title_, sizeof(view_title_), "%s", site_name(world_.site(on_site).name));
+            const bool tower = world_.site(on_site).kind == TOWER;
+            const int up = below + (tower ? 9 : 0);  // (from a tower: its cab's height too)
+            if (up >= 6 && tower) {
+                snprintf(view_sub_, sizeof(view_sub_), "From the cab  ·  %d m up", std::min(up, 999));
+            } else if (up >= 6) {
+                snprintf(view_sub_, sizeof(view_sub_), "Overlook  ·  %d m above the valley", std::min(up, 999));
+            } else {
+                snprintf(view_sub_, sizeof(view_sub_), "%s", site_kind_name(world_.site(on_site).kind));
+            }
+        } else {
+            view_title_[0] = view_sub_[0] = 0;
+        }
+        view_tower_ = on_site >= 0 && world_.site(on_site).kind == TOWER ? 1.f : 0.f;
+        if (on_summit >= 0 || on_site >= 0) {
+            insight_wait_ = 2.5f;  // (said once the view has settled)
+        }
+    }
+    if (insight_wait_ > 0 && (insight_wait_ -= dt) <= 0) {
+        if (vista_cam_ > 0.5f) {
+            in_sight_toast(view_yaw_);
+        }
+    }
+    if (vista_cam_ < 0.05f && !view) {  // (no view: nothing marked, nothing to say)
+        n_marks_ = 0, insight_wait_ = 0;
+    }
+    view_pan_ += dt * vista_cam_;
+    vista_cam_ += ((view ? 1.f : 0.f) - vista_cam_) * std::min(1.f, dt * (view ? 0.7f : 3.f));
+    // the view: the camera swings round the truck to stand behind and well above it from the drop, a little
+    // off to the side (the truck small in the frame's lower left), and looks out over the fall 13 degrees
+    // down, panning slowly
+    const float v = smoothstep(0, 1, vista_cam_);
+    const float chase_yaw = atan2f(dir.x, dir.z), out_yaw = view_yaw_ + 0.3f * sinf(view_pan_ * 0.11f);
+    const float yaw = chase_yaw + angle_diff(chase_yaw, out_yaw) * v;
+    const V3 vd{sinf(yaw), 0, cosf(yaw)}, side{vd.z, 0, -vd.x};
+    const float c = smoothstep(0, 1, crest_) * (1 - v);  // (a crest: back and up, looking out; not in a view)
+    tow_cam_ += ((tow_ >= 0 && tow_free_ ? 1.f : 0.f) - tow_cam_) * std::min(1.f, dt * 1.2f);  // (towing: back and up, the haul in view)
+    const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 3.f * v + 3.5f * c + 8.f * tow_cam_,
+          up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + (5.f + 7.f * view_tower_) * v + 2.4f * c + 4.5f * tow_cam_;  // (from a tower: up at its cab)
+    V3 want = truck_.p + vd * (view_rim_ * v) - vd * back + side * (6.f * v) + V3{0, std::max(0.9f, up), 0};
+    {
+        // (a building between the truck and the camera, or round it: the camera comes in to stand before it, higher)
+        const float t = building_cut(truck_.p, want);
+        if (t < 1) {
+            want = truck_.p + (want - truck_.p) * std::max(0.3f, t - 0.06f) + V3{0, (1 - t) * 2.6f, 0};
+        }
+    }
+    want.y = std::max(want.y, world_.ground(want.x, want.z) + 1.5f);
+    if (!eye_set_) {
+        eye_ = want, eye_set_ = true;
+    }
+    eye_ = eye_ + (want - eye_) * std::min(1.f, dt * (in.look ? 9.f : 5.f));
+    eye_.y = std::max(eye_.y, world_.ground(eye_.x, eye_.z) + 1.2f);
+    const V3 near = truck_.p + vd * (2.4f + 0.8f * crawl_ - 1.6f * std::max(0.f, look_pitch_)) + V3{0, 0.8f - 0.4f * crawl_, 0};
+    const float aim = yaw - 0.22f * v;  // (a little toward the truck: it sits in the frame's left third)
+    const V3 far = eye_ + V3{sinf(aim), 0, cosf(aim)} * 80 + V3{0, -80 * 0.23f, 0};  // (the view: out over the fall, 13 degrees down)
+    cam_.look_at(eye_, near + (far - near) * std::max(v, 0.35f * c));
+}
+
+// Where along a to b (0..1, flat) the line first meets a building's footprint (a camp's, a cabin's, a wreck, an
+// arch's pillars, falls, a giant tree), a margin round each; 1 when it meets none.
+float Ridgeback::building_cut(V3 a, V3 b) const
+{
+    float first = 1;
+    auto circle = [&](V3 c, float r) {
+        const float dx = b.x - a.x, dz = b.z - a.z, fx = a.x - c.x, fz = a.z - c.z;
+        const float A = dx * dx + dz * dz, B = 2 * (fx * dx + fz * dz), C = fx * fx + fz * fz - r * r;
+        if (A < 1e-6f || C < 0) {  // (the truck itself inside it: no help moving the camera)
+            return;
+        }
+        const float disc = B * B - 4 * A * C;
+        if (disc < 0) {
+            return;
+        }
+        const float t = (-B - sqrtf(disc)) / (2 * A);
+        if (t >= 0 && t < first) {
+            first = t;
+        }
+    };
+    for (int s = 0; s < world_.site_count(); ++s) {
+        const Site &site = world_.site(s);
+        if (flat_dist(site.p, a) > 30) {
+            continue;
+        }
+        const float yaw = site_yaw(s);
+        const V3 x{cosf(yaw), 0, -sinf(yaw)}, z{sinf(yaw), 0, cosf(yaw)};
+        auto at = [&](float lx, float lz) {
+            return site.p + x * lx + z * lz;
+        };
+        switch (site.kind) {
+        case CAMP:
+            circle(at(0, 0), 3.6f);
+            break;
+        case CABIN:
+            circle(at(0, 0), 3.3f);
+            break;
+        case WRECK:
+            if (!(salvaged_ >> s & 1) && s != tow_) {
+                circle(at(0, 0), 2.4f);
+            }
+            break;
+        case ARCH:
+            circle(at(-3.2f, 0), 2.0f), circle(at(3.2f, 0), 2.0f);
+            break;
+        case FALLS:
+            circle(at(0, -2.0f), 3.6f);
+            break;
+        case GIANT:
+            circle(at(0, 0), 2.2f);
+            break;
+        default:
+            break;
+        }
+    }
+    return first;
+}
+
+// A climb crate's pennant plainly in sight: 30-100 m off and ahead, in clear weather and short of the haze, nothing in
+// the way (the ground and the trees' crowns on the line to its flag); none of them climbed to yet (once one is, no
+// need to say).
+bool Ridgeback::pennant_seen()
+{
+    if (weather_.rain > 0.3f || weather_.dust > 0.3f || weather_.snow > 0.3f) {
+        return false;
+    }
+    for (int i = 0; i < World::CRATES; ++i) {
+        if (world_.crate_climb(i) && (crates_ >> i & 1)) {
+            return false;
+        }
+    }
+    View v;  // (the haze as drawn: a pennant past half of it is the haze's colour, not red)
+    set_light(&v);
+    for (int i = 0; i < World::CRATES; ++i) {
+        const V3 top = world_.crate(i) + V3{0, 2.9f, 0};
+        const float d = flat_dist(top, cam_.pos);
+        if (!world_.crate_climb(i) || top.z >= BAND * float(world_.open_regions) || d < 30 || d > 100 || v.light.fog(d) > 0.45f ||
+                dot(norm(top - cam_.pos), cam_.fwd) < 0.85f) {
+            continue;
+        }
+        if (line_clear(cam_.pos, top)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Nothing between the eye and a point: no ground over the line, no tree's crown across it (a crown about 0.3 of the
+// tree's height wide each way, from a fifth of its height up).
+bool Ridgeback::line_clear(V3 eye, V3 at)
+{
+    const float len = flat_dist(eye, at);
+    const int n = std::max(2, int(len / 4));
+    for (int k = 1; k < n; ++k) {
+        const V3 q = eye + (at - eye) * (float(k) / float(n));
+        if (world_.ground(q.x, q.z) > q.y - 0.3f) {
+            return false;
+        }
+    }
+    const float B = CELL * 3;  // (a tree to a 6 m block)
+    const float ux = (at.x - eye.x) / std::max(len, 0.01f), uz = (at.z - eye.z) / std::max(len, 0.01f);
+    int last_i = -(1 << 30), last_j = -(1 << 30);
+    for (float s = 2; s < len - 1; s += 3) {
+        const int bi = int(floorf((eye.x + ux * s) / B)), bj = int(floorf((eye.z + uz * s) / B));
+        if (bi == last_i && bj == last_j) {
+            continue;
+        }
+        last_i = bi, last_j = bj;
+        for (int j = bj - 1; j <= bj + 1; ++j) {
+            for (int i = bi - 1; i <= bi + 1; ++i) {
+                Tree t;
+                if (!world_.tree_in(i, j, &t)) {
+                    continue;
+                }
+                const float along = clampf((t.base.x - eye.x) * ux + (t.base.z - eye.z) * uz, 0, len);
+                const float off = sqrtf(sq(eye.x + ux * along - t.base.x) + sq(eye.z + uz * along - t.base.z));
+                const float r = t.kind == 2 ? 0.15f * t.h : t.kind == 3 ? 0.6f : 0.3f * t.h, y = eye.y + (at.y - eye.y) * along / std::max(len, 0.01f);
+                if (off < r && y > t.base.y + 0.2f * t.h && y < t.base.y + t.h) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// ---- what happens as it drives -----------------------------------------------------------------
+
+void Ridgeback::progress(float dt)
+{
+    knock_wait_ = std::max(0.f, knock_wait_ - dt);
+    cargo_wait_ = std::max(0.f, cargo_wait_ - dt);
+    rattle_wait_ = std::max(0.f, rattle_wait_ - dt);
+    if (!locker_hint_ && !demo_ && tiers_[P_LOCKERS] == 0 && marks_ >= LOCKER_PRICE && fabsf(truck_.speed()) < 3) {
+        const int camp = nearest_base(truck_.p);  // (at a camp, with the Marks: what makes the climbs)
+        if (camp >= 0 && world_.site(camp).kind == CAMP && flat_dist(world_.site(camp).p, truck_.p) < 30) {  // (a camp's garage: not a cabin's)
+            toast("%d Marks: lockers at the garage, and steep climbs go", LOCKER_PRICE);
+            locker_hint_ = true;
+        }
+    }
+    break_wait_ -= dt;
+    if (!demo_ && !bot_ && break_wait_ <= 0 && fabsf(truck_.speed()) > 1.5f) {  // a ravine or a wall ahead, off the trail: what it is, the first time
+        break_wait_ = 0.5f;
+        const V3 fwd = norm(V3{truck_.bz.x, 0, truck_.bz.z}), ahead = truck_.p + fwd * (truck_.speed() > 0 ? 12.f : -12.f);
+        const int b = world_.in_break(ahead.x, ahead.z, 2);
+        if (b >= 0 && world_.trail_distance(truck_.p.x, truck_.p.z) > 8) {
+            const Break &k = world_.brk(b);
+            const uint8_t bit = uint8_t(1 << (k.region * 2 + k.kind));
+            if (!(break_told_ & bit)) {
+                break_told_ |= bit;
+                const char *name = break_name(k.kind, k.region);
+                toast("%c%s ahead: %s, or find a notch", toupper(name[0]), name + 1, k.kind ? "trails cut through it" : "cross where a trail does");
+            }
+        }
+    }
+    pennant_wait_ -= dt;
+    if (!pennant_hint_ && !demo_ && !bot_ && pennant_wait_ <= 0) {
+        pennant_wait_ = 0.25f;
+        pennant_seen_t_ = pennant_seen() ? pennant_seen_t_ + 0.25f : 0;
+        if (pennant_seen_t_ >= 1) {
+            pennant_hint_ = true;
+            toast("A red pennant up there: a crate on a climb. Find a way up");
+        }
+    }
+    moment_t_ = std::max(0.f, moment_t_ - dt);
+    swell_t_ = std::max(0.f, swell_t_ - dt);
+    gate_wait_ = std::max(0.f, gate_wait_ - dt);
+    deep_wait_ = std::max(0.f, deep_wait_ - dt);
+    save_wait_ = std::max(0.f, save_wait_ - dt);
+    // wheels struck hard: a rock or a hole taken fast slams a wheel's travel shut, and the truck takes it
+    // (on rock, more); a gentle crawl over the same rock does nothing
+    for (int k = 0; k < 4; ++k) {
+        VehicleWheel &wh = truck_.wheel[k];
+        // (the fastest its travel closed in any physics step since the last frame: the same at any frame rate)
+        const float closing = wh.hit * STRIKE_K;
+        wh.hit = 0, strike_wait_[k] = std::max(0.f, strike_wait_[k] - dt), rattle_t_[k] = std::max(0.f, rattle_t_[k] - dt);
+        const float strike = STRIKE + 0.7f * float(tiers_[P_SUSPENSION]);  // (long travel soaks up more of a hit)
+        if (wh.contact && closing > strike * 0.6f && closing <= strike && rattle_t_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {
+            // (a hard jolt that did no harm yet: a thud, and the warning, before one does harm)
+            events_ |= EV_THUD;
+            rattle_t_[k] = 0.3f;
+            knock_cargo(0.003f);  // (a load rattled about: a little worse each time)
+            if (wh.rock && rattle_tip_ < 3 && rattle_wait_ <= 0) {  // (the words only for rock: any jolt thuds)
+                toast("Easy: the rocks are rattling the truck. Slower, or it breaks");
+                ++rattle_tip_, rattle_wait_ = 60;
+            }
+        }
+        if (wh.contact && closing > strike && strike_wait_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {  // (moving: not set down)
+            const float dmg = std::min(0.06f, (closing - strike) * 0.012f * (wh.rock ? (aired_ ? 2.1f : 1.6f) : 1.f) * armour());  // (a soft tyre's rim nearer the rock)
+            condition_ = std::max(0.f, condition_ - dmg);
+            strike_wait_[k] = 0.3f;
+            events_ |= EV_HIT;  // (every knock that costs: heard and felt)
+            knock_cargo(0.012f + dmg);
+            if (dmg > 0.03f && wear_.n_spots < VehicleFx::MAX_SPOTS) {  // a scrape low on that side
+                wear_.spots[wear_.n_spots++] = {uint8_t(k & 1), fx_.rng.range(-1.6f, 1.4f), fx_.rng.range(0.2f, 0.35f), 0.05f + dmg * 0.6f, fx_.rng.range(0, TAU), 0x4A4642};
+            }
+            if (dmg > 0.025f && hit_tip_ < 2 && knock_wait_ <= 0) {
+                toast(condition_ < 0.5f ? "That hurt: the truck is at %d%%. Slower over rock, or a repair kit" : "Hit hard: %d%%", int(condition_ * 100 + 0.5f));
+                ++hit_tip_, knock_wait_ = 20;
+            }
+        }
+    }
+    // knocks and rolls
+    if (truck_.impact > 3.2f && !in_hit_ && length(truck_.v) > 2.2f) {  // a knock (the body against the ground, moving): charged once, as it lands
+        in_hit_ = true;
+        const float dmg = std::min(0.15f, (truck_.impact - 3.2f) * 0.032f * armour());
+        condition_ = std::max(0.f, condition_ - dmg);
+        events_ |= EV_HIT;
+        if (dmg > 0.03f && wear_.n_spots < VehicleFx::MAX_SPOTS) {  // a scrape on the paint
+            const int side = fx_.rng.below(3);
+            wear_.spots[wear_.n_spots++] = {uint8_t(side), side < 2 ? fx_.rng.range(-1.6f, 1.4f) : fx_.rng.range(-0.6f, 0.6f), fx_.rng.range(0.25f, 0.5f),
+                                            0.06f + dmg * 0.4f, fx_.rng.range(0, TAU), 0x5A5650
+                                           };
+        }
+        knock_cargo(0.03f + dmg * 0.5f);
+    } else if (truck_.impact < 2.f) {
+        in_hit_ = false;
+    }
+    // stuck: the pedal down, the wheels spinning, going nowhere
+    float spinning = 0;
+    for (const VehicleWheel &wh : truck_.wheel) {
+        spinning += wh.contact && fabsf(truck_.ctl.throttle) > 0.3f ? clampf(wh.slip - 1, 0, 1) : 0;
+    }
+    // (or the pedal down and going nowhere at all: bellied in mud, the light wheel of an open axle idling)
+    // (off the pedal it fades: a second's pause keeps it, for the boards; longer and it is over)
+    const bool pressing = fabsf(truck_.ctl.throttle) > 0.3f;
+    off_pedal_t_ = pressing ? 0.f : off_pedal_t_ + dt;
+    stuck_t_ = pressing && (fabsf(truck_.speed()) < 0.3f || (fabsf(truck_.speed()) < 0.7f && spinning > 0.8f)) ? stuck_t_ + dt
+               : off_pedal_t_ > 1.2f || fabsf(truck_.speed()) > 1.5f ? 0.f : std::max(0.f, stuck_t_ - dt * 0.5f);
+    if (stuck_t_ > 2.5f && stuck_t_ - dt <= 2.5f) {  // stuck: what would help, the likeliest first
+        float free = 0;
+        for (const VehicleWheel &wh : truck_.wheel) {
+            free = std::max(free, wh.contact ? wh.free_spin : 0.f);
+        }
+        const bool soft_under = truck_.wheel[0].surface == truck_.wheel[1].surface && world_.sink_at(truck_.p.x, truck_.p.z, truck_.wheel[0].surface) > 0.05f;
+        if (spin_tip_t_ <= 0 && coach_tips_ < 3 && (!low_ || (soft_under && !aired_))) {  // (a new driver: the truck's own tricks first)
+            toast(!low_ ? "Stuck: tap Low for low range (slow, strong), and Air to let the tyres down in mud or sand"
+                  : "In the mud: tap Air to let the tyres down, they float and grip");
+            spin_tip_t_ = 60, ++coach_tips_;
+        } else if (free > 0.5f && !lock_ && tiers_[P_LOCKERS] > 0 && spin_tip_t_ <= 0) {
+            toast("A wheel spins on its own: tap Lock to drive both sides");
+            spin_tip_t_ = 60;
+        } else if (free > 0.5f && !lock_ && spin_tip_t_ <= 0 && spin_tips_ < 3) {
+            toast("A wheel spins on its own (open axles): winch up, or fit lockers at a camp's garage");
+            spin_tip_t_ = 60, ++spin_tips_;
+        } else if (boards_ > 0 && boards_t_ <= 0 && spin_tip_t_ <= 0) {
+            toast("Stuck? %s to lay traction boards (%d left)", act(false), boards_);
+            spin_tip_t_ = 60;
+        }
+    }
+    if (stuck_t_ > 12 && stuck_t_ - dt <= 12 && !truck_.winch_on) {  // still stuck after all that: the bigger tools
+        toast(boards_ > 0 && boards_t_ <= 0 ? "Still stuck: aim at a tree or a rock and tap Winch (or drive a stake), or lay boards"
+              : "Still stuck: aim at a tree or a rock and tap Winch, or drive a stake to winch to");
+    }
+    spin_tip_t_ = std::max(0.f, spin_tip_t_ - dt);
+    boards_t_ = std::max(0.f, boards_t_ - dt);
+    if (boards_t_ > 0) {  // (on the boards: out of the ruts)
+        for (VehicleWheel &wh : truck_.wheel) {
+            wh.sink *= 1 - std::min(1.f, dt * 2.5f);
+        }
+    }
+    const bool aired = truck_.airborne();
+    if ((!aired && air_t_ > 0.35f) || (truck_.impact > 1.6f && !in_hit_ && !in_thud_)) {  // a landing: a thud
+        events_ |= EV_THUD;
+        in_thud_ = true;
+    } else if (truck_.impact < 1.f) {
+        in_thud_ = false;
+    }
+    air_t_ = aired ? air_t_ + dt : 0.f;
+    if (condition_ < 0.3f && fx_.rng.f() < dt * 5) {  // limping: smoke from under the bonnet
+        fx_.emit(FX_SMOKE, truck_.at({fx_.rng.range(-0.3f, 0.3f), 0.62f, 1.4f}), truck_.v * 0.6f + V3{0, 0.8f, 0}, 0.12f, 1.4f, 0x58585A, 0.7f, 0.5f);
+    }
+    const bool upside = truck_.by.y < 0.25f;
+    if (truck_.by.y > 0.6f) {
+        rolled_ = false;  // back on its wheels (by itself or righted): the next roll counts again
+    }
+    if (upside && !rolled_) {
+        rolled_ = true;
+        condition_ = std::max(0.f, condition_ - 0.06f * armour());
+        events_ |= EV_HIT;
+        knock_cargo(0.35f);  // (over on its roof: the load went everywhere)
+    }
+    flipped_for_ = upside && fabsf(truck_.speed()) < 1.5f ? flipped_for_ + dt : 0;
+    if (flipped_for_ > 1.2f && flipped_for_ - dt <= 1.2f) {
+        toast("Rolled! %s to right the truck", act(true));
+    }
+    // into water at a pace: a splash
+    bool wading = false;
+    for (const VehicleWheel &wh : truck_.wheel) {
+        wading = wading || (wh.contact && wh.water);
+    }
+    if (wading && !was_wading_ && fabsf(truck_.speed()) > 2.5f) {
+        events_ |= EV_SPLASH;
+    }
+    was_wading_ = wading;
+    // too deep for the snorkel
+    float level;
+    if (world_.water(truck_.p.x, truck_.p.z, &level)) {
+        const float depth = level - world_.ground(truck_.p.x, truck_.p.z);
+        if (depth > wade()) {
+            condition_ = std::max(0.f, condition_ - dt * 0.05f);
+            if (deep_wait_ <= 0) {
+                toast("Too deep! Water in the engine");
+                deep_wait_ = 5;
+                events_ |= EV_WARN;
+            }
+        }
+    }
+    // fuel
+    // (once at a fifth, once at a tenth, once empty, and empty again only when the pedal is tried a while later;
+    // never over a view)
+    const int stage = fuel_ <= 0 ? 3 : fuel_ < tank() * 0.1f ? 2 : fuel_ < tank() * 0.2f ? 1 : 0;
+    if (fuel_ > tank() * 0.25f) {
+        fuel_stage_ = 0;
+    }
+    const bool again = stage == 3 && fuel_stage_ == 3 && low_fuel_warned_ <= 0 && fabsf(truck_.ctl.throttle) > 0.3f;
+    if ((stage > fuel_stage_ || again) && vista_cam_ < 0.3f) {
+        toast(stage == 3 ? "Out of fuel: %s for a jerry can or a tow" : stage == 2 ? "Fuel very low: a camp or a jerry can soon" : "Fuel low", act(false));
+        fuel_stage_ = stage, low_fuel_warned_ = 60;
+        events_ |= EV_WARN;
+    }
+    low_fuel_warned_ = std::max(0.f, low_fuel_warned_ - dt);
+    // regions
+    region_ = region_at(truck_.p.z);
+    if (region_ != last_region_) {
+        toast("%s", region_name(region_));
+        last_region_ = region_;
+    }
+    {
+        const int open = open_regions();
+        if (open > world_.open_regions && !demo_) {  // (reputation from salvage, a trail, a place: a pass opens; said)
+            toast("The pass to %s is open!", region_name(open - 1));
+            events_ |= EV_FANFARE;
+        }
+        world_.open_regions = open;
+    }
+    // the map fills in round the truck
+    explore_wait_ -= dt;
+    if (explore_wait_ <= 0) {
+        explore_wait_ = 0.5f;
+        for (int dz = -2; dz <= 2; ++dz) {
+            for (int dx = -2; dx <= 2; ++dx) {
+                const float x = truck_.p.x + float(dx) * EXC, z = truck_.p.z + float(dz) * EXC;
+                if (dx * dx + dz * dz <= 5) {
+                    mark_explored(x, z);
+                }
+            }
+        }
+    }
+    // places found, camps reached
+    for (int s = 0; s < world_.site_count(); ++s) {
+        const Site &site = world_.site(s);
+        const float d = flat_dist(site.p, truck_.p);
+        const bool here = d < (site.kind == CAMP ? 16.f : 14.f);
+        if (!here || site.region >= world_.open_regions) {
+            continue;
+        }
+        if (!(found_ >> s & 1)) {
+            found_ |= uint64_t(1) << s;
+            if (site.kind == CAMP) {
+                toast("Reached %s: the map shows what is near", site_name(site.name));
+                reveal(site.p, 130);
+            } else {
+                const int pay = int(150 * REGION_PAY[site.region]);  // (finding pays: as much as a short job)
+                earn(pay);
+                rep_ += 5;
+                events_ |= EV_PICKUP | EV_DISCOVER;
+                if (site.kind == TOWER || site.kind == OVERLOOK) {
+                    reveal(site.p, 200);  // from up there you see far
+                }
+                region_complete(site.region);  // (said first: a card coming up keeps it for after)
+                if (!bot_ && !menu_.open && fabsf(truck_.speed()) < 3) {  // a card: what it is, a line of its story (driving on: a toast)
+                    found_site_ = s, found_pay_ = pay;
+                    open_menu(M_FOUND);
+                } else {
+                    toast("Found %s: +%d Marks", site_name(site.name), pay);
+                }
+            }
+            events_ |= EV_SAVE;
+        }
+        if (is_base(s)) {
+            jacks_ = 2;  // a base's workshop: the jacks, stakes and boards back in the truck
+            anchors_ = std::max(anchors_, 2), boards_ = 2;
+        }
+        if (is_base(s) && camp_ != s) {
+            camp_ = s;
+            events_ |= EV_SAVE;
+        }
+    }
+    // the job
+    if (done_card_ && !menu_.open && !map_open_) {  // (a job's done card that waited for another card)
+        done_card_ = false;
+        open_menu(M_DONE);
+    }
+    if (job_.kind != J_RECOVER) {
+        stranded_hooked_ = false;  // (the job given up)
+    }
+    if (stranded_leave_ > 0) {  // the truck pulled free drives off
+        stranded_leave_ -= dt;
+        stranded_ = stranded_ + V3{sinf(stranded_yaw_), 0, cosf(stranded_yaw_)} * (3.f * dt);
+        stranded_.y = world_.ground(stranded_.x, stranded_.z);
+    }
+    if (job_.kind == J_RECOVER) {
+        job_.time += dt;
+        recover(dt);
+    } else if (job_.kind != J_NONE) {
+        job_.time += dt;
+        const Site &to = world_.site(job_.to);
+        if (flat_dist(to.p, truck_.p) < (to.kind == CAMP ? 16.f : 14.f) && fabsf(truck_.speed()) < 4) {
+            finish_job();
+        }
+    }
+    challenges(dt);
+    meteorites(dt);
+    wildlife(dt);
+    check_feats(dt);
+    if (!demo_ && !bot_ && jobs_done_ < 3 && lifetime_ < 600 && hint_ < 4) {  // a new driver's tips, a minute or so apart
+        static const float AT[4] = {25, 70, 125, 190};
+        static const char *const TIP[4] = {
+            "Tip: the blue flags on hilltops are summits. Open the map and tap one to pin it",
+            "Tip: the grey dots on the map are places not yet found. Each pays, and goes in the logbook",
+            "Tip: jobs from a camp's board open old cabins and, with your reputation, the passes",
+            "Tip: stuck? Low range, lockers and letting air out first; then the winch, or boards",
+        };
+        if (time_ > AT[hint_]) {
+            toast("%s", TIP[hint_++]);
+        }
+    }
+    if (pin_on_ && flat_dist(pin_, truck_.p) < 15) {
+        pin_on_ = false;
+        toast("Here: the pin is off the map");
+    }
+    for (int i = 0; i < world_.landform_count(); ++i) {  // a summit reached: the view, the map below, a reward
+        const V3 top = world_.summit(i);
+        if (!(summits_ >> i & 1) && world_.landform(i).region < world_.open_regions && flat_dist(top, truck_.p) < 14 && truck_.p.y > top.y - 4) {
+            summits_ = uint16_t(summits_ | 1 << i);
+            const int pay = int(260 * REGION_PAY[world_.landform(i).region]);
+            earn(pay);
+            rep_ += 20;
+            reveal(top, 320);
+            toast("%s: the summit! +%d Marks, the land below mapped", world_.summit_name(i), pay);
+            summit_view_ = 8;
+            events_ |= EV_LEVEL | EV_FANFARE | EV_SAVE;
+        }
+    }
+    for (int i = 0; i < World::CRATES; ++i) {  // a crate found: a colour inside (the first four), else Marks
+        if (!(crates_ >> i & 1) && world_.crate(i).z < BAND * float(world_.open_regions) &&
+                flat_dist(world_.crate(i), truck_.p) < (world_.crate_climb(i) ? 5.5f : 3.6f)) {  // (up a climb: the lip may stop the truck short)
+            crates_ = uint16_t(crates_ | 1 << i);
+            if (world_.crate_climb(i)) {  // a climber's cache: up a real climb, the next tier of a climbing part (to the second),
+                static const int CLIMBING[3] = {P_TYRES, P_SUSPENSION, P_LOCKERS};  // else twice the Marks; a lesser climb's, half again
+                int part = -1;
+                for (const int p : CLIMBING) {
+                    if (world_.crate_hard(i) && tiers_[p] < 2 && (part < 0 || PARTS[p].price[tiers_[p] + 1] < PARTS[part].price[tiers_[part] + 1])) {
+                        part = p;
+                    }
+                }
+                if (part >= 0) {
+                    ++tiers_[part];
+                    apply_parts();
+                    toast("A climber's cache! %s fitted", part_what(part, tiers_[part]));
+                } else {
+                    const int pay = int((world_.crate_hard(i) ? 600 : 450) * REGION_PAY[region_at(world_.crate(i).z)]);
+                    earn(pay);
+                    toast("A climber's cache! Inside: %d Marks", pay);
+                }
+                events_ |= EV_PICKUP | EV_FANFARE | EV_SAVE;
+                continue;
+            }
+            int got = 0;
+            for (int k = SHOP_LIVERIES; k < NLIVERIES; ++k) {
+                got += int(owned_ >> k & 1);
+            }
+            int cheapest = -1;  // the part whose next tier costs least (a crate of spares fits it)
+            for (int p = 0; p < NPARTS; ++p) {
+                if (tiers_[p] + 1 < PARTS[p].tiers && (cheapest < 0 || PARTS[p].price[tiers_[p] + 1] < PARTS[cheapest].price[tiers_[cheapest] + 1])) {
+                    cheapest = p;
+                }
+            }
+            if (got < NLIVERIES - SHOP_LIVERIES) {
+                const int lv = SHOP_LIVERIES + got;
+                owned_ |= 1 << lv;
+                toast("A crate! Inside: %s paint (in the paint shop)", livery(lv).name);
+            } else if (popcount(crates_) % 3 == 0 && cheapest >= 0) {
+                ++tiers_[cheapest];
+                apply_parts();
+                toast("A crate of spares: %s fitted", part_what(cheapest, tiers_[cheapest]));
+            } else {
+                const int pay = int(300 * REGION_PAY[region_at(world_.crate(i).z)]);
+                earn(pay);
+                toast("A crate! Inside: %d Marks of spares", pay);
+            }
+            events_ |= EV_PICKUP | EV_SAVE;
+        }
+    }
+    if (truck_.winch_on && !truck_.reeling && truck_.tension < 200 && truck_.cable < 3 && !pulling()) {
+        truck_.winch_on = false;
+        toast("Reeled in: the winch lets go");
+    }
+    if (save_wait_ <= 0 && !demo_) {  // now and then, so a crash loses little
+        save_wait_ = 90;
+        events_ |= EV_SAVE;
+    }
+    score_ = marks_;
+}
+
+// A recovery: find the stuck truck, hook the winch on and hold still while it drags it out of the mud.
+void Ridgeback::recover(float dt)
+{
+    const float d = flat_dist(stranded_, truck_.p);
+    if (!stranded_seen_ && d < 28) {
+        stranded_seen_ = true;
+        toast("There it is: hook the winch on and pull it free");
+    }
+    if (!stranded_hooked_) {
+        return;
+    }
+    if (!truck_.winch_on) {
+        stranded_hooked_ = false;
+        return;
+    }
+    // It holds on by how deep it sits and how steep the ground is: it only comes while the cable beats that
+    // (a weak winch on a deep one, or your truck sliding toward it: find a better spot, or a stronger winch).
+    const V3 hook = truck_.at(truck_.winch_mount);
+    const float soft = clampf(world_.softness(stranded_.x, stranded_.z), 0, 1), steep = 1 - world_.terrain(stranded_.x, stranded_.z).n.y;
+    const float resist = 2200 + 2600 * soft + 6000 * steep;
+    const float l = flat_dist(stranded_, hook);
+    if (truck_.tension > resist && l > 2.8f) {  // coming, slowly, throwing mud (up to your bumper)
+        const V3 to{hook.x - stranded_.x, 0, hook.z - stranded_.z};
+        const float sp = std::min(truck_.winch_speed, 0.8f * (truck_.tension - resist) / resist);  // a strong winch drags it as fast as it reels
+        stranded_ = stranded_ + to * (sp * dt / l);
+        stranded_.y = world_.ground(stranded_.x, stranded_.z);
+        truck_.anchor = stranded_ + V3{0, 0.9f, 0};
+        if (fx_.rng.f() < dt * 10) {
+            fx_.emit(FX_GRIT, stranded_ + V3{fx_.rng.range(-1, 1), 0.3f, fx_.rng.range(-1.5f, 1.5f)},
+                     V3{fx_.rng.range(-1, 1), fx_.rng.range(1, 3), fx_.rng.range(-1, 1)}, 0.05f, 0.9f, 0x3E2C1E);
+        }
+    } else if (truck_.reeling && truck_.tension >= 0.95f * truck_.winch_force && stranded_warn_ <= 0) {
+        const bool sliding = fabsf(truck_.speed()) > 0.3f;
+        toast("%s", truck_.winch_force < resist ? "It won't budge: a stronger winch, or pull it off the slope another way"
+              : sliding                         ? "Hold your truck still: it's sliding"
+              : "Slow going: it's deep in. A stronger winch would be quicker");
+        stranded_warn_ = sliding ? 6 : 20;
+    }
+    stranded_warn_ -= dt;
+    const bool firm = soft < 0.55f && world_.terrain(stranded_.x, stranded_.z).n.y > 0.88f;
+    const float moved = flat_dist(stranded_, stranded_start_);
+    stranded_firm_ = firm && moved > 4.f ? stranded_firm_ + dt : 0.f;
+    stranded_pull_ = clampf(moved / 8.f, 0, 1);
+    if (l <= 2.8f && moved < 1.f) {  // at your bumper but hardly moved (your truck slid to it): no room left
+        truck_.winch_on = truck_.reeling = false;
+        stranded_hooked_ = false;
+        toast("Your truck slid up to it: back off, brace, and hook again");
+        return;
+    }
+    if (stranded_firm_ > 1.2f || moved > 18 || (l <= 2.8f && moved >= 1.f)) {  // on firm ground, or at your bumper: free
+        truck_.winch_on = truck_.reeling = false;
+        stranded_hooked_ = false;
+        stranded_leave_ = 5;
+        finish_job();
+    }
+}
+
+// Meteorites: at night a star falls now and then and lands within a couple
+// of hundred metres, glowing; winched out (a taut cable for a few seconds,
+// longer for bigger ones; the biggest need a stronger winch) they pay.
+void Ridgeback::meteorites(float dt)
+{
+    if (streak_ >= 0) {
+        streak_ += dt / 1.3f;
+        if (streak_ > 1) {
+            streak_ = -1;
+        }
+    }
+    if (dusk() > 0.55f && (meteor_wait_ -= dt) <= 0) {
+        meteor_wait_ = rng_.range(50, 100);
+        int slot = -1;
+        for (int i = 0; i < MAX_METEORS; ++i) {
+            if (!meteors_[i].on) {
+                slot = i;
+            }
+        }
+        for (int tries = 0; tries < 10 && slot >= 0; ++tries) {
+            const float a = rng_.range(0, TAU), d = rng_.range(90, 220);
+            const V3 p{truck_.p.x + sinf(a) * d, 0, truck_.p.z + cosf(a) * d};
+            float level;
+            if (fabsf(p.x) > HALF_W - 70 || p.z < 30 || p.z > BAND * float(world_.open_regions) - 30 || world_.water(p.x, p.z, &level) ||
+                    world_.terrain(p.x, p.z).n.y < 0.85f || world_.in_break(p.x, p.z, 4) >= 0) {  // (not down a ravine)
+                continue;
+            }
+            Meteorite &m = meteors_[slot];
+            m = {{p.x, world_.ground(p.x, p.z), p.z}, float(1 + int(rng_.f() * rng_.f() * 3)), 0, true};
+            streak_ = 0;
+            const V3 dir = norm(V3{p.x - truck_.p.x, 0, p.z - truck_.p.z});
+            streak_from_ = norm(dir * 0.5f + V3{rng_.range(-0.4f, 0.4f), 0.75f, 0});
+            streak_to_ = norm(dir + V3{0, 0.06f, 0});
+            static const char *const WAY[8] = {"north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"};
+            toast("A falling star came down to the %s!", WAY[int(fmodf(atan2f(dir.x, dir.z) / TAU * 8 + 8.5f, 8))]);
+            events_ |= EV_POWER;
+            break;
+        }
+    }
+    salvage(dt);
+    if (hooked_ >= 0) {
+        Meteorite &m = meteors_[hooked_];
+        if (!truck_.winch_on || !m.on) {
+            hooked_ = -1;
+        } else if (tiers_[P_WINCH] + (TRUCKS[vehicle_].winch >= 1.5f ? 1 : 0) + 1 < int(ceilf(m.size))) {  // (each winch its size, as labelled; the Ox's one up)
+            toast("Too heavy for this winch: fit a stronger one");
+            truck_.winch_on = truck_.reeling = false;
+            hooked_ = -1;
+        } else {
+            // it comes out (and slides toward the hook) while the cable strains
+            const V3 hook = truck_.at(truck_.winch_mount);
+            // (at the bumper the cable is at its shortest and goes slack, but the winch still has it: it keeps coming)
+            if (truck_.tension > 0.3f * truck_.winch_force || (truck_.reeling && flat_dist(m.p, hook) < 2.4f)) {
+                m.pull += dt / (3.f + 1.5f * m.size);
+                const V3 to{hook.x - m.p.x, 0, hook.z - m.p.z};
+                const float l = length(to);
+                if (l > 1.8f) {
+                    m.p = m.p + to * (0.3f * dt / l);
+                    m.p.y = world_.ground(m.p.x, m.p.z);
+                }
+                truck_.anchor = m.p + V3{0, 0.3f, 0};
+                if (fx_.rng.f() < dt * 8) {  // earth thrown up as it ploughs out
+                    fx_.emit(FX_GRIT, m.p + V3{0, 0.2f, 0}, V3{fx_.rng.range(-1, 1), fx_.rng.range(1, 3), fx_.rng.range(-1, 1)}, 0.04f, 0.8f,
+                             world_.surface_look(uint8_t(GROUND + NMATS * region_at(m.p.z))).soil);
+                }
+            }
+            if (m.pull >= 1) {
+                static const int PAY[3] = {60, 140, 260};
+                const int pay = int(float(PAY[std::clamp(int(m.size) - 1, 0, 2)]) * REGION_PAY[region_at(m.p.z)]);
+                earn(pay);
+                ++meteors_got_;
+                for (int k = 0; k < 18; ++k) {  // it bursts out of the ground in violet sparks and dust
+                    fx_.emit(FX_GRIT, m.p + V3{0, 0.3f, 0}, V3{fx_.rng.range(-3, 3), fx_.rng.range(2, 6), fx_.rng.range(-3, 3)}, 0.04f, 1.2f, 0xB0A0FF);
+                }
+                for (int k = 0; k < 5; ++k) {
+                    fx_.emit(FX_DUST, m.p + V3{0, 0.2f, 0}, V3{fx_.rng.range(-1, 1), 1, fx_.rng.range(-1, 1)}, 0.4f, 2.f,
+                             world_.surface_look(uint8_t(GROUND + NMATS * region_at(m.p.z))).soil, 1, 0.5f);
+                }
+                m.on = false;
+                truck_.winch_on = truck_.reeling = false;
+                hooked_ = -1;
+                toast("Meteorite out! +%d Marks", pay);
+                events_ |= EV_SHIMMER;
+                events_ |= EV_LEVEL | EV_SAVE;
+            }
+        }
+    }
+}
+
+// An animal in front of the camera (dot past `ahead`), nothing of the land between.
+bool Ridgeback::in_sight(const Animal &a, float ahead) const
+{
+    const V3 eye = a.p + V3{0, 0.5f, 0};
+    if (dot(norm(eye - cam_.pos), cam_.fwd) < ahead) {
+        return false;
+    }
+    for (int k = 1; k < 6; ++k) {
+        const V3 q = cam_.pos + (eye - cam_.pos) * (float(k) / 6);
+        if (world_.ground(q.x, q.z) > q.y - 0.15f) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// A kind seen (or photographed) for the first time in this land: the logbook, a reward.
+void Ridgeback::log_species(const Animal &a, bool photo)
+{
+    const bool first_seen = !(species_ >> a.kind & 1);  // (a photo of one never seen: both rewards)
+    species_ = uint8_t(species_ | 1 << a.kind);
+    if (photo) {
+        photos_ = uint8_t(photos_ | 1 << a.kind);
+        spot_t_ = 0;
+    }
+    const int pay = int(((photo ? 120 : 90) + (photo && first_seen ? 90 : 0)) * REGION_PAY[region_at(a.p.z)]);
+    earn(pay);
+    rep_ += 3;
+    int seen = 0;
+    for (int k = 0; k < NSPECIES; ++k) {
+        seen += species_ >> k & 1;
+    }
+    int shot = 0;
+    for (int k = 0; k < NSPECIES; ++k) {
+        shot += photos_ >> k & 1;
+    }
+    if (photo) {
+        toast("A photo of %s! +%d Marks (%d of %d in the album)", species_name(a.kind), pay, shot, int(NSPECIES));
+    } else {
+        toast("You saw %s! +%d Marks (%d of %d kinds; centre one and tap for its photo)", species_name(a.kind), pay, seen, int(NSPECIES));
+    }
+    events_ |= EV_PICKUP | EV_DISCOVER | EV_SAVE;
+}
+
+// The action's photo: an animal in the middle of the view, within 40 m (a new kind goes in the logbook).
+bool Ridgeback::photo()
+{
+    const Animal *best = nullptr;  // (only a kind not yet in the album: the tap is otherwise the usual tap)
+    float bd = 40;
+    for (const Animal &a : animals_) {
+        const float d = flat_dist(a.p, truck_.p);
+        if (a.on && !(photos_ >> a.kind & 1) && d < bd && in_sight(a, 0.95f)) {
+            bd = d, best = &a;
+        }
+    }
+    if (!best) {
+        return false;
+    }
+    log_species(*best, true);
+    return true;
+}
+
+// Wildlife: up to four animals out of sight about the truck, a region's kinds (deer and foxes in the
+// pines, boar among the birches, jackrabbits and coyotes on the mesas, goats and hares in the snow; at
+// night only the foxes, coyotes and hares). They graze and wander; close to the truck they bolt away.
+// The first of each kind seen in a land goes in the logbook.
+void Ridgeback::wildlife(float dt)
+{
+    const int reg = region_at(truck_.p.z);
+    const bool night = dusk() > 0.6f;
+    int n = 0;
+    hint_wait_ = std::max(0.f, hint_wait_ - dt);
+    spot_t_ = std::max(0.f, spot_t_ - dt);
+    for (Animal &a : animals_) {
+        if (!a.on) {
+            continue;
+        }
+        const V3 away{a.p.x - truck_.p.x, 0, a.p.z - truck_.p.z};
+        const float d = length(away);
+        if (d > 125 || region_at(a.p.z) != reg) {
+            a.on = false;
+            continue;
+        }
+        ++n;
+        static const float SCARE[NSPECIES] = {16, 10, 13, 7, 12, 15, 6};  // (the small ones sit tight longer)
+        const float scare = SCARE[a.kind] * (fabsf(truck_.speed()) > 5 ? 1.6f : 1.f);
+        if (d < scare) {
+            a.flee = 4;
+        }
+        static const float RUN[NSPECIES] = {8.5f, 6.5f, 5.5f, 9.f, 7.5f, 5.5f, 8.f};
+        float want_speed, want_yaw = a.yaw;
+        if (a.flee > 0) {
+            a.flee -= dt;
+            want_speed = RUN[a.kind];
+            want_yaw = atan2f(away.x, away.z) + ((a.kind == JACKRABBIT || a.kind == HARE) ? 0.6f * sinf(a.phase * 0.4f) : 0);  // (the hares zigzag)
+        } else {
+            if ((a.turn_wait -= dt) <= 0) {  // graze, then amble a few steps
+                a.turn_wait = rng_.range(2, 6);
+                a.yaw += rng_.range(-1.2f, 1.2f);
+                a.speed = rng_.f() < 0.45f ? 0 : rng_.range(0.5f, 1.2f);
+            }
+            want_speed = a.speed;
+        }
+        a.yaw += angle_diff(a.yaw, want_yaw) * std::min(1.f, dt * 5);
+        a.speed += (want_speed - a.speed) * std::min(1.f, dt * 3);
+        const V3 step{sinf(a.yaw) * a.speed * dt, 0, cosf(a.yaw) * a.speed * dt};
+        float level;
+        const V3 next = a.p + step;
+        if (world_.water(next.x, next.z, &level) && level > world_.ground(next.x, next.z) + 0.2f) {
+            a.yaw += 1.5f;  // not into the water
+        } else {
+            a.p = next;
+            a.p.y = world_.ground(a.p.x, a.p.z);
+        }
+        a.phase += dt * (2 + a.speed * 2.2f);
+        // seen: near enough the truck to make out (by its size), in front of the camera, nothing of the land between
+        static const float SEE[NSPECIES] = {26, 18, 20, 14, 18, 20, 13};
+        if (!(species_ >> a.kind & 1) && !demo_ && d < SEE[a.kind] && in_sight(a, 0.75f)) {
+            log_species(a, false);
+        } else if (!(photos_ >> a.kind & 1) && !demo_ && !a.hinted && d < 38 && in_sight(a, 0.88f) && hints_[a.kind] < 2 && hint_wait_ <= 0 &&
+                   vista_cam_ < 0.2f) {  // one not in the album ahead: say so (twice a kind at most, a minute apart; not in a view)
+            a.hinted = true;
+            ++hints_[a.kind], hint_wait_ = 60;
+            spot_ = int(&a - animals_), spot_t_ = 5;  // (a viewfinder's corners round it for a while: where it is)
+            char who[24];
+            snprintf(who, sizeof(who), "%s", species_name(a.kind));
+            who[0] = char(toupper(who[0]));
+            toast("%s ahead! Centre it and %s for a photo", who, act(false));
+        }
+    }
+    if ((animal_wait_ -= dt) > 0 || n >= (night ? 2 : 4) || world_.open_regions <= reg) {
+        return;
+    }
+    animal_wait_ = rng_.range(3, 8);
+    static const uint8_t KINDS[NREGIONS][3] = {{DEER, DEER, FOX}, {DEER, BOAR, FOX}, {JACKRABBIT, COYOTE, JACKRABBIT}, {GOAT, HARE, GOAT}};
+    uint8_t kind = KINDS[reg][rng_.below(3)];
+    if (night) {
+        kind = reg == DESERT ? COYOTE : reg == SNOW ? HARE : FOX;
+    }
+    const float ang = atan2f(cam_.fwd.x, cam_.fwd.z) + rng_.range(-1.1f, 1.1f), d = rng_.range(42, 70);  // ahead, out where it will be met
+    const V3 at{truck_.p.x + sinf(ang) * d, 0, truck_.p.z + cosf(ang) * d};
+    float level;
+    if (fabsf(at.x) > HALF_W - 60 || region_at(at.z) != reg || world_.water(at.x, at.z, &level) || world_.terrain(at.x, at.z).n.y < 0.85f ||
+            world_.trail_distance(at.x, at.z) < 4) {
+        return;
+    }
+    const int herd = (kind == DEER || kind == GOAT || kind == BOAR) ? 1 + rng_.below(3) : 1;
+    for (int h = 0; h < herd; ++h) {
+        for (Animal &a : animals_) {
+            if (!a.on) {
+                a = Animal{};
+                a.on = true, a.kind = kind;
+                a.p = at + V3{rng_.range(-4, 4), 0, rng_.range(-4, 4)};
+                a.p.y = world_.ground(a.p.x, a.p.z);
+                a.yaw = rng_.range(0, TAU), a.turn_wait = rng_.range(0.5f, 3);
+                break;
+            }
+        }
+    }
+}
+
+// Challenge trails: a trailhead found stays on the map; driving through it
+// starts the trail; each flag in turn; the last one pays (well the first time).
+void Ridgeback::challenges(float dt)
+{
+    ch_lost_wait_ = std::max(0.f, ch_lost_wait_ - dt);
+    const float sp = fabsf(truck_.speed());
+    for (int t = 0; t < world_.challenge_count(); ++t) {
+        const Challenge &c = world_.challenge(t);
+        if (c.region >= world_.open_regions) {
+            continue;
+        }
+        const float d = flat_dist(c.flag[0], truck_.p);
+        if (!(ch_found_ >> t & 1) && d < 30) {
+            ch_found_ = uint16_t(ch_found_ | 1 << t);
+            toast("Trail found: %s (%s). Stop at its sign to start", trail_name(t), level_name(c.level));
+            events_ |= EV_PICKUP | EV_SAVE;
+        }
+        if (sign_hint_ == t && d > 15) {
+            sign_hint_ = -1;
+        }
+        if (ch_ < 0 && d < 7 && sp < 1.5f && !menu_.open && sign_hint_ != t) {  // stopped at its sign: say how to start
+            sign_hint_ = t;
+            toast("%s, %d m: %s to start%s", trail_name(t), int(trail_length(c)), act(false), ch_done_ >> t & 1 ? " again" : "");
+            events_ |= EV_POWER;
+        }
+    }
+    if (ch_ < 0) {
+        return;
+    }
+    const Challenge &c = world_.challenge(ch_);
+    const float d = flat_dist(c.flag[ch_next_], truck_.p);
+    // (the last flag, at a place: a wider ring; a crawl's in its rock: a narrow one, the rock driven, not gone round)
+    const bool last = ch_next_ + 1 >= c.n;
+    if (d < (c.level >= 4 ? (last ? 4.5f : 3.f) : last ? 7.5f : 5.5f)) {
+        if (++ch_next_ >= c.n) {
+            const bool first = !(ch_done_ >> ch_ & 1);
+            const int pay = first ? int(120 * float(c.level) * REGION_PAY[c.region] * (ch_clean_ ? 1.5f : 1.f)) : 25, rep = first ? 12 * c.level : 1;
+            earn(pay);
+            rep_ += rep;
+            ch_done_ = uint16_t(ch_done_ | 1 << ch_);
+            feats_due_ |= ch_clean_ ? 1u << F_CLEAN : 0u;
+            toast("%s done%s +%d Marks, +%d rep", trail_name(ch_), first && ch_clean_ ? ", clean!" : "!", pay, rep);
+            unlock_trucks();
+            events_ |= EV_LEVEL | EV_FANFARE | EV_SAVE;
+            ch_ = -1;  // (a pass it opened: said as the next frame finds it open)
+            return;
+        }
+        events_ |= EV_PICKUP;  // (the flag's count is on the status line: a chime, no message)
+    } else if (d > 70 && ch_lost_wait_ <= 0) {
+        toast("Off the trail: flag %d is %d m away", ch_next_, int(d));
+        ch_lost_wait_ = 10;
+    }
+}
+
+}  // namespace rb
+}  // namespace games

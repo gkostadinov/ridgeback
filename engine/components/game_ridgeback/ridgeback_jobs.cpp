@@ -1,0 +1,663 @@
+// SPDX-License-Identifier: Apache-2.0
+// Ridgeback's achievements, tows and jobs (the class: ridgeback_game.h).
+#include "ridgeback_game.h"
+
+namespace games {
+namespace rb {
+
+// ---- achievements --------------------------------------------------------------------------------
+
+// those the progress so far has earned (a clean trail is told as it is run: feats_due_)
+uint32_t Ridgeback::feats_met() const
+{
+    int places = 0, explored = 0, regions = 0;
+    for (int s = 0; s < world_.site_count(); ++s) {
+        places += int(world_.site(s).kind != CAMP && (found_ >> s & 1));
+    }
+    for (int r = 0; r < world_.open_regions; ++r) {
+        int have = 0, all = 0;
+        for (int s = 0; s < world_.site_count(); ++s) {
+            if (world_.site(s).region == r && world_.site(s).kind != CAMP) {
+                ++all, have += int(found_ >> s & 1);
+            }
+        }
+        regions += int(all > 0 && have == all);
+    }
+    for (int i = 0; i < EXPLORED_BYTES; ++i) {
+        explored += popcount(explored_[i]);
+    }
+    bool kitted = true;
+    for (int p = 0; p < NPARTS; ++p) {
+        kitted = kitted && tiers_[p] + 1 >= PARTS[p].tiers;
+    }
+    const int trails = popcount(ch_done_), n = world_.challenge_count();
+    const bool met[NFEATS] = {
+        places > 0, regions > 0, explored * 4 >= EXX * EXZ, world_.open_regions >= 2, world_.open_regions >= 3, world_.open_regions >= 4,
+        trails > 0, false, n > 0 && trails >= n, popcount(summits_) >= 5, jobs_done_ >= 10, jobs_done_ >= 50, salvaged_ != 0,
+        restored_ != 0, popcount(vehicles_) >= NTRUCKS, kitted, popcount(photos_) >= NSPECIES, distance_ >= 100000, distance_ >= 30000 && tows_ == 0,
+        night_m_ >= 5000, hooks_ >= 10, flips_ > 0, meteors_got_ > 0, popcount(crates_) >= 10, lifetime_ >= 20000,
+    };
+    uint32_t m = 0;
+    for (int f = 0; f < NFEATS; ++f) {
+        m |= met[f] ? 1u << f : 0u;
+    }
+    return m;
+}
+
+// once a second: one new achievement at a time, told and kept
+void Ridgeback::check_feats(float dt)
+{
+    if (demo_ || (feat_wait_ -= dt) > 0) {
+        return;
+    }
+    feat_wait_ = 1;
+    const uint32_t fresh = (feats_met() | feats_due_) & ~feats_;
+    if (fresh) {
+        const int f = __builtin_ctz(fresh);
+        feats_ |= 1u << f;
+        toast("Achievement: %s", FEATS[f].name);
+        events_ |= EV_FANFARE | EV_SAVE;
+    }
+    feats_due_ &= ~feats_;
+}
+
+void Ridgeback::unlock_trucks()
+{
+    const int done = popcount(ch_done_);
+    for (int t = 1; t < NTRUCKS; ++t) {
+        if (!(vehicles_ >> t & 1) && done >= TRUCKS[t].trails) {
+            vehicles_ |= 1 << t;
+            kit_out(t);
+            toast("A new truck in the garage: the %s", TRUCKS[t].name);
+            events_ |= EV_FANFARE;
+            events_ |= EV_LEVEL;
+        }
+    }
+}
+
+void Ridgeback::mark_explored(float x, float z)
+{
+    const int cx = int((x + HALF_W) / EXC), cz = int(z / EXC);
+    if (cx >= 0 && cx < EXX && cz >= 0 && cz < EXZ) {
+        const int b = cz * EXX + cx;
+        explored_[b >> 3] |= uint8_t(1 << (b & 7));
+    }
+}
+
+bool Ridgeback::explored(float x, float z) const
+{
+    const int cx = int((x + HALF_W) / EXC), cz = int(z / EXC);
+    if (cx < 0 || cx >= EXX || cz < 0 || cz >= EXZ) {
+        return false;
+    }
+    const int b = cz * EXX + cx;
+    return explored_[b >> 3] >> (b & 7) & 1;
+}
+
+// A camp's map board: the land round it, and the places in it (as yet unvisited: "?")
+void Ridgeback::reveal(V3 c, float radius)
+{
+    const int r = int(radius / EXC) + 1;
+    for (int dz = -r; dz <= r; ++dz) {
+        for (int dx = -r; dx <= r; ++dx) {
+            if (float(dx * dx + dz * dz) * EXC * EXC <= radius * radius) {
+                mark_explored(c.x + float(dx) * EXC, c.z + float(dz) * EXC);
+            }
+        }
+    }
+}
+
+// The truck's worth: what it cost (the Ridgeback, given at the start, as a Burro less a little) and the parts on it.
+// Mending goes by it: a dear truck and its kit cost more to put right.
+int Ridgeback::truck_worth() const
+{
+    int w = TRUCKS[vehicle_].price > 0 ? TRUCKS[vehicle_].price : 6000;
+    for (int i = 0; i < NPARTS; ++i) {
+        for (int t = 1; t <= tiers_[i]; ++t) {
+            w += PARTS[i].price[t];
+        }
+    }
+    return w;
+}
+
+Ridgeback::TowQuote Ridgeback::tow_quote(V3 p, bool roof, float sink) const
+{
+    TowQuote q;
+    q.camp = nearest_base(p);
+    if (q.camp < 0) {
+        return q;
+    }
+    const int reg = std::clamp(region_at(p.z), 0, NREGIONS - 1);
+    q.off = off_trails(p);
+    q.way = flat_dist(world_.site(q.camp).p, p) * 1.25f + q.off * 1.5f;
+    const float hx = world_.ground(p.x + 3, p.z) - world_.ground(p.x - 3, p.z), hz = world_.ground(p.x, p.z + 3) - world_.ground(p.x, p.z - 3);
+    const float slope = atanf(sqrtf(hx * hx + hz * hz) / 6) * (180 / PI);
+    float level = 0;
+    q.deep = world_.water(p.x, p.z, &level) ? std::max(0.f, level - world_.ground(p.x, p.z)) : 0;
+    const bool soft = world_.softness(p.x, p.z) > 0.7f || sink > 0.12f;
+    static const char *const SOFT_NAME[NREGIONS] = {"mud", "mud", "soft sand", "deep snow"};
+    struct {
+        float k;
+        const char *name;
+    } f[] = {
+        {clampf((slope - 8) / 30, 0, 1) * 0.8f, "a steep slope"},
+        {soft ? 0.35f + 1.2f * std::min(sink, 0.6f) : 0, sink > 0.25f ? (reg == SNOW ? "dug into deep snow" : reg == 2 ? "dug into sand" : "a bog") : SOFT_NAME[reg]},
+        {q.deep > 0.3f ? 0.3f + 0.6f * std::min(q.deep, 1.5f) : 0, "deep water"},
+        {roof ? 0.35f : 0, "on its roof"},
+        {std::min(q.off, 120.f) / 120 * 0.5f, "off the trails"},
+        {dusk() > 0.3f ? 0.2f : 0, "at night"},
+        {storm_t_ >= 0 ? 0.25f : 0, "in a storm"},
+    };
+    int a = -1, b = -1;  // the two worst
+    for (int i = 0; i < int(sizeof(f) / sizeof(f[0])); ++i) {
+        q.hard += f[i].k;
+        if (f[i].k >= 0.15f && (a < 0 || f[i].k > f[a].k)) {
+            b = a, a = i;
+        } else if (f[i].k >= 0.15f && (b < 0 || f[i].k > f[b].k)) {
+            b = i;
+        }
+    }
+    if (a >= 0) {
+        snprintf(q.why, sizeof(q.why), b >= 0 ? "%s, %s" : "%s", f[a].name, b >= 0 ? f[b].name : "");
+    }
+    q.cost = int((150 + 0.4f * q.way) * q.hard * REGION_PAY[reg] / 5 + 0.5f) * 5;
+    return q;
+}
+
+// How far p is from the trails (out to 400 m), and the nearest spot on one: its own patch's trails, else rings
+// searched outward (a patch may hold none though one runs just past its edge).
+float Ridgeback::off_trails(V3 p,  V3 *on) const
+{
+    float best = 1e9f;
+    V3 bp = p;
+    auto look = [&](V3 s) {
+        V3 way{0, 0, 1};
+        float side = 0;
+        if (world_.trail_distance(s.x, s.z, &way, &side) > 1e8f) {
+            return;
+        }
+        const V3 t = s - V3{way.z, 0, -way.x} * side;  // (the trail's line, beside the spot)
+        if (flat_dist(t, p) < best) {
+            best = flat_dist(t, p), bp = t;
+        }
+    };
+    look(p);
+    for (float r = 32; r <= 400 && best > r; r += 32) {
+        for (int k = 0; k < 8; ++k) {
+            look(p + V3{cosf(float(k) * TAU / 8) * r, 0, sinf(float(k) * TAU / 8) * r});
+        }
+    }
+    if (on) {
+        *on = bp;
+    }
+    return std::min(best, 400.f);
+}
+
+float Ridgeback::deepest_sink() const
+{
+    float s = 0;
+    for (const VehicleWheel &w : truck_.wheel) {
+        s = std::max(s, w.contact ? w.sink : 0.f);
+    }
+    return s;
+}
+
+int Ridgeback::part_for(int bill) const
+{
+    int best = -1;
+    for (int p = 0; p < NPARTS; ++p) {
+        const int v = part_trade(p);
+        if (v <= 0) {
+            continue;
+        }
+        const int bv = best >= 0 ? part_trade(best) : 0;
+        if (best < 0 || (v >= bill ? bv < bill || v < bv : bv < bill && v > bv)) {
+            best = p;
+        }
+    }
+    return best;
+}
+
+// A bill paid as far as it goes: Marks, then the slate, then a part handed over (parts: allowed to). Returns what
+// was left unpaid (let go), and says how in how (a part's name, when one went).
+int Ridgeback::settle(int bill, bool parts, char *how, int how_n)
+{
+    how[0] = 0;
+    const int paid = std::min(marks_, bill);
+    marks_ -= paid, bill -= paid;
+    const int slate = std::min(bill, std::max(0, slate_max() - owed_));
+    owed_ += slate, bill -= slate;
+    if (bill > 0 && parts) {
+        const int p = part_for(bill);
+        if (p >= 0) {
+            snprintf(how, how_n, "%s", tier_name(p, tiers_[p]));
+            bill -= std::min(bill, part_trade(p));
+            --tiers_[p];
+            memcpy(stash_[vehicle_], tiers_, NPARTS);
+            apply_parts();
+        }
+    }
+    return bill;
+}
+
+// Towed to the quote's base: paid (Marks, slate) and maybe a part handed over.
+void Ridgeback::towed(const TowQuote &q, int paid, int slated, const char *part)
+{
+    if (job_.kind == J_DELIVER && job_.value > 0.5f) {
+        job_.value *= 0.5f;  // (the cargo rode on the tow truck: half pay, if it is delivered that way)
+    }
+    camp_ = q.camp;
+    fuel_ = std::max(fuel_, 5.f), condition_ = std::max(condition_, 0.1f);
+    spawn_at_camp(q.camp);
+    ++tows_;
+    const char *to = site_name(world_.site(q.camp).name);
+    if (part[0]) {
+        toast("Towed to %s: they took your %s%s", to, part, paid > 0 ? " and some Marks" : "");
+    } else if (slated > 0) {
+        toast("Towed to %s: -%d Marks, %d on your slate", to, paid, slated);
+    } else {
+        toast("Towed to %s: -%d Marks", to, paid);
+    }
+    events_ |= EV_SAVE;
+}
+
+// Waited for help that costs no Marks: near a trail someone passing, an hour or few; far out a search party, most of
+// a day and some of the camps' trust. Either pulls the truck back onto the trail, righted and dug out, and leaves it
+// a few litres (never a dead end: no Marks, a full slate and nothing to trade still get the truck going again).
+void Ridgeback::passer_by(const TowQuote &q)
+{
+    static const char *const WHO[NREGIONS] = {"forester", "shepherd", "prospector", "ranger"};
+    const bool near = q.off < NEAR_TRAIL;
+    const float hours = near ? 2 + 2 * q.off / NEAR_TRAIL + 2 * rng_.f() : 6 + 4 * rng_.f();
+    tod_ = fmodf(tod_ + hours / 24, 1);
+    V3 at;
+    off_trails(truck_.p, &at);
+    V3 way{0, 0, 1};
+    world_.trail_distance(at.x, at.z, &way);
+    float level;
+    for (int k = 1; k < 24 && world_.water(at.x, at.z, &level) && level - world_.ground(at.x, at.z) > 0.3f; ++k) {  // (not in a ford)
+        at = at + way * (3.f * float(k) * ((k & 1) ? 1.f : -1.f));
+    }
+    if (!near) {
+        rep_ = std::max(0, rep_ - SEARCH_REP);
+    }
+    truck_.place({at.x, world_.ground(at.x, at.z) + 1.2f, at.z}, atan2f(way.x, way.z));
+    truck_.winch_on = false;
+    for (VehicleWheel &w : truck_.wheel) {
+        w.sink = 0;
+    }
+    eye_set_ = false;
+    last_top_ = -1, crest_wait_ = crest_t_ = crest_ = 0;
+    fuel_ = std::max(fuel_, 3.f);
+    const int h = std::max(1, int(hours + 0.5f));
+    if (near) {
+        toast("A %s comes by after %d hour%s and pulls you back onto the trail", WHO[std::clamp(region_at(at.z), 0, NREGIONS - 1)], h, h == 1 ? "" : "s");
+    } else {
+        toast("The search party finds you after %d hours and brings you to the trail (-%d rep)", h, SEARCH_REP);
+    }
+    events_ |= EV_CLUNK | EV_SAVE;
+}
+
+// Fuel, cans and repairs, as far as the Marks go (the camp helps a broke driver out).
+void Ridgeback::service()
+{
+    const int before = marks_, owed_before = owed_;
+    if (marks_ < 15 && fuel_ < 10) {  // broke: enough to get going, on the slate
+        owed_ = std::min(slate_max(), owed_ + int((10 - fuel_) * fuel_price() + 0.5f));
+        fuel_ = 10;
+    }
+    if (marks_ < 40 && condition_ < 0.25f) {
+        owed_ = std::min(slate_max(), owed_ + int((0.25f - condition_) * repair_rate() + 0.5f));
+        condition_ = 0.25f;
+    }
+    const int fuel_paid = std::min(marks_, fuel_cost());
+    fuel_ = std::min(tank(), fuel_ + float(fuel_paid) / fuel_price());
+    if (fuel_ >= tank() - 0.5f) {
+        fuel_ = tank(), cans_ = cans_max();
+    }
+    marks_ -= fuel_paid;
+    const int fix = std::min(marks_, repair_cost());  // (by the truck's worth: its parts are mended too)
+    condition_ = std::min(1.f, condition_ + float(fix) / repair_rate());
+    marks_ -= fix;
+    const int kits = std::min(marks_ / kit_price(), 2 - kits_);  // repair kits, two at most (after fuel and repairs)
+    kits_ += kits, marks_ -= kits * kit_price();
+    anchors_ = std::max(anchors_, 2);  // the stakes put back in the truck, and the jacks
+    jacks_ = 2;
+    if (owed_ > owed_before) {
+        toast("The camp helps out: %d Marks on your slate", owed_ - owed_before);
+    } else if (before == marks_) {
+        toast("The camp sorts you out");
+    } else {
+        toast("Filled up and fixed: -%d Marks", before - marks_);
+    }
+    events_ |= EV_POWER;
+}
+
+// Marks earned: half goes to what is owed to the camps first.
+void Ridgeback::earn(int m)
+{
+    lifetime_ += m;
+    if (owed_ > 0) {
+        const int pay = std::min(owed_, owed_ >= slate_max() ? m : m / 2);  // at the limit, all of it
+        owed_ -= pay, m -= pay;
+    }
+    marks_ += m;
+}
+
+void Ridgeback::region_complete(int reg)
+{
+    int have = 0, all = 0;
+    for (int s = 0; s < world_.site_count(); ++s) {
+        if (world_.site(s).region == reg && world_.site(s).kind != CAMP) {
+            ++all;
+            have += int(found_ >> s & 1);
+        }
+    }
+    if (have == all) {
+        const int bonus = int(400 * REGION_PAY[reg]);
+        earn(bonus);
+        rep_ += 40;
+        toast("%s logbook complete: +%d Marks", region_name(reg), bonus);
+        events_ |= EV_LEVEL;
+    }
+}
+
+// ---- jobs --------------------------------------------------------------------------------------
+
+void Ridgeback::make_offers(int camp)
+{
+    const int open = open_regions();
+    float road[MAX_SITES];  // (the way by trail from here: a job round a ravine pays for the long way)
+    world_.road_from(world_.site(camp).p, road);
+    for (int k = 0; k < 3; ++k) {
+        Rng r(world_.seed() ^ uint32_t(camp * 7919) ^ uint32_t(jobs_done_ * 104729) ^ uint32_t(k * 31 + 1));
+        r.next();
+        Job j;
+        j.from = uint8_t(camp);
+        const int type = k == 0 ? J_DELIVER : k == 1 ? (r.f() < 0.6f ? J_SCOUT : J_DELIVER) : (r.f() < 0.55f ? J_RECOVER : r.f() < 0.5f ? J_SCOUT : J_DELIVER);
+        const Site &from = world_.site(camp);
+        // a target in an open region (the same one, mostly); first, a cabin that wants supplies
+        int best = -1;
+        if (k == 0) {
+            float cd = 1e9f;
+            for (int s = 0; s < world_.site_count(); ++s) {
+                const Site &c = world_.site(s);
+                const float d = flat_dist(c.p, from.p) + (c.region == from.region ? 0.f : 500.f);
+                if (c.kind == CABIN && !(restored_ >> s & 1) && c.region < open && s != camp && d < cd) {
+                    cd = d, best = s;
+                }
+            }
+        }
+        for (int tries = 0; tries < 40 && best < 0; ++tries) {
+            const int t = r.below(world_.site_count());
+            const Site &to = world_.site(t);
+            if (t == camp || to.region >= open || (r.f() < 0.7f && to.region != from.region && tries < 20)) {
+                continue;
+            }
+            const float d = flat_dist(to.p, from.p);
+            if (type == J_DELIVER && to.kind != CAMP && to.kind != CABIN && to.kind != TOWER) {
+                continue;
+            }
+            if (type == J_SCOUT && (to.kind == CAMP || (found_ >> t & 1))) {
+                continue;
+            }
+            if (type == J_RECOVER && (to.kind == CAMP || d < 50)) {
+                continue;
+            }
+            bool taken = false;  // one offer a place
+            for (int o = 0; o < k; ++o) {
+                taken = taken || (offers_[o].kind != J_NONE && offers_[o].to == t);
+            }
+            if (taken) {
+                continue;
+            }
+            best = t;
+        }
+        if (best < 0) {
+            offers_[k] = Job{};
+            continue;
+        }
+        const Site &to = world_.site(best);
+        // (by the trail's way when that is longer: round a ravine, a wall; a trip over a pass pays as a long one, no more)
+        const float d = std::min(std::max(flat_dist(to.p, from.p) * 1.3f, 0.85f * road[best]), 560.f);
+        const float mult = REGION_PAY[std::max<int>(to.region, from.region)];
+        j.kind = uint8_t(type), j.to = uint8_t(best);
+        switch (type) {
+        case J_DELIVER:
+            j.crates = uint8_t(1 + r.below(std::min(4, crates_max())));
+            j.fragile = r.f() < 0.3f;
+            j.pay = int((50 + 0.78f * d) * (1 + 0.3f * float(j.crates - 1)) * mult * (j.fragile ? 1.3f : 1));
+            j.rep = int(6 + d / 40 + float(j.crates) * 2);
+            break;
+        case J_RECOVER:
+            j.pay = int((95 + 0.85f * d) * mult);
+            j.rep = int(9 + d / 40);
+            break;
+        default:  // scout
+            j.pay = int((50 + 0.72f * d) * mult);
+            j.rep = int(7 + d / 45);
+        }
+        offers_[k] = j;
+    }
+}
+
+void Ridgeback::describe(const Job &j, char *out, int cap, char *note, int ncap) const
+{
+    const char *to = site_name(world_.site(j.to).name);
+    const float d = flat_dist(world_.site(j.to).p, truck_.p);
+    switch (j.kind) {
+    case J_DELIVER:
+        if (world_.site(j.to).kind == CABIN && !(restored_ >> j.to & 1)) {
+            snprintf(out, size_t(cap), "Supplies %d/%d: %s", supplies_[j.to] + 1, CABIN_LOADS, to);  // (short: a row shows ~30 letters)
+        } else {
+            snprintf(out, size_t(cap), "%s%d crate%s: %s", j.fragile ? "Fragile " : "", j.crates, j.crates > 1 ? "s" : "", to);
+        }
+        break;
+    case J_SCOUT:
+        snprintf(out, size_t(cap), "Scout %s", to);
+        break;
+    case J_RECOVER:
+        snprintf(out, size_t(cap), "Stuck truck: %s", to);
+        break;
+    default:
+        snprintf(out, size_t(cap), "No job");
+    }
+    snprintf(note, size_t(ncap), "+%d · %d m", j.pay, int(d));
+}
+
+void Ridgeback::take_job(const Job &j)
+{
+    job_ = j;
+    job_.time = 0, job_.value = 1;
+    place_stranded();
+    char d[48], n[24];
+    describe(job_, d, sizeof(d), n, sizeof(n));
+    toast(job_.kind == J_RECOVER ? "%s: follow the compass, paid once it's pulled free" : "%s: follow the compass, paid on arrival", d);
+    events_ |= EV_POWER | EV_SAVE;
+}
+
+void Ridgeback::finish_job()
+{
+    int pay = job_.pay;
+    if (job_.kind == J_DELIVER) {
+        pay = int(float(pay) * job_.value);
+    }
+    earn(pay);
+    const int rep = int(float(job_.rep) * REGION_PAY[world_.site(job_.to).region] + 0.5f);
+    rep_ += rep;
+    ++jobs_done_;
+    const int before = world_.open_regions;
+    done_ = job_, done_pay_ = pay, done_rep_ = rep;
+    // what it opened, said on its card (a message posted as a card comes up is lost behind it)
+    done_news_[0] = 0, done_news_icon_ = ICON_NONE;
+    const int to = job_.to;
+    const Site &dest = world_.site(to);
+    if (job_.kind == J_DELIVER && dest.kind == CABIN && !(restored_ >> to & 1)) {  // a cabin's supplies: three loads open it again
+        supplies_[to] = uint8_t(std::min(CABIN_LOADS, supplies_[to] + 1));
+        if (supplies_[to] >= CABIN_LOADS) {
+            restored_ |= uint64_t(1) << to;
+            camp_ = to;
+            rep_ += 15;
+            reveal(dest.p, 220);
+            snprintf(done_news_, sizeof(done_news_), "Open again: %s", site_name(dest.name));
+            snprintf(done_news_sub_, sizeof(done_news_sub_), "A base now: fuel, repairs, travel, rest");
+            done_news_icon_ = ICON_HOUSE;
+            events_ |= EV_LEVEL | EV_FANFARE;
+            moment_t_ = 12;
+        } else {
+            snprintf(done_news_, sizeof(done_news_), "Supplies in: %d of %d loads", supplies_[to], CABIN_LOADS);
+            snprintf(done_news_sub_, sizeof(done_news_sub_), "Bring the rest, and %s opens again", dest.kind == CABIN ? "the cabin" : "it");
+            done_news_icon_ = ICON_CRATE;
+        }
+    }
+    job_ = Job{};
+    world_.open_regions = open_regions();
+    if (world_.open_regions > before) {  // (the bigger news wins the card's line; the other is said after it)
+        if (done_news_[0]) {
+            toast("%s", done_news_);
+        }
+        snprintf(done_news_, sizeof(done_news_), "The pass to %s is open!", region_name(world_.open_regions - 1));
+        snprintf(done_news_sub_, sizeof(done_news_sub_), "New land to cross: the map shows the way");
+        done_news_icon_ = ICON_PEAK;
+        events_ |= EV_FANFARE;
+    }
+    if (bot_ || demo_) {
+        toast("%s: +%d Marks, +%d rep", done_.kind == J_DELIVER ? "Delivered" : done_.kind == J_RECOVER ? "Pulled free" : "Scouted", pay, rep);
+        if (done_news_[0]) {
+            toast("%s", done_news_);
+        }
+    } else {  // (done: a card says so, with a fanfare and the music's moment; after any card already up)
+        done_card_ = true;
+        moment_t_ = std::max(moment_t_, 7.f);
+        events_ |= EV_FANFARE;
+        if (!menu_.open && !map_open_) {
+            done_card_ = false;
+            open_menu(M_DONE);
+        }
+    }
+    events_ |= EV_LEVEL | EV_SAVE;
+}
+
+// A delivery's load knocked about: its worth (the pay's share) down by k, twice for a fragile one, never below 30%;
+// told now and then (the gauge shows it the rest of the time).
+void Ridgeback::knock_cargo(float k)
+{
+    if (job_.kind != J_DELIVER || demo_) {
+        return;
+    }
+    const float before = job_.value;
+    job_.value = std::max(0.3f, job_.value - k * (job_.fragile ? 1.8f : 1.f));
+    cargo_lost_ += before - job_.value;
+    if (cargo_lost_ >= 0.05f && cargo_wait_ <= 0) {
+        toast(job_.value < 0.6f ? "The load is in a bad way: %d%% of the pay left. Drive gently" : "The load took a knock: %d%% of the pay", int(job_.value * 100 + 0.5f));
+        cargo_lost_ = 0, cargo_wait_ = 6;
+    }
+}
+
+// Salvage: an old wreck hooked on the winch is dragged out of where it settled (about four seconds of the cable
+// straining), then rides on a strap 6 m behind the truck, heavy (the truck slower, thirstier) to any camp, where it
+// is sold for scrap and what was left in it: a paint not in the shop, or a part.
+void Ridgeback::salvage(float dt)
+{
+    if (tow_ < 0) {
+        if (!salvage_hint_ && !bot_ && !demo_) {  // (once: what a wreck is good for)
+            for (int s = 0; s < world_.site_count(); ++s) {
+                if (world_.site(s).kind == WRECK && !(salvaged_ >> s & 1) && flat_dist(world_.site(s).p, truck_.p) < 14 && fabsf(truck_.speed()) < 3) {
+                    salvage_hint_ = true;
+                    toast("An old wreck: hook the winch on, drag it free, and tow it to a camp to salvage it");
+                    break;
+                }
+            }
+        }
+        return;
+    }
+    if (!tow_free_) {
+        if (!truck_.winch_on) {
+            tow_ = -1;
+            return;
+        }
+        const V3 hook = truck_.at(truck_.winch_mount);
+        if (truck_.tension > 0.3f * truck_.winch_force || (truck_.reeling && flat_dist(tow_p_, hook) < 3.f)) {
+            tow_pull_ += dt / 4.f;
+            const V3 to{hook.x - tow_p_.x, 0, hook.z - tow_p_.z};
+            const float l = length(to);
+            if (l > 3.f) {
+                tow_p_ = tow_p_ + to * (0.35f * dt / l);
+                tow_p_.y = world_.ground(tow_p_.x, tow_p_.z);
+            }
+            truck_.anchor = tow_p_ + V3{0, 0.6f, 0};
+            if (fx_.rng.f() < dt * 8) {
+                fx_.emit(FX_GRIT, tow_p_ + V3{0, 0.2f, 0}, V3{fx_.rng.range(-1, 1), fx_.rng.range(1, 3), fx_.rng.range(-1, 1)}, 0.04f, 0.8f,
+                         world_.surface_look(uint8_t(GROUND + NMATS * region_at(tow_p_.z))).soil);
+            }
+        }
+        if (tow_pull_ >= 1) {
+            tow_free_ = true;
+            truck_.winch_on = truck_.reeling = false;
+            const int c = world_.nearest_camp(tow_p_);
+            toast("It's free! Tow it to a camp%s%s: the compass shows the way", c >= 0 ? ": " : "", c >= 0 ? site_name(world_.site(c).name) : "");
+            events_ |= EV_POWER | EV_CLUNK;
+        }
+        return;
+    }
+    // on the strap: it follows 6 m behind the hitch, turned to the truck, sliding over the ground
+    const V3 hitch = truck_.at({0, 0.4f, -2.3f});
+    V3 d{tow_p_.x - hitch.x, 0, tow_p_.z - hitch.z};
+    const float l = length(d);
+    if (l > 6) {
+        tow_p_ = hitch + d * (6 / l);
+    }
+    tow_p_.y = world_.ground(tow_p_.x, tow_p_.z);
+    tow_yaw_ = atan2f(hitch.x - tow_p_.x, hitch.z - tow_p_.z);
+    if (fabsf(truck_.speed()) > 1.5f && fx_.rng.f() < dt * 6) {  // (dust from it dragging)
+        fx_.emit(FX_DUST, tow_p_ + V3{0, 0.2f, 0}, V3{fx_.rng.range(-0.5f, 0.5f), 0.6f, fx_.rng.range(-0.5f, 0.5f)}, 0.3f, 1.4f,
+                 world_.surface_look(uint8_t(GROUND + NMATS * region_at(tow_p_.z))).soil, 1, 0.5f);
+    }
+    const int c = world_.nearest_camp(tow_p_);
+    if (c >= 0 && flat_dist(world_.site(c).p, tow_p_) < 20 && fabsf(truck_.speed()) < 3) {  // hauled in
+        const Site &camp = world_.site(c);
+        const float hauled = flat_dist(tow_from_, camp.p);
+        int pay = int((180 + 0.7f * std::min(hauled, 600.f)) * REGION_PAY[std::max<int>(region_at(tow_from_.z), camp.region)]);
+        done_prize_[0] = 0;
+        int got = 0;
+        for (int k = SHOP_LIVERIES; k < NLIVERIES; ++k) {
+            got += int(owned_ >> k & 1);
+        }
+        if (got < NLIVERIES - SHOP_LIVERIES) {  // a paint not in the shop, found in its cab
+            const int lv = SHOP_LIVERIES + got;
+            owned_ |= 1 << lv;
+            snprintf(done_prize_, sizeof(done_prize_), "%s paint (in the paint shop)", livery(lv).name);
+        } else {
+            int part = -1;  // or a part off it: the next tier of whichever costs least (to the second tier)
+            for (int k = 0; k < NPARTS; ++k) {
+                if (tiers_[k] < 2 && (part < 0 || PARTS[k].price[tiers_[k] + 1] < PARTS[part].price[tiers_[part] + 1])) {
+                    part = k;
+                }
+            }
+            if (part >= 0) {
+                ++tiers_[part];
+                apply_parts();
+                snprintf(done_prize_, sizeof(done_prize_), "%s fitted", part_what(part, tiers_[part]));
+            } else {
+                pay = pay * 3 / 2;
+            }
+        }
+        earn(pay);
+        rep_ += 6;
+        salvaged_ |= uint64_t(1) << tow_;
+        done_ = Job{};
+        done_.kind = 5, done_.to = uint8_t(c), done_.from = uint8_t(tow_), done_pay_ = pay, done_rep_ = 6;
+        tow_ = -1, tow_free_ = false;
+        camp_ = c;
+        moment_t_ = std::max(moment_t_, 7.f);
+        events_ |= EV_FANFARE | EV_SAVE;
+        if (!menu_.open && !map_open_) {
+            open_menu(M_DONE);
+        } else {
+            done_card_ = true;
+        }
+    }
+}
+
+}  // namespace rb
+}  // namespace games
