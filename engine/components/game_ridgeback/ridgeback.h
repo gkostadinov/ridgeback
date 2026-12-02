@@ -673,8 +673,10 @@ private:
         uint8_t cell[14];  // x + 8 * z within the block
     };
     CellCache<RockBlock, 16> rock_blocks_;
-    // the light version: cells keep their triangles lit until the light changes enough
+    // the light version: cells keep their triangles lit until the light changes enough, by the sun and sky alone (the
+    // headlamps and glows go on each frame: lit into the cells, a patch they lit stayed lit after the truck had gone)
     uint16_t light_v_ = 1;
+    Light sky_light_;
     V3 lit_sun_{0, 0, 0};
     C3 lit_sun_col_{0, 0, 0}, lit_amb_col_{0, 0, 0};
     float lit_k_ = 0, lit_wet_ = -1;

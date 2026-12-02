@@ -862,7 +862,7 @@ const uint16_t *Scenery::lit_cell(World &w, const View &v, const Camera &cam, in
 {
     const CellInfo &c = w.cell(i, j);
     if (c.lit_for != light_v_) {  // lit again only when the light has changed
-        const Light &l = v.light;
+        const Light &l = sky_light_;
         const int reg = region_at((float(j) + 0.5f) * CELL);
         // (the rain on it, and the ground soaked after: darker, a sheen)
         const float gloss = reg == SNOW ? 0.12f : 0, wet_ground = reg == SNOW || reg == DESERT ? 0 : std::max(v.weather.rain * 0.25f, w.wet * 0.3f);
@@ -1687,6 +1687,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             lit_sun_ = l.sun, lit_sun_col_ = l.sun_col, lit_amb_col_ = l.amb_col, lit_k_ = l.sun_k + l.amb_k, lit_wet_ = wet_now;
             light_v_ = uint16_t(light_v_ % 65535 + 1);
         }
+        sky_light_ = l, sky_light_.lamp_k = 0, sky_light_.n_glows = 0;
     }
     DrawStats stats;
     const bool timing = clock_us && v.timing;
