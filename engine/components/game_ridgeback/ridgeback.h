@@ -487,11 +487,14 @@ struct Kit {
     int winch = 1, snorkel = 0, lights = 0, rack = 0, armour = 0, engine = 0, lockers = 0, tank = 0, suspension = 0;
     int cans = 1;           // jerry cans in the bed (0..2)
     float tyre_r = 0.52f;  // the tyres' radius
+    // the wheel arches (the flares and the wells): their middle's height and their radius, fitted round the tyres as the
+    // truck stands (Ridgeback::apply_parts); a wheel is drawn no higher than fits under its arch (TruckModel::draw)
+    float arch_y = -0.08f, arch_r = 0.66f;
     bool operator==(const Kit &o) const
     {
         return livery == o.livery && body == o.body && winch == o.winch && snorkel == o.snorkel && lights == o.lights && rack == o.rack && armour == o.armour &&
                engine == o.engine && lockers == o.lockers && tank == o.tank && suspension == o.suspension &&
-               cans == o.cans && tyre_r == o.tyre_r;
+               cans == o.cans && tyre_r == o.tyre_r && arch_y == o.arch_y && arch_r == o.arch_r;
     }
 };
 
@@ -545,6 +548,7 @@ private:
     const Light *light_ = nullptr;
     static void special(void *ctx, int id, uint16_t *fb, const Camera &cam);
     void side_extra(int s, const P2 *zy, int n, uint32_t col, float gloss);
+    V3 drawn_centre(const Vehicle &v, int k) const;
     // Each mud spot's outline on the body, worked out once (model space; a spot never moves): its key, and
     // up to two pieces (the side's upper and lower faces, or the back) with their faces.
     struct SpotShape {

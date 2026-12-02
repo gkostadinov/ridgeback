@@ -43,7 +43,8 @@ WheelStyle wheel_style()
 {
     WheelStyle w;
     w.tread = TREAD, w.groove = GROOVE, w.tyre = TYRE, w.shoulder = GROOVE;
-    w.segments = 14;  // seven lugs
+    w.segments = 20;  // ten lugs, shallow grooves: round at the size it is drawn
+    w.groove_r = 0.955f;
     w.letters_on = false;
     return w;
 }
@@ -285,7 +286,7 @@ void TruckModel::build(const Kit &kit)
                         1.32f, -1.30f
                     }) {  // the wheel wells
                 P2 well[10];
-                const float r = 0.66f, yc = -0.08f, y0 = 0.05f;
+                const float r = kit.arch_r, yc = kit.arch_y, y0 = 0.05f;
                 const float dz0 = sqrtf(r * r - sq(y0 - yc));
                 well[0] = {clampf(wz + dz0, ZB + 0.03f, 1.58f), y0};
                 for (int k = 1; k < 8; ++k) {
@@ -646,10 +647,13 @@ void TruckModel::build(const Kit &kit)
     // ---- flares: chamfered all round, lighter on top; mud flaps; steps ----
     for (int k = 0; k < 4; ++k) {
         const float side = (k & 1) ? 1.f : -1.f, zc = k < 2 ? 1.32f : rear_z_;
-        const float xi = 0.76f * side, xo = 1.04f * side, yc = -0.08f, r0 = 0.66f, r1 = 0.74f;
-        const float ang[4] = {15, 55, 125, 165};
+        const float xi = 0.76f * side, xo = 1.04f * side, yc = kit.arch_y, r0 = kit.arch_r, r1 = kit.arch_r + 0.08f;
+        // (round the tyre from 15 degrees up to 165, but cut short where a big arch would reach past the bumpers)
+        const float lo = acosf(clampf((ZF + 0.12f - 1.32f) / r1, -1, 1)), hi = PI - acosf(clampf((zc - back_z_ + 0.1f) / r1, -1, 1));
+        const float e0 = std::max(15 * PI / 180, k < 2 ? lo : 0.f), e1 = std::min(165 * PI / 180, k < 2 ? PI : hi);
+        const float ang[4] = {e0, e0 + 0.27f * (e1 - e0), e1 - 0.27f * (e1 - e0), e1};
         for (int j = 0; j < 3; ++j) {
-            const float a0 = ang[j] * PI / 180, a1 = ang[j + 1] * PI / 180;
+            const float a0 = ang[j], a1 = ang[j + 1];
             const V3 in[4] = {{xi, yc + r0 * sinf(a0), zc + r0 * cosf(a0)}, {xi, yc + r1 * sinf(a0), zc + r1 * cosf(a0)},
                 {xi, yc + r1 * sinf(a1), zc + r1 * cosf(a1)}, {xi, yc + r0 * sinf(a1), zc + r0 * cosf(a1)}
             };
@@ -662,8 +666,9 @@ void TruckModel::build(const Kit &kit)
             const int f = M.loft(in, out, 4, TRIM, 0.15f, TRIM, TRIM);
             M.set_color(M.face(f, 3), BEVEL);
         }
-        if (k >= 2) {  // mud flaps behind the rear wheels
-            M.box({side < 0 ? -1.0f : 0.8f, -0.06f, rear_z_ - 0.74f}, {side < 0 ? -0.8f : 1.0f, 0.11f, rear_z_ - 0.64f}, TRIM, 0.1f, BEVEL);
+        if (k >= 2) {  // mud flaps behind the rear wheels (clear of the tyres, however big)
+            const float fz = std::max(back_z_ + 0.02f, rear_z_ - kit.tyre_r - 0.14f);
+            M.box({side < 0 ? -1.0f : 0.8f, -0.06f, fz - 0.1f}, {side < 0 ? -0.8f : 1.0f, 0.11f, fz}, TRIM, 0.1f, BEVEL);
         }
     }
     for (int s = -1; s <= 1; s += 2) {
@@ -708,6 +713,15 @@ void TruckModel::build(const Kit &kit)
 }
 
 // ---- drawing -----------------------------------------------------------------------------------
+// A wheel's middle as drawn: where the suspension has it, but never higher up the body than lets the tyre fit under its
+// arch (a hard knock stuffs the wheel up past that for a moment: it is drawn a touch into the ground instead of
+// through the flare).
+V3 TruckModel::drawn_centre(const Vehicle &v, int k) const
+{
+    const float top = kit_.arch_y + kit_.arch_r - v.spec.radius - 0.025f;  // (the highest the middle may be, body space)
+    return v.at(v.spec.mounts[k]) - v.by * std::max(v.wheel[k].ext, v.spec.mounts[k].y - top);
+}
+
 void TruckModel::side_extra(int s, const P2 *zy, int n, uint32_t col, float gloss)
 {
     V3 q[16];
@@ -803,7 +817,7 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
         V3 ax, fw, up;
         v.wheel_axes(k, &ax, &fw, &up);
         const float side = (k & 1) ? 1.f : -1.f, mz = v.spec.mounts[k].z;
-        const V3 c = v.wheel_centre(k), knuckle = c - ax * (TW / 2 + 0.05f);
+        const V3 c = drawn_centre(v, k), knuckle = c - ax * (TW / 2 + 0.05f);
         bar(fb, cam, light, v.at({0.26f * side, 0.08f, mz + 0.28f}), knuckle - v.by * 0.13f, 0.06f, 0x3C3B37);
         bar(fb, cam, light, v.at({0.26f * side, 0.08f, mz - 0.28f}), knuckle - v.by * 0.13f, 0.06f, 0x3C3B37);
         bar(fb, cam, light, v.at({0.34f * side, 0.36f, mz}), knuckle + v.by * 0.12f, 0.05f, 0x3C3B37);
@@ -834,8 +848,26 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
         V3 ax, fw, up;
         v.wheel_axes(k, &ax, &fw, &up);
         frame_.begin_part();
-        add_wheel(frame_, ws, v.wheel_centre(k), ax, fw, up, v.wheel[k].spin, v.spec.radius, TW, -0.1f);
-        frame_.end_part(xf);
+        add_wheel(frame_, ws, drawn_centre(v, k), ax, fw, up, v.wheel[k].spin, v.spec.radius, TW, -0.1f);
+        // dug in (soft ground, spinning): buried as deep as it has dug (the springs let it down only a third of that), a lip
+        // of the ground's own round it, a dark rut churned under it
+        const VehicleWheel &wh = v.wheel[k];
+        if (wh.contact && wh.sink > 0.03f) {
+            const float g = world.ground(wh.cp.x, wh.cp.z);
+            const bool snow = wh.surface % NMATS == SOFT && wh.surface / NMATS % NREGIONS == SNOW;
+            const C3 mud = look.dirt_col;
+            const uint32_t lip = snow ? 0xF6F9FC : hexc(mud * 1.15f), under = snow ? 0x9AAAC0 : hexc(mud * 0.6f);
+            frame_.end_part(xf, g + 0.65f * wh.sink, lip, under);
+            V3 rut[8];
+            for (int j = 0; j < 8; ++j) {
+                const float a = float(j) * TAU / 8;
+                const V3 q = wh.cp + fw * (cosf(a) * (v.spec.radius * 0.9f + wh.sink)) + ax * (sinf(a) * (TW * 0.75f + 0.5f * wh.sink));
+                rut[j] = {q.x, world.ground(q.x, q.z) + 0.04f, q.z};
+            }
+            cam.tint_world(fb, rut, 8, to565(snow ? C3{150, 165, 190} : mud * 0.45f), std::min(20, int(6 + 40 * wh.sink)));
+        } else {
+            frame_.end_part(xf);
+        }
     }
     for (int k = 0; k < std::min(look.cargo, 4) && kit_.body == PICKUP; ++k) {  // (the Bison's are under its canopy, the Burro's its tilt)
         const float x0 = (k & 1) ? 0.03f : -0.37f, z0 = kit_.body == BURRO ? -1.3f : (k & 2) ? -1.2f : -1.62f;

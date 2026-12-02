@@ -1335,6 +1335,12 @@ private:
         kit.suspension = tiers_[P_SUSPENSION];
         kit.cans = std::min(2, cans_max());
         kit.tyre_r = s.radius;
+        {
+            // the arches round the tyres as the truck stands on its springs: their middle a little above the wheels', 17 cm
+            // bigger than the tyres (a gap over them at rest; a wheel stuffed up 13 cm still fits under)
+            const float rest = clampf(s.free_len - T.mass * 9.81f / 4 / s.spring, s.ext_min, s.ext_max);
+            kit.arch_y = roundf((s.mounts[0].y - rest - 0.01f) * 100) / 100, kit.arch_r = roundf((s.radius + 0.17f) * 100) / 100;
+        }
         if (!(kit == model_.kit()) || model_.model.parts.empty()) {
             model_.build(kit);
         }
