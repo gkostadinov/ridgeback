@@ -130,7 +130,9 @@ struct {
 // the top); a rollover coming as a red pulse over all four, quicker and brighter the nearer it is; the fuel running
 // low as the bottom one blinking orange. For a moment: a sweep of gold up the strip at a flag or a find (two at a
 // trail run, a big step), a red flash at a knock, blue at a splash, white at lightning. Dimmer by night, and dark
-// off the road (the title, the count, pause, a card, the map, a view seen bare).
+// off the road (the title, the count, pause, a card, the map, a view seen bare). The LEDs under its keys light as
+// each is held: the brake red, white once the truck backs up (its reversing lamps); the throttle amber, flickering
+// red while the tyres spin (ease off), a dull red with the engine dead or dry.
 uint32_t scale_rgb(uint32_t c, float k)
 {
     k = std::clamp(k, 0.f, 1.f);
@@ -157,8 +159,17 @@ void update_lights(const games::Hud &h, uint32_t ev, float dt, int64_t now)
     }
     uint32_t out[4] = {};
     const bool road = S.mode == Mode::Play && !S.menu.open && !h.map && h.cinematic < 0.5f && !h.quiet;
+    const float t = float(now % 60000000) / 1e6f;  // (seconds, for the blinking)
+    {
+        uint32_t brake = 0xFF2810, throttle = 0xFF9628;
+        if (road) {
+            brake = h.reversing ? 0xFFF0D8 : brake;
+            throttle = h.engine < 0 ? 0x601408 : h.engine_slip > 0.2f && fmodf(t * 8, 1.f) < 0.5f ? 0xFF2000 : throttle;
+            brake = scale_rgb(brake, 1 - 0.4f * h.night), throttle = scale_rgb(throttle, 1 - 0.4f * h.night);
+        }
+        rb_input_key_lights(brake, throttle);
+    }
     if (road) {
-        const float t = float(now % 60000000) / 1e6f;  // (seconds, for the blinking)
         if (h.tip > 0.15f) {  // a rollover coming
             const float pulse = 0.5f + 0.5f * sinf(t * (2 + 7 * h.tip) * 6.2831853f);
             const uint32_t red = scale_rgb(0xFF1808, (0.35f + 0.65f * h.tip) * (h.tip > 0.97f ? 1.f : 0.3f + 0.7f * pulse));

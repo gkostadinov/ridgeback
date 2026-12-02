@@ -16,6 +16,9 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   low fuel as the bottom one blinking orange, and for a moment a gold sweep up
   the strip at a flag or a find (two at a trail run), a red flash at a knock,
   blue at a splash, white at lightning. Dimmer by night; dark off the road.
+  The LEDs under its keys: the brake red, white once the truck backs up; the
+  throttle amber, flickering red while the tyres spin, dull red with the
+  engine dead or out of fuel.
 - **Controls:** as Glimdock's Games app. Tilt steers and drives (levelled at
   the count), a drag turns the view; with Tilt off, the left thumb steers and the
   right drives, a drag along the top band turns the view and a tap there is the

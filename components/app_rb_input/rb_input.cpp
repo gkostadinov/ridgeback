@@ -59,6 +59,7 @@ struct {
     }, left{false}, right{false};
     std::atomic<int64_t> touch_frame{0};  // when its touch pads were last read (the scan's last frame)
     std::atomic<uint32_t> lights[4] = {};  // the game's colours for its four spare LEDs (bottom first)
+    std::atomic<uint32_t> key_rgb[2] = {};  // and for the LEDs under its keys while held (0: KEY_LIT)
     // its LEDs shown a developer's colours (RPC 0x4744/50: which one is where), until then
     uint8_t chart[3 * MOSAICO_INTERACT_LED_COUNT] = {};
     std::atomic<int64_t> chart_until{0};
@@ -163,7 +164,8 @@ void module_task(void *)
         const bool held[2] = {I.left, I.right};
         for (int k = 0; k < 2 && !chart; ++k) {
             if (held[k] && KEY_LED[k] < n) {
-                rgb[KEY_LED[k]] = KEY_LIT[k];
+                const uint32_t c = I.key_rgb[k].load(std::memory_order_relaxed);
+                rgb[KEY_LED[k]] = c ? mosaico_interact_rgb_t{uint8_t(c >> 16), uint8_t(c >> 8), uint8_t(c)} : KEY_LIT[k];
             }
         }
         if (!known || memcmp(rgb, shown, sizeof(rgb)) != 0) {
@@ -347,6 +349,11 @@ bool rb_input_buttons(bool *left, bool *right)
 {
     *left = I.left, *right = I.right;
     return I.module;
+}
+
+void rb_input_key_lights(uint32_t left, uint32_t right)
+{
+    I.key_rgb[0].store(left, std::memory_order_relaxed), I.key_rgb[1].store(right, std::memory_order_relaxed);
 }
 
 void rb_input_lights(const uint32_t rgb[4])

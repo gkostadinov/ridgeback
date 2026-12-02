@@ -39,6 +39,9 @@ bool rb_input_buttons(bool *left, bool *right);
 // The Interaction module's four spare LEDs, the strip up its side (the bottom one first): 0xRRGGBB each (0: off),
 // shown until changed. The LEDs under its keys stay the keys'.
 void rb_input_lights(const uint32_t rgb[4]);
+// The colours the LEDs under its keys light while each is held (0xRRGGBB; 0: their own, the brake red and the
+// throttle amber). A key lights the moment it goes down, in the colour last given.
+void rb_input_key_lights(uint32_t left, uint32_t right);
 // A buzz on the vibration motor (strong: a knock), unless haptics are off.
 void rb_input_haptic(bool strong);
 // A developer's command from the RPC 0x4744/49 (two bytes: op, arg), for the game's debug(); true once per

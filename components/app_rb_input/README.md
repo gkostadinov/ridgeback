@@ -23,8 +23,9 @@ publishes snapshots under a spinlock.
   let go and looked for again. Its pads are read by touch until the touch scan
   stalls, which is what a mechanical key fitted on a pad does (it shorts the pad
   to ground); from then on, for the run, they are read as plain switches. The
-  LED under each key lights while it is held (the brake red, the throttle
-  amber); the other four, a strip up its side, show the colours
+  LED under each key lights the moment it goes down, in the colour
+  `rb_input_key_lights()` last gave (else the brake red, the throttle amber);
+  the other four, a strip up its side, show the colours
   `rb_input_lights()` was last given (app_rb_play's: the game's lights). ESP-Iris RPC 0x4744/50 shows a colour on each of its six LEDs for 20 s
   (18 bytes, r g b each), to see which is where.
 - **Haptics:** `rb_input_haptic()` buzzes the vibration motor (18 or 40 ms, an
