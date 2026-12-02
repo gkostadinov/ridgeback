@@ -8,4 +8,6 @@
 
 namespace games {
 std::unique_ptr<Game> make_ridgeback();
+// How much a kept save had done, per mille, read from its end without loading it (-1: a save from before it was kept).
+int ridgeback_progress(const uint8_t *save, int len);
 }

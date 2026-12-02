@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Ridgeback's self-check on a desktop (it never ends, so it is checked for its pilot, its menus and its saved
 // progress): the pilot drives the trails for minutes and finds places that pay; a played run opens its camp's menu,
-// takes a job, keeps the job and the Marks through save() and load(), and pays for paint. 30 steps a second with
-// fixed seeds; exits non-zero when a check fails.
+// takes a job, keeps the job and the Marks through save() and load() (its progress readable at the save's end), and pays
+// for paint. 30 steps a second with fixed seeds; exits non-zero when a check fails.
 //   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
 #include <stdio.h>
 #include <string.h>
@@ -77,6 +77,8 @@ void played()
     g2->hud(&h2);
     printf("    saved %d bytes; loaded: \"%s\"\n", n, h2.line);
     check(n > 0 && loaded && h2.score == h.score && !strncmp(h.line, h2.line, 12), "save and load keep the job and the Marks");
+    printf("    progress %d per mille; read from the save's end: %d\n", g->progress(), games::ridgeback_progress(blob, n));
+    check(g->progress() > 0 && games::ridgeback_progress(blob, n) == g->progress() && g2->progress() == g->progress(), "a save ends with its progress (for the title)");
     step(tap);
     static const int ROWS[] = {2, 2};  // the garage, its paint shop
     for (const int row : ROWS) {

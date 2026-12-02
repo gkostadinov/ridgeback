@@ -238,6 +238,13 @@ void TruckModel::build(const Kit &kit)
     M.clear();
     // the Burro is the pickup with its back third pulled in (a short bed, a short wheelbase)
     const float K = kit.body == BURRO ? 0.6f : 1.f, KNEE = -0.6f;
+    const bool jackal = kit.body == JACKAL, ox = kit.body == OX;
+    // the cab by body: its foot at the waist (z from, to), its top at the roof (height; z from, to; half width): the
+    // Jackal's low and raked, the Ox's tall and upright with a flat screen
+    const float CZ0 = jackal ? -0.5f : ox ? -0.34f : -0.56f, CZ1 = jackal ? 1.06f : ox ? 0.86f : 1.04f;
+    const float RY = jackal ? 1.18f : ox ? 1.5f : 1.32f, TZ0 = jackal ? -0.34f : ox ? -0.3f : -0.5f, TZ1 = jackal ? 0.3f : ox ? 0.74f : 0.48f;
+    const float TX = jackal ? 0.63f : ox ? 0.72f : 0.66f;
+    const float DY = RY - 1.32f;  // (what stands on the roof stands this much higher)
     auto Zr = [&](float z) {
         return z < KNEE ? KNEE + (z - KNEE) * K : z;
     };
@@ -308,12 +315,22 @@ void TruckModel::build(const Kit &kit)
         {
             // the front: a grey grille with dark slots, big round lamps
             const int f = M.face_by_normal(tub, {0, 0, 1});
-            Q(-0.33f, 0.33f, 0.25f, 0.5f, ZF, q);
-            M.decal(f, q, 4, 0x67645C, 0.3f);
-            for (int k = -2; k <= 2; ++k) {
-                const float x = 0.11f * float(k);
-                Q(x - 0.028f, x + 0.028f, 0.28f, 0.47f, ZF, q);
-                M.decal(f, q, 4, 0x1A1918);
+            if (ox) {  // (the Ox: a tall bright grille of narrow slats)
+                Q(-0.37f, 0.37f, 0.16f, 0.53f, ZF, q);
+                M.decal(f, q, 4, 0x9A968C, 0.5f);
+                for (int k = -4; k <= 4; ++k) {
+                    const float x = 0.078f * float(k);
+                    Q(x - 0.018f, x + 0.018f, 0.19f, 0.5f, ZF, q);
+                    M.decal(f, q, 4, 0x1A1918);
+                }
+            } else {
+                Q(-0.33f, 0.33f, 0.25f, 0.5f, ZF, q);
+                M.decal(f, q, 4, 0x67645C, 0.3f);
+                for (int k = -2; k <= 2; ++k) {
+                    const float x = 0.11f * float(k);
+                    Q(x - 0.028f, x + 0.028f, 0.28f, 0.47f, ZF, q);
+                    M.decal(f, q, 4, 0x1A1918);
+                }
             }
             for (int s = -1; s <= 1; s += 2) {
                 for (int ring = 0; ring < 2; ++ring) {
@@ -364,12 +381,27 @@ void TruckModel::build(const Kit &kit)
         const V3 pts[8] = {{-0.3f, 0.54f, 1.1f},     {0.3f, 0.54f, 1.1f},     {0.3f, 0.54f, 1.64f},    {-0.3f, 0.54f, 1.64f},
             {-0.21f, 0.605f, 1.17f}, {0.21f, 0.605f, 1.17f}, {0.21f, 0.605f, 1.57f}, {-0.21f, 0.605f, 1.57f}
         };
-        M.hull(pts, 8, paint_color, nullptr);
+        const int hood = M.hull(pts, 8, paint_color, nullptr);
+        if (jackal) {  // (a dark stripe up the Jackal's hood)
+            q[0] = {-0.07f, 0.605f, 1.17f}, q[1] = {0.07f, 0.605f, 1.17f}, q[2] = {0.07f, 0.605f, 1.57f}, q[3] = {-0.07f, 0.605f, 1.57f};
+            M.decal(M.face_by_normal(hood, {0, 1, 0}), q, 4, 0x24221F, 0.4f);
+        }
     }
-    // ---- the cab: flush with the body below, its windscreen raked ----
+    if (ox) {  // the Ox's round lamps up on its fenders, on short pods
+        for (int s = -1; s <= 1; s += 2) {
+            const float x = 0.6f * float(s);
+            const int l = M.box({x - 0.09f, 0.54f, 1.6f}, {x + 0.09f, 0.7f, 1.74f}, TRIM, 0.4f, BEVEL);
+            for (int k = 0; k < 8; ++k) {
+                const float a = float(k) * TAU / 8;
+                q[k] = {x + 0.065f * cosf(a), 0.62f + 0.065f * sinf(a), 1.74f};
+            }
+            M.decal(M.face(l, 5), q, 8, LAMP, 0.9f, 1);
+        }
+    }
+    // ---- the cab: flush with the body below, its windscreen raked (the Ox's upright) ----
     {
-        const V3 A[4] = {{-0.76f, 0.54f, -0.56f}, {0.76f, 0.54f, -0.56f}, {0.76f, 0.54f, 1.04f}, {-0.76f, 0.54f, 1.04f}};
-        const V3 T[4] = {{-0.66f, 1.32f, -0.5f}, {0.66f, 1.32f, -0.5f}, {0.66f, 1.32f, 0.48f}, {-0.66f, 1.32f, 0.48f}};
+        const V3 A[4] = {{-0.76f, 0.54f, CZ0}, {0.76f, 0.54f, CZ0}, {0.76f, 0.54f, CZ1}, {-0.76f, 0.54f, CZ1}};
+        const V3 T[4] = {{-TX, RY, TZ0}, {TX, RY, TZ0}, {TX, RY, TZ1}, {-TX, RY, TZ1}};
         const int cab = M.loft(A, T, 4, PAINT, 0.55f, PAINT, ROOF);
         // faces: 2 back, 3 right, 4 front, 5 left
         auto glass_quad = [&](int f, V3 p00, V3 p10, V3 p11, V3 p01, bool streak) {
@@ -383,7 +415,7 @@ void TruckModel::build(const Kit &kit)
         for (int s = 0; s < 2; ++s) {
             const int f = M.face(cab, s == 0 ? 5 : 3);
             const float sx = s == 0 ? -1.f : 1.f;
-            const V3 b0{0.76f * sx, 0.54f, -0.56f}, b1{0.76f * sx, 0.54f, 1.04f}, t0{0.66f * sx, 1.32f, -0.5f}, t1{0.66f * sx, 1.32f, 0.48f};
+            const V3 b0{0.76f * sx, 0.54f, CZ0}, b1{0.76f * sx, 0.54f, CZ1}, t0{TX * sx, RY, TZ0}, t1{TX * sx, RY, TZ1};
             auto P = [&](float u, float v) {
                 return lerp3(lerp3(b0, t0, v), lerp3(b1, t1, v), u);
             };
@@ -391,20 +423,38 @@ void TruckModel::build(const Kit &kit)
             glass_quad(f, P(0.48f, 0.42f), P(0.94f, 0.42f), P(0.9f, 0.9f), P(0.48f, 0.9f), true);
             q[0] = P(0.52f, 0.29f), q[1] = P(0.63f, 0.29f), q[2] = P(0.63f, 0.36f), q[3] = P(0.52f, 0.36f);
             M.decal(f, q, 4, TRIM, 0.4f);  // the door handle
+            if (jackal) {  // a race roundel on each door: white, a dark 7
+                const float u0 = s == 0 ? 0.62f : 0.38f, dir = s == 0 ? 1.f : -1.f;  // (u runs back to front: the 7 the right way round)
+                for (int k = 0; k < 12; ++k) {
+                    const float a = float(k) * TAU / 12;
+                    q[k] = P(u0 + 0.075f * cosf(a), 0.19f + 0.16f * sinf(a));
+                }
+                M.decal(f, q, 12, 0xF2EEE4, 0.3f);
+                q[0] = P(u0 - 0.03f * dir, 0.25f), q[1] = P(u0 + 0.032f * dir, 0.25f), q[2] = P(u0 + 0.032f * dir, 0.28f), q[3] = P(u0 - 0.03f * dir, 0.28f);
+                M.decal(f, q, 4, 0x1E1D1B);
+                q[0] = P(u0 + 0.014f * dir, 0.25f), q[1] = P(u0 + 0.032f * dir, 0.25f), q[2] = P(u0 - 0.004f * dir, 0.1f), q[3] = P(u0 - 0.022f * dir, 0.1f);
+                M.decal(f, q, 4, 0x1E1D1B);
+            }
         }
         {
             screen_face_ = M.face(cab, 4);
-            const V3 b0{-0.76f, 0.54f, 1.04f}, b1{0.76f, 0.54f, 1.04f}, t0{-0.66f, 1.32f, 0.48f}, t1{0.66f, 1.32f, 0.48f};
+            const V3 b0{-0.76f, 0.54f, CZ1}, b1{0.76f, 0.54f, CZ1}, t0{-TX, RY, TZ1}, t1{TX, RY, TZ1};
+            screen_[0] = b0, screen_[1] = b1, screen_[2] = t0, screen_[3] = t1;
             auto P = [&](float u, float v) {
                 return lerp3(lerp3(b0, t0, v), lerp3(b1, t1, v), u);
             };
-            glass_quad(screen_face_, P(0.08f, 0.25f), P(0.92f, 0.25f), P(0.93f, 0.86f), P(0.07f, 0.86f), true);
+            if (ox) {  // (two flat panes either side of a post)
+                glass_quad(screen_face_, P(0.08f, 0.3f), P(0.47f, 0.3f), P(0.47f, 0.86f), P(0.08f, 0.86f), true);
+                glass_quad(screen_face_, P(0.53f, 0.3f), P(0.92f, 0.3f), P(0.92f, 0.86f), P(0.53f, 0.86f), true);
+            } else {
+                glass_quad(screen_face_, P(0.08f, 0.25f), P(0.92f, 0.25f), P(0.93f, 0.86f), P(0.07f, 0.86f), true);
+            }
             q[0] = P(0.07f, 0.86f), q[1] = P(0.93f, 0.86f), q[2] = P(0.94f, 0.93f), q[3] = P(0.06f, 0.93f);
             M.decal(screen_face_, q, 4, TRIM, 0.3f);  // a dark visor strip
         }
         {
             const int f = M.face(cab, 2);
-            const V3 b0{-0.76f, 0.54f, -0.56f}, b1{0.76f, 0.54f, -0.56f}, t0{-0.66f, 1.32f, -0.5f}, t1{0.66f, 1.32f, -0.5f};
+            const V3 b0{-0.76f, 0.54f, CZ0}, b1{0.76f, 0.54f, CZ0}, t0{-TX, RY, TZ0}, t1{TX, RY, TZ0};
             auto P = [&](float u, float v) {
                 return lerp3(lerp3(b0, t0, v), lerp3(b1, t1, v), u);
             };
@@ -415,9 +465,9 @@ void TruckModel::build(const Kit &kit)
     {
         V3 pts[16];
         int n = 0;
-        const float x = 0.71f, z0 = -0.55f, z1 = 0.57f, c = 0.1f;
+        const float x = TX + 0.05f, z0 = TZ0 - 0.05f, z1 = TZ1 + 0.09f, c = 0.1f;
         for (float y : {
-                    1.32f, 1.4f
+                    RY, RY + 0.08f
                 }) {
             for (V3 p : {
                         V3{-x + c, y, z0}, V3{x - c, y, z0}, V3{x, y, z0 + c}, V3{x, y, z1 - c}, V3{x - c, y, z1}, V3{-x + c, y, z1}, V3{-x, y, z1 - c},
@@ -430,7 +480,7 @@ void TruckModel::build(const Kit &kit)
         const int front = M.face_by_normal(roof, {0, 0, 1});
         for (int k = -1; k <= 1; ++k) {  // marker lamps on the visor
             const float xx = 0.15f * float(k);
-            Q(xx - 0.045f, xx + 0.045f, 1.335f, 1.385f, 0.57f, q);
+            Q(xx - 0.045f, xx + 0.045f, RY + 0.015f, RY + 0.065f, z1, q);
             M.decal(front, q, 4, AMBER, 0.6f, 0.8f);
         }
     }
@@ -444,55 +494,107 @@ void TruckModel::build(const Kit &kit)
     }
     // ---- a rack of two wide bars on feet, a bag; the light bar ----
     if (kit.rack > 0) {
-        static const float BARS[3] = {-0.3f, 0.1f, -0.7f};
-        for (int bi = 0; bi < (kit.rack >= 2 ? 3 : 2); ++bi) {
+        const float BARS[3] = {jackal ? -0.25f : ox ? -0.2f : -0.3f, jackal ? 0.15f : ox ? 0.2f : 0.1f, ox ? 0.56f : -0.7f};
+        for (int bi = 0; bi < (kit.rack >= 2 && !jackal ? 3 : 2); ++bi) {  // (the Jackal's short roof: two bars)
             const float z0 = BARS[bi];
             for (int s = -1; s <= 1; s += 2) {
-                M.box({s < 0 ? -0.58f : 0.54f, 1.4f, z0 + 0.01f}, {s < 0 ? -0.54f : 0.58f, 1.45f, z0 + 0.07f}, TRIM, 0.3f);
+                M.box({s < 0 ? -0.58f : 0.54f, 1.4f + DY, z0 + 0.01f}, {s < 0 ? -0.54f : 0.58f, 1.45f + DY, z0 + 0.07f}, TRIM, 0.3f);
             }
-            M.box({-0.62f, 1.45f, z0}, {0.62f, 1.5f, z0 + 0.08f}, RACK, 0.4f, BEVEL);
+            M.box({-0.62f, 1.45f + DY, z0}, {0.62f, 1.5f + DY, z0 + 0.08f}, RACK, 0.4f, BEVEL);
         }
-        const int bag = M.box({-0.36f, 1.5f, -0.32f}, {0.36f, 1.64f, 0.18f}, 0x5E6644, 0.05f);
+        const int bag = M.box({-0.36f, 1.5f + DY, -0.32f}, {0.36f, 1.64f + DY, 0.18f}, 0x5E6644, 0.05f);
         for (int k = 0; k < 2; ++k) {
             const float x = k == 0 ? -0.2f : 0.14f;
-            q[0] = {x, 1.64f, -0.32f}, q[1] = {x + 0.06f, 1.64f, -0.32f}, q[2] = {x + 0.06f, 1.64f, 0.18f}, q[3] = {x, 1.64f, 0.18f};
+            q[0] = {x, 1.64f + DY, -0.32f}, q[1] = {x + 0.06f, 1.64f + DY, -0.32f}, q[2] = {x + 0.06f, 1.64f + DY, 0.18f}, q[3] = {x, 1.64f + DY, 0.18f};
             M.decal(M.face(bag, 3), q, 4, 0x2E2D2A);
         }
-        if (kit.rack >= 2) {  // a crate strapped on behind the bag
-            const int c = M.box({-0.3f, 1.5f, -0.74f}, {0.3f, 1.72f, -0.4f}, 0xC49A62, 0.1f);
-            Q(-0.3f, 0.3f, 1.6f, 1.63f, -0.4f, q);
+        if (kit.rack >= 2 && !jackal) {  // a crate strapped on behind the bag (the Ox's before it; the Jackal's rides on its cage)
+            const float cz = ox ? 0.6f : -0.4f;
+            const int c = M.box({-0.3f, 1.5f + DY, cz - 0.34f}, {0.3f, 1.72f + DY, cz}, 0xC49A62, 0.1f);
+            Q(-0.3f, 0.3f, 1.6f + DY, 1.63f + DY, cz, q);
             M.decal(M.face(c, 5), q, 4, 0x8A6A40);
         }
         if (kit.rack >= 3) {  // and a second spare, flat on the front of the rack
             WheelStyle st = wheel_style();
             st.segments = 10;
             const int p = M.begin_poly_part();
-            add_wheel(M, st, {0, 1.72f, -0.07f}, {0, 1, 0}, {0, 0, 1}, {1, 0, 0}, 0.3f, 0.32f, 0.2f, 0.75f);
+            add_wheel(M, st, {0, 1.72f + DY, -0.07f}, {0, 1, 0}, {0, 0, 1}, {1, 0, 0}, 0.3f, 0.32f, 0.2f, 0.75f);
             M.end_poly_part(p);
         }
     }
     if (kit.lights > 0) {  // the light bar; wider with six lamps from the bright bar on
         const bool wide = kit.lights >= 2;
-        const float hw = wide ? 0.68f : 0.52f;
+        const float hw = wide ? 0.68f : 0.52f, lz = TZ1 - 0.08f;  // (at the roof's front edge)
         for (int s = -1; s <= 1; s += 2) {
-            M.box({s < 0 ? -0.44f : 0.4f, 1.4f, 0.42f}, {s < 0 ? -0.4f : 0.44f, 1.46f, 0.48f}, TRIM, 0.3f);
+            M.box({s < 0 ? -0.44f : 0.4f, 1.4f + DY, lz + 0.02f}, {s < 0 ? -0.4f : 0.44f, 1.46f + DY, lz + 0.08f}, TRIM, 0.3f);
         }
-        const int bar = M.box({-hw, 1.46f, 0.4f}, {hw, 1.54f, 0.5f}, TRIM, 0.3f, BEVEL);
+        const int bar = M.box({-hw, 1.46f + DY, lz}, {hw, 1.54f + DY, lz + 0.1f}, TRIM, 0.3f, BEVEL);
         for (int k = 0; k < (wide ? 6 : 4); ++k) {
             const float x = wide ? -0.55f + 0.22f * float(k) : -0.39f + 0.26f * float(k);
             for (int j = 0; j < 8; ++j) {
                 const float a = float(j) * TAU / 8 + PI / 8;
-                q[j] = {x + 0.034f * cosf(a), 1.5f + 0.034f * sinf(a), 0.5f};
+                q[j] = {x + 0.034f * cosf(a), 1.5f + DY + 0.034f * sinf(a), lz + 0.1f};
             }
             M.decal(M.face(bar, 5), q, 8, BAR_LAMP, 0.9f);
         }
     }
     // ---- the bed: walls (dark inside, lit rails), tailgate, a sports bar, cans, a box ----
-    for (int s = -1; s <= 1; s += 2) {
-        const int w = M.box({s < 0 ? -0.76f : 0.68f, 0.54f, ZB}, {s < 0 ? -0.68f : 0.76f, 0.8f, -0.64f}, PAINT, 0.55f, PAINT_HI);
-        M.set_color(M.face(w, s < 0 ? 1 : 0), LINER);
-    }
-    {
+    // (the Jackal's: low rails under a tube cage; the Ox's: a flatbed with wooden stake sides)
+    lbar_y_ = 1.5f + DY, lbar_z_ = TZ1 + 0.04f;
+    if (ox) {
+        constexpr uint32_t POST = 0x4E3C28, PLANK = 0x9A7A50, PLANK_HI = 0xBE9C6C;
+        for (int s = -1; s <= 1; s += 2) {
+            const float x0 = s < 0 ? -0.76f : 0.7f, x1 = s < 0 ? -0.7f : 0.76f;
+            for (const float z : {
+                        ZB + 0.02f, -1.5f, -1.07f, -0.7f
+                    }) {
+                M.box({x0, 0.54f, z}, {x1, 1.02f, z + 0.07f}, POST, 0.1f);
+            }
+            for (const float y : {
+                        0.62f, 0.8f
+                    }) {
+                M.box({x0 + 0.01f, y, ZB}, {x1 - 0.01f, y + 0.12f, -0.66f}, PLANK, 0.1f, PLANK_HI);
+            }
+        }
+        for (const float y : {
+                    0.62f, 0.8f
+                }) {
+            M.box({-0.7f, y, ZB}, {0.7f, y + 0.12f, ZB + 0.06f}, PLANK, 0.1f, PLANK_HI);
+        }
+        M.box({-0.74f, 0.54f, -0.66f}, {0.74f, 0.84f, CZ0 - 0.02f}, TRIM, 0.3f, BEVEL);  // a toolbox between the cab and the bed
+        M.box({0.6f, 0.54f, -0.64f}, {0.67f, 1.84f, -0.57f}, 0x3A3936, 0.4f);           // the exhaust stack, up behind the cab
+        M.box({0.58f, 1.84f, -0.66f}, {0.69f, 1.88f, -0.55f}, 0x2A2926, 0.3f);
+    } else if (jackal) {
+        for (int s = -1; s <= 1; s += 2) {
+            M.box({s < 0 ? -0.76f : 0.68f, 0.54f, ZB}, {s < 0 ? -0.68f : 0.76f, 0.64f, -0.64f}, PAINT, 0.55f, PAINT_HI);
+        }
+        M.box({-0.68f, 0.54f, ZB}, {0.68f, 0.64f, ZB + 0.07f}, PAINT, 0.55f, PAINT_HI);
+        // the cage: a hoop behind the cab, one at the tail, rails between, a cross brace
+        for (const float z : {
+                    -0.72f, -1.78f
+                }) {
+            for (int s = -1; s <= 1; s += 2) {
+                M.box({s < 0 ? -0.66f : 0.6f, 0.54f, z}, {s < 0 ? -0.6f : 0.66f, 1.14f, z + 0.06f}, RACK, 0.4f);
+            }
+            M.box({-0.66f, 1.08f, z}, {0.66f, 1.14f, z + 0.06f}, RACK, 0.4f, BEVEL);
+        }
+        for (int s = -1; s <= 1; s += 2) {
+            M.box({s < 0 ? -0.66f : 0.6f, 1.08f, -1.78f}, {s < 0 ? -0.6f : 0.66f, 1.14f, -0.66f}, RACK, 0.4f, BEVEL);
+        }
+        M.box({-0.06f, 1.08f, -1.72f}, {0.06f, 1.14f, -0.78f}, RACK, 0.4f, BEVEL);
+        WheelStyle st = wheel_style();  // the spare, flat on the cage
+        st.segments = 12;
+        const int p = M.begin_poly_part();
+        add_wheel(M, st, {0, 1.28f, -1.25f}, {0, 1, 0}, {0, 0, 1}, {1, 0, 0}, 0.4f, 0.4f, 0.28f, 0.9f);
+        M.end_poly_part(p);
+        if (kit.rack >= 2) {  // the crate, strapped on behind it
+            M.box({-0.28f, 1.14f, -1.74f}, {0.28f, 1.36f, -1.5f}, 0xC49A62, 0.1f);
+        }
+    } else {
+        for (int s = -1; s <= 1; s += 2) {
+            const int w = M.box({s < 0 ? -0.76f : 0.68f, 0.54f, ZB}, {s < 0 ? -0.68f : 0.76f, 0.8f, -0.64f}, PAINT, 0.55f, PAINT_HI);
+            M.set_color(M.face(w, s < 0 ? 1 : 0), LINER);
+        }
         const int g = M.box({-0.68f, 0.54f, ZB}, {0.68f, 0.8f, ZB + 0.07f}, PAINT, 0.55f, PAINT_HI);
         M.set_color(M.face(g, 5), LINER);
         Q(-0.13f, 0.13f, 0.68f, 0.75f, ZB, q);
@@ -506,8 +608,9 @@ void TruckModel::build(const Kit &kit)
     }
     if (kit.tank >= 1) {  // a long-range tank in the bed, behind the cab (bigger with the tank's tiers)
         const float len = 0.5f + 0.2f * float(kit.tank);  // (bright aluminium, standing above the bed's walls)
-        M.box({-0.6f, 0.54f, -0.8f}, {-0.6f + len, 0.94f, -0.6f}, 0xA6A8AA, 0.6f, 0xD2D4D6);
-        M.box({-0.56f, 0.94f, -0.74f}, {-0.46f, 0.99f, -0.66f}, 0xC0392B, 0.4f);  // (its cap, red)
+        const float tz = kit.body == OX ? -0.42f : 0.f;  // (the Ox's toolbox stands where it would: behind that)
+        M.box({-0.6f, 0.54f, -0.8f + tz}, {-0.6f + len, 0.94f, -0.6f + tz}, 0xA6A8AA, 0.6f, 0xD2D4D6);
+        M.box({-0.56f, 0.94f, -0.74f + tz}, {-0.46f, 0.99f, -0.66f + tz}, 0xC0392B, 0.4f);  // (its cap, red)
     }
     for (int k = 0; k < kit.cans; ++k) {  // jerry cans
         const float z0 = k == 0 ? -1.84f : -1.62f;
@@ -637,7 +740,7 @@ void TruckModel::build(const Kit &kit)
             M.box({-0.42f, 1.37f, zb - 0.03f}, {0.42f, 1.4f, zb + 0.03f}, CANVAS_D, 0.1f);
         }
     }
-    if (kit.body != PICKUP) {  // the spare, upright on the back
+    if (kit.body != PICKUP && !jackal) {  // the spare, upright on the back
         WheelStyle st = wheel_style();
         st.segments = 12;
         const int p = M.begin_poly_part();
@@ -918,7 +1021,7 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
     {
         const float film = std::max(look.dirt * 0.6f, look.dust * 0.8f);
         if (film > 0.25f) {  // a film of mud or dust on the screen, two clean arcs where the wipers swept
-            const V3 b0{-0.76f, 0.54f, 1.04f}, b1{0.76f, 0.54f, 1.04f}, t0{-0.66f, 1.32f, 0.48f}, t1{0.66f, 1.32f, 0.48f};
+            const V3 b0 = screen_[0], b1 = screen_[1], t0 = screen_[2], t1 = screen_[3];
             auto P = [&](float u, float w) {
                 return lerp3(lerp3(b0, t0, w), lerp3(b1, t1, w), u);
             };
@@ -964,7 +1067,7 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
         if (kit_.lights > 0) {
             const bool wide = kit_.lights >= 2;
             for (int k = 0; k < (wide ? 6 : 4); ++k) {
-                cam.glow_at(fb, v.at({wide ? -0.55f + 0.22f * float(k) : -0.39f + 0.26f * float(k), 1.5f, 0.52f}), 0.16f, rgb(110, 105, 85), 0.3f, 10);
+                cam.glow_at(fb, v.at({wide ? -0.55f + 0.22f * float(k) : -0.39f + 0.26f * float(k), lbar_y_, lbar_z_}), 0.16f, rgb(110, 105, 85), 0.3f, 10);
             }
         }
         if (kit_.lights >= 3) {

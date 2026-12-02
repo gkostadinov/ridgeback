@@ -64,7 +64,8 @@ constexpr int EXX = 46, EXZ = 72;  // the explored map: 20 m cells
 constexpr float EXC = 20;
 constexpr int EXPLORED_BYTES = (EXX * EXZ + 7) / 8;
 constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
-constexpr uint16_t SAVE_VERSION = 11;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed; 10: wrecks salvaged; 11: the next storm
+constexpr uint16_t SAVE_VERSION = 12;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed; 10: wrecks salvaged; 11: the next storm; 12: each truck's paint, achievements, progress
+constexpr uint16_t PROGRESS_TAG = 0x2550;  // "P%": a save's last two bytes, after its progress (per mille)
 // How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
 // truck was left or the pin (the ground there may be a hill now): it starts at its camp.
 constexpr uint16_t WORLD_GEN = 20;  // (19: the ridge crawls' rock; 20: ravines and rock walls)
@@ -102,8 +103,8 @@ const TruckInfo TRUCKS[NTRUCKS] = {
     {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1, PICKUP, 1, 1, 0.22f, 1, 1, 0, 1},
     {"Burro", "Short, light and low, soft tyres and limited slips: climbs well for its price, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1, 0.9f, 0.55f, 1.14f, 1.12f, -0.07f, 1},
     {"Bison", "A big wagon: strong, steady and tough, knocks cost it less, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1, 1.15f, 0.15f, 1.02f, 1.05f, -0.06f, 0.7f},
-    {"Jackal", "A light pickup on tall tyres: the quickest, with the clearance to roll over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, PICKUP, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f, 1},
-    {"Ox", "An old crawler on low gears and limited slips: climbs what stops others; hardy, a winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f, 1.5f, 0.65f, 1.06f, 1.3f, -0.02f, 0.9f},
+    {"Jackal", "A low desert runner on tall tyres, a cage over its bed: the quickest, with the clearance to roll over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, JACKAL, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f, 1},
+    {"Ox", "An old flatbed crawler on low gears and limited slips: climbs what stops others; hardy, a winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, OX, 1.08f, 1.5f, 0.65f, 1.06f, 1.3f, -0.02f, 0.9f},
 };
 
 // Each truck's engines by the garage's tier: its own, ported, a bigger one, that one with a turbo (as they sound:
@@ -118,6 +119,45 @@ const char *const ENGINES[NTRUCKS][4] = {
 
 const char *const SPECIES_SHORT[NSPECIES] = {"Red deer", "Fox", "Wild boar", "Jackrabbit", "Coyote", "Mountain goat", "Snow hare"};
 
+// Each truck's paint as it comes from the dealer (the paint shop repaints the one driven).
+const uint8_t FACTORY_PAINT[5] = {0, 3, 5, 1, 6};  // Ember, Olive, Slate, Crimson, Moss
+
+// Achievements: kept with the driver's progress (a new expedition keeps them), each said once as it is earned.
+enum Feat {
+    F_FIRST_FIND, F_LOGBOOK, F_MAPPER, F_PASS2, F_PASS3, F_PASS4, F_TRAIL, F_CLEAN, F_TRAILS, F_SUMMITS, F_JOBS10, F_JOBS50, F_SALVAGE,
+    F_CABIN, F_FLEET, F_KITTED, F_ALBUM, F_FAR, F_SELF, F_NIGHT, F_WINCH, F_RIGHTED, F_STAR, F_CRATES, F_RICH, NFEATS
+};
+const struct {
+    const char *name, *what;
+    uint8_t icon;
+} FEATS[NFEATS] = {
+    {"First find", "Find a place out in the wild", ICON_PIN},
+    {"Every corner", "Find every place in a region", ICON_BOOK},
+    {"Mapmaker", "Drive over a quarter of the map", ICON_PIN},
+    {"Over the pass", "Open the way to Birch Hollow", ICON_SIGN},
+    {"Red dust", "Open the way to Red Mesa", ICON_SIGN},
+    {"Top of the world", "Open the way to Frost Pass", ICON_SIGN},
+    {"Trailblazer", "Finish a challenge trail", ICON_FLAG},
+    {"Clean run", "Finish a trail with no help at all", ICON_FLAG},
+    {"Every trail", "Finish every challenge trail", ICON_FLAG},
+    {"Summiteer", "Stand on five summits", ICON_PEAK},
+    {"Hired hand", "Finish 10 jobs", ICON_JOB},
+    {"Old hand", "Finish 50 jobs", ICON_JOB},
+    {"Salvage crew", "Haul a wreck back to a camp", ICON_HOOK},
+    {"Home again", "Put a cabin back in use", ICON_HOUSE},
+    {"The whole fleet", "Own all five trucks", ICON_TRUCK},
+    {"Fully kitted", "Fit the best of every part to a truck", ICON_COG},
+    {"Wildlife album", "Photograph every kind of animal", ICON_CAMERA},
+    {"Long haul", "Drive 100 km", ICON_TRUCK},
+    {"Self-reliant", "Drive 30 km with no tow", ICON_STAKE},
+    {"Night owl", "Drive 5 km by night", ICON_MOON},
+    {"Winch hand", "Winch the truck 10 times", ICON_HOOK},
+    {"Back on its wheels", "Right a truck that rolled", ICON_WRENCH},
+    {"Stargazer", "Find a fallen star", ICON_MOON},
+    {"Crate digger", "Find 10 crates", ICON_CRATE},
+    {"Well off", "Earn 20,000 Marks in all", ICON_COIN},
+};
+
 const float WFORCE[4] = {5500, 9000, 13000, 18000};  // the garage's winches' pull, N (a truck's own winch times it)
 
 enum JobKind : uint8_t { J_NONE, J_DELIVER, J_SCOUT, J_OLD_TRIAL, J_RECOVER };  // (a trial in an old save is dropped)
@@ -127,7 +167,7 @@ struct Job {
     int pay = 0, rep = 0;
     float par = 0, time = 0, value = 1;  // trial: par and the clock; deliver: what the cargo is still worth
 };
-enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM, M_DONE, M_TOW };
+enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM, M_DONE, M_TOW, M_RECORDS, M_FEATS };
 
 float sq(float x)
 {
@@ -213,6 +253,7 @@ public:
     {
         demo_ = demo, over_ = false, events_ = 0;
         (void)seed;
+        feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
         new_expedition();
         if (demo) {  // the title screen: a kitted truck exploring at a gentle pace
             tiers_[P_TYRES] = tiers_[P_SUSPENSION] = 1;
@@ -307,6 +348,16 @@ public:
         const uint8_t lands = version >= 9 ? r.get<uint8_t>() : 0;  // (before 9: as the first, the way it was built)
         const uint64_t salvaged = version >= 10 ? r.get<uint64_t>() : 0;
         const float storm_in = version >= 11 ? r.get<float>() : -1;  // (seconds to the next storm; before 11 as a new game's)
+        uint8_t paint[NTRUCKS];
+        memcpy(paint, FACTORY_PAINT, NTRUCKS);
+        uint32_t feats = 0;
+        float night_m = 0;
+        uint16_t hooks = 0, flips = 0, tows = 0;
+        if (version >= 12) {
+            r.bytes(paint, NTRUCKS);
+            feats = r.get<uint32_t>(), night_m = r.get<float>();
+            hooks = r.get<uint16_t>(), flips = r.get<uint16_t>(), tows = r.get<uint16_t>();
+        }
         if (gen != WORLD_GEN) {  // (laid out by other rules: from its camp, no pin)
             have_spot = false, pin_on_ = false;
         }
@@ -321,6 +372,7 @@ public:
             storm_wait_ = clampf(storm_in, 60, 3 * DAY);
         }
         salvaged_ = salvaged, tow_ = -1, tow_free_ = false;  // (a tow under way when it was kept: the wreck back where it lay)
+        feats_ = feats, night_m_ = std::max(0.f, night_m), hooks_ = hooks, flips_ = flips, tows_ = tows, feat_wait_ = 3;
         if (seed != world_.seed() || land_rough() != world_.rough()) {
             world_.build(seed, land_rough());
             scenery_.build(world_);
@@ -331,6 +383,10 @@ public:
             tiers_[i] = std::min<uint8_t>(tiers[i], 3);
         }
         livery_ = std::min<int>(livery, NLIVERIES - 1), owned_ = (owned | owned_hi << 8) | 1, cans_ = std::min<int>(cans, 6);
+        for (int t = 0; t < NTRUCKS; ++t) {  // (before 12 one paint for all: the one driven keeps it, the others as they came)
+            paint_[t] = uint8_t(std::min<int>(paint[t], NLIVERIES - 1));
+        }
+        paint_[vehicle < NTRUCKS ? vehicle : 0] = uint8_t(livery_);
         opened_ = std::clamp<int>(opened, 1, NREGIONS), owed_ = std::max<int>(0, owed);
         found_ = found;
         memcpy(explored_, explored, sizeof(explored_));
@@ -396,9 +452,31 @@ public:
         } else {
             toast("Back at %s", site_name(world_.site(camp_).name));
         }
+        if (version < 12) {
+            feats_ = feats_met();  // (a save from before achievements: what it had already done, earned quietly)
+        }
         score_ = marks_;
         refresh_hud_line();
         return true;
+    }
+
+    // How much of the land is done, per mille: its places, trails, passes, summits, crates and animals, the trucks and
+    // the achievements (those last kept across lands).
+    int progress() const override
+    {
+        int places = 0, all = 0;
+        for (int s = 0; s < world_.site_count(); ++s) {
+            if (world_.site(s).kind != CAMP) {
+                ++all, places += int(found_ >> s & 1);
+            }
+        }
+        auto part = [](int have, int of, float weight) {
+            return of > 0 ? weight * float(std::min(have, of)) / float(of) : 0.f;
+        };
+        const float p = part(places, all, 300) + part(popcount(ch_done_), world_.challenge_count(), 200) + part(world_.open_regions - 1, NREGIONS - 1, 100) +
+                        part(popcount(summits_), world_.landform_count(), 100) + part(popcount(feats_), NFEATS, 150) + part(popcount(vehicles_), NTRUCKS, 50) +
+                        part(popcount(crates_), World::CRATES, 50) + part(popcount(photos_), NSPECIES, 50);
+        return std::clamp(int(p), 0, 1000);
     }
 
     int save(uint8_t *out, int cap) const override
@@ -469,6 +547,16 @@ public:
         w.put(uint8_t(lands_));
         w.put(salvaged_);
         w.put(float(storm_t_ >= 0 ? 90.f : storm_wait_));  // (one raging when saved: it comes back soon after)
+        for (int t = 0; t < NTRUCKS; ++t) {
+            w.put(uint8_t(t == vehicle_ ? livery_ : paint_[t]));
+        }
+        w.put(feats_);
+        w.put(night_m_);
+        w.put(uint16_t(std::min(hooks_, 65535)));
+        w.put(uint16_t(std::min(flips_, 65535)));
+        w.put(uint16_t(std::min(tows_, 65535)));
+        w.put(uint16_t(progress()));  // (last: what the title shows of it without loading it)
+        w.put(PROGRESS_TAG);
         return w.n <= cap ? w.n : 0;
     }
 
@@ -1013,6 +1101,11 @@ private:
     uint8_t explored_[EXPLORED_BYTES] = {};
     float distance_ = 0;
     int tows_ = 0;  // tows called (an achievement's: never once)
+    uint8_t paint_[NTRUCKS] = {0, 3, 5, 1, 6};  // each truck's paint (livery_ is the one driven)
+    // achievements, and what some of them count (kept across expeditions)
+    uint32_t feats_ = 0, feats_due_ = 0;
+    float night_m_ = 0, feat_wait_ = 0;
+    int hooks_ = 0, flips_ = 0, feat_page_ = 0;
     Job job_, offers_[3];
     // the run
     float time_ = 0, tod_ = 0.3f, fuel_ = 40, condition_ = 1;
@@ -1191,6 +1284,7 @@ private:
         scenery_.build(world_);
         index_lines();
         marks_ = 150, lifetime_ = 0, rep_ = 0, livery_ = 0, owned_ = 1, cans_ = 1, jobs_done_ = 0;
+        memcpy(paint_, FACTORY_PAINT, NTRUCKS);
         memset(tiers_, 0, sizeof(tiers_));
         memset(stash_, 0, sizeof(stash_));
         // the truck as it comes: an electric winch, a snorkel, a light bar and a rack (the rest is the garage's)
@@ -1347,8 +1441,14 @@ private:
         // the axles, and the body's points that touch the ground (the Burro's back pulled in, the Bison's canopy)
         s.mounts[2].z = s.mounts[3].z = model_.rear_axle();
         hull_n_ = 0;
+        const int body = TRUCKS[vehicle_].body;
         for (const V3 &h : HULL) {
-            hull_[hull_n_++] = {h.x, h.y, h.z < -0.6f ? -0.6f + (h.z + 0.6f) * (TRUCKS[vehicle_].body == BURRO ? 0.6f : 1.f) : h.z};
+            V3 p{h.x, h.y, h.z < -0.6f ? -0.6f + (h.z + 0.6f) * (body == BURRO ? 0.6f : 1.f) : h.z};
+            if (h.y > 1.3f && (body == JACKAL || body == OX)) {  // (the roof's corners: the Jackal's low and short, the Ox's tall)
+                p.y = body == JACKAL ? 1.26f : 1.58f;
+                p.z = body == JACKAL ? (h.z > 0 ? 0.36f : -0.36f) : (h.z > 0 ? 0.8f : -0.32f);
+            }
+            hull_[hull_n_++] = p;
         }
         if (TRUCKS[vehicle_].body == BISON) {
             hull_[hull_n_++] = {-0.69f, 1.31f, -1.8f};
@@ -1958,6 +2058,7 @@ private:
                                             (lock_ ? 1.15f + 0.35f * truck_.bind : 1) * (tow_ >= 0 && tow_free_ ? 1.4f : 1) * sqrtf(truck_.spec.power / 26000)));
         drivetrain(dt, v);
         distance_ += fabsf(v) * dt;
+        night_m_ += dusk() > 0.6f ? fabsf(v) * dt : 0.f;
     }
 
     // What the lockers and soft tyres cost beyond fuel. Locked axles bound up in a turn on ground that grips wind up and
@@ -2725,6 +2826,7 @@ private:
         challenges(dt);
         meteorites(dt);
         wildlife(dt);
+        check_feats(dt);
         if (!demo_ && !bot_ && jobs_done_ < 3 && lifetime_ < 600 && hint_ < 4) {  // a new driver's tips, a minute or so apart
             static const float AT[4] = {25, 70, 125, 190};
             static const char *const TIP[4] = {
@@ -3160,6 +3262,7 @@ private:
                 earn(pay);
                 rep_ += rep;
                 ch_done_ = uint16_t(ch_done_ | 1 << ch_);
+                feats_due_ |= ch_clean_ ? 1u << F_CLEAN : 0u;
                 toast("%s done%s +%d Marks, +%d rep", trail_name(ch_), first && ch_clean_ ? ", clean!" : "!", pay, rep);
                 unlock_trucks();
                 events_ |= EV_LEVEL | EV_FANFARE | EV_SAVE;
@@ -3198,10 +3301,63 @@ private:
     }
     void kit_out(int t)
     {
+        owned_ |= 1 << FACTORY_PAINT[t];  // (its own colour is yours to wear on any truck)
         for (int p = 0; p < NPARTS; ++p) {
             stash_[t][p] = std::max<uint8_t>(stash_[t][p], std::min<uint8_t>(tiers_[p], 1));
         }
     }
+    // ---- achievements --------------------------------------------------------------------------------
+    uint32_t feats_met() const  // those the progress so far has earned (a clean trail is told as it is run: feats_due_)
+    {
+        int places = 0, explored = 0, regions = 0;
+        for (int s = 0; s < world_.site_count(); ++s) {
+            places += int(world_.site(s).kind != CAMP && (found_ >> s & 1));
+        }
+        for (int r = 0; r < world_.open_regions; ++r) {
+            int have = 0, all = 0;
+            for (int s = 0; s < world_.site_count(); ++s) {
+                if (world_.site(s).region == r && world_.site(s).kind != CAMP) {
+                    ++all, have += int(found_ >> s & 1);
+                }
+            }
+            regions += int(all > 0 && have == all);
+        }
+        for (int i = 0; i < EXPLORED_BYTES; ++i) {
+            explored += popcount(explored_[i]);
+        }
+        bool kitted = true;
+        for (int p = 0; p < NPARTS; ++p) {
+            kitted = kitted && tiers_[p] + 1 >= PARTS[p].tiers;
+        }
+        const int trails = popcount(ch_done_), n = world_.challenge_count();
+        const bool met[NFEATS] = {
+            places > 0, regions > 0, explored * 4 >= EXX * EXZ, world_.open_regions >= 2, world_.open_regions >= 3, world_.open_regions >= 4,
+            trails > 0, false, n > 0 && trails >= n, popcount(summits_) >= 5, jobs_done_ >= 10, jobs_done_ >= 50, salvaged_ != 0,
+            restored_ != 0, popcount(vehicles_) >= NTRUCKS, kitted, popcount(photos_) >= NSPECIES, distance_ >= 100000, distance_ >= 30000 && tows_ == 0,
+            night_m_ >= 5000, hooks_ >= 10, flips_ > 0, meteors_got_ > 0, popcount(crates_) >= 10, lifetime_ >= 20000,
+        };
+        uint32_t m = 0;
+        for (int f = 0; f < NFEATS; ++f) {
+            m |= met[f] ? 1u << f : 0u;
+        }
+        return m;
+    }
+    void check_feats(float dt)  // once a second: one new achievement at a time, told and kept
+    {
+        if (demo_ || (feat_wait_ -= dt) > 0) {
+            return;
+        }
+        feat_wait_ = 1;
+        const uint32_t fresh = (feats_met() | feats_due_) & ~feats_;
+        if (fresh) {
+            const int f = __builtin_ctz(fresh);
+            feats_ |= 1u << f;
+            toast("Achievement: %s", FEATS[f].name);
+            events_ |= EV_FANFARE | EV_SAVE;
+        }
+        feats_due_ &= ~feats_;
+    }
+
     void unlock_trucks()
     {
         const int done = popcount(ch_done_);
@@ -3878,6 +4034,7 @@ private:
                 return;
             }
             --jacks_;
+            flips_ = std::min(flips_ + 1, 9999);
             // where it can stand: a spot within 16 m (facing as it lay or across) whose ground under all of the
             // truck, rocks included, is level enough and dry, the nearest and most level, about as high as where it
             // lies (never up a bank, a free climb, nor down a cliff) and clear of trunks; set down above the highest
@@ -4122,6 +4279,7 @@ private:
             return;
         }
         hook_to(anchor);
+        hooks_ = std::min(hooks_ + 1, 9999);
         hooked_ = -1;
         stranded_hooked_ = job_.kind == J_RECOVER && length(anchor - (stranded_ + V3{0, 0.9f, 0})) < 0.5f;
         if (stranded_hooked_) {
@@ -4356,11 +4514,44 @@ private:
                 deco(r, ICON_PEAK, r < world_.open_regions ? "Its places and trails" : "Past a pass not yet open");
             }
             menu_.title_icon = ICON_BOOK;
-            snprintf(note, sizeof(note), "%d of %d", popcount(photos_), int(NSPECIES));
-            row(4, true, note, "Album: the animals");
-            deco(4, ICON_CAMERA, "Seen and photographed");
+            snprintf(note, sizeof(note), "%d%% done", progress() / 10);
+            row(4, true, note, "Achievements and album");
+            deco(4, ICON_BOOK, "What you have done, and the animals");
             row(5, true, "", "Start a new expedition");
             deco(5, ICON_FLAG, "A new land, rougher: or all from scratch");
+            snprintf(menu_.close, sizeof(menu_.close), "Back");
+            break;
+        }
+        case M_RECORDS: {  // how far along: the achievements, the album, the numbers
+            snprintf(menu_.title, sizeof(menu_.title), "Records \xC2\xB7 %d%% done", progress() / 10);
+            menu_.title_icon = ICON_BOOK;
+            snprintf(menu_.body, sizeof(menu_.body), "%.1f km driven, %.1f by night  \xC2\xB7  %d jobs  \xC2\xB7  %d Marks earned  \xC2\xB7  %d winched  \xC2\xB7  %d tows",
+                     double(distance_ / 1000), double(night_m_ / 1000), jobs_done_, lifetime_, hooks_, tows_);
+            snprintf(note, sizeof(note), "%d of %d", popcount(feats_), int(NFEATS));
+            row(0, true, note, "Achievements");
+            deco(0, ICON_FLAG, "Kept with you from land to land");
+            snprintf(note, sizeof(note), "%d of %d", popcount(photos_), int(NSPECIES));
+            row(1, true, note, "Album: the animals");
+            deco(1, ICON_CAMERA, "Seen and photographed");
+            snprintf(menu_.close, sizeof(menu_.close), "Back");
+            break;
+        }
+        case M_FEATS: {  // five a page: each earned, or what it takes
+            const int pages = (NFEATS + 4) / 5, page = feat_page_ % pages;
+            snprintf(menu_.title, sizeof(menu_.title), "Achievements \xC2\xB7 %d/%d", popcount(feats_), int(NFEATS));
+            menu_.title_icon = ICON_FLAG;
+            snprintf(menu_.body, sizeof(menu_.body), "Each earned stays yours, on any truck and in every new land.");
+            for (int r = 0; r < 5 && page * 5 + r < NFEATS; ++r) {
+                const int f = page * 5 + r;
+                const bool got = feats_ >> f & 1;
+                row(r, got, "", "%s", FEATS[f].name);  // (not yet: its picture dimmed)
+                deco(r, FEATS[f].icon, FEATS[f].what);
+                menu_.plain[r] = true;
+                menu_.pips[r] = uint8_t((got ? 1 : 0) | 1 << 4);  // (one pip: filled once earned)
+            }
+            snprintf(note, sizeof(note), "%d of %d", page + 1, pages);
+            row(5, true, note, "%s", page + 1 < pages ? "Next page" : "First page");
+            deco(5, page + 1 < pages ? ICON_NEXT : ICON_BACK);
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
         }
@@ -4672,7 +4863,8 @@ private:
         if (c == -2) {  // closed: back a level
             open_menu(k == M_JOBS || k == M_HUB || k == M_LOG || k == M_TRAVEL ? M_CAMP
                       : k == M_GARAGE || k == M_GARAGE2 || k == M_PAINT || k == M_PAINT2 || k == M_TRUCKS ? M_HUB
-                      : k == M_CONFIRM || k == M_LOGR || k == M_ALBUM     ? M_LOG
+                      : k == M_CONFIRM || k == M_LOGR || k == M_RECORDS   ? M_LOG
+                      : k == M_ALBUM || k == M_FEATS                       ? M_RECORDS
                       : k == M_TOW                                         ? M_FIELD
                       : M_NONE);
             return;
@@ -4776,7 +4968,7 @@ private:
                     owned_ |= 1 << c;
                 }
                 if (owned_ >> c & 1) {
-                    livery_ = c;
+                    livery_ = c, paint_[vehicle_] = uint8_t(c);
                     apply_parts();
                     toast("Painted %s", livery(c).name);
                     events_ |= EV_POWER | EV_SAVE;
@@ -4790,7 +4982,7 @@ private:
                 return;
             }
             if (c == 4) {
-                open_menu(M_ALBUM);
+                open_menu(M_RECORDS);
                 return;
             }
             if (c >= 0 && c < NREGIONS && c < world_.open_regions) {
@@ -4799,6 +4991,16 @@ private:
                 return;
             }
             open_menu(M_LOG);
+            return;
+        case M_RECORDS:
+            if (c == 0) {
+                feat_page_ = 0;
+            }
+            open_menu(c == 0 ? M_FEATS : c == 1 ? M_ALBUM : M_RECORDS);
+            return;
+        case M_FEATS:
+            feat_page_ = c == 5 ? (feat_page_ + 1) % ((NFEATS + 4) / 5) : feat_page_;
+            open_menu(M_FEATS);
             return;
         case M_ALBUM:
             if (c >= 0 && c < (NSPECIES + 1) / 2) {  // where a row's animals live (the one not yet photographed first)
@@ -4836,9 +5038,12 @@ private:
                 return;
             }
             if (c >= 0 && c < NTRUCKS && c != vehicle_ && (vehicles_ >> c & 1) && job_.kind != J_DELIVER) {
-                memcpy(stash_[vehicle_], tiers_, NPARTS);  // the parts stay on the truck parked
+                memcpy(stash_[vehicle_], tiers_, NPARTS);  // the parts and the paint stay on the truck parked
+                paint_[vehicle_] = uint8_t(livery_);
                 vehicle_ = c;
                 memcpy(tiers_, stash_[vehicle_], NPARTS);
+                livery_ = paint_[c];
+                owned_ |= 1 << livery_;
                 apply_parts();
                 spawn_at_camp(camp_);
                 toast("Now driving the %s", TRUCKS[c].name);
@@ -5941,6 +6146,17 @@ private:
 std::unique_ptr<Game> make_ridgeback()
 {
     return std::make_unique<rb::Ridgeback>();
+}
+
+int ridgeback_progress(const uint8_t *save, int len)
+{
+    uint32_t magic = 0;
+    uint16_t version = 0, tag = 0, done = 0;
+    if (!save || len < 12) {
+        return -1;
+    }
+    memcpy(&magic, save, 4), memcpy(&version, save + 4, 2), memcpy(&tag, save + len - 2, 2), memcpy(&done, save + len - 4, 2);
+    return magic == rb::SAVE_MAGIC && version >= 12 && tag == rb::PROGRESS_TAG && done <= 1000 ? done : -1;
 }
 
 }  // namespace games

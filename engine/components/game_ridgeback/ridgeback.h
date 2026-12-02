@@ -477,8 +477,9 @@ const Livery &livery(int i);
 constexpr int NLIVERIES = 10, SHOP_LIVERIES = 6;  // the last four come only from crates
 
 // What the truck is fitted with (the garage's parts that show).
-// The trucks: the pickup, a short-wheelbase crawler, a canopied wagon.
-enum Body { PICKUP, BURRO, BISON, NBODIES };
+// The trucks: the pickup, a short-wheelbase crawler, a canopied wagon, a low desert runner with a tube cage over its
+// bed, an upright old flatbed crawler.
+enum Body { PICKUP, BURRO, BISON, JACKAL, OX, NBODIES };
 struct Kit {
     int livery = 0;
     int body = PICKUP;
@@ -541,6 +542,8 @@ private:
     ModelFrame frame_;
     Kit kit_;
     int side_up_[2] = {-1, -1}, side_low_[2] = {-1, -1}, back_face_ = -1, screen_face_ = -1;
+    V3 screen_[4] = {};                                 // the windscreen's corners: bottom left, right, top left, right
+    float lbar_y_ = 1.5f, lbar_z_ = 0.52f;              // the light bar's lamps (they glow at dusk)
     float rear_z_ = -1.3f, back_z_ = -1.92f, antenna_z_ = -1.86f;
     // set while drawing, for the antenna
     const Vehicle *v_ = nullptr;
