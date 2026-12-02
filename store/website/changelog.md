@@ -24,6 +24,10 @@
 - With the camera module: a photo for each driver's badge (the camera button
   on the drivers card), and a third page in the paint shop that paints the
   truck any colour you hold up to the camera, each truck its own.
+- Going to the title from the pause card, or Continue on the title, says so
+  at once (the button pressed in, "Going to the title screen..." or "Loading
+  Fox's expedition...") while the land is made, a few seconds; a tap made
+  meanwhile no longer lands on the screen that comes up.
 
 - Steadier land: new ground close by is worked out nearest first and never
   shows as a hole; big tiles near the truck take the average of the small ones

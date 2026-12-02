@@ -88,6 +88,7 @@ constexpr int64_t SLEEP_US = 180000000;
 const char *const DRIVER_NAMES[RB_DRIVERS] = {"Fox", "Hawk", "Bear", "Elk"};
 constexpr uint32_t DRIVER_COLOURS[RB_DRIVERS] = {RUST, 0x4F7FA8, MOSS, BRASS_D};
 enum TitleCard { TC_NONE, TC_DRIVERS, TC_SETTINGS, TC_PHOTO };
+enum Busy { BUSY_NONE, BUSY_TITLE, BUSY_PLAY };  // a slow change asked for: the title (its land made), an expedition (made, loaded)
 // The camera's cards (a driver's photo, the paint shop's scan): its view in a disc, the buttons under it, and the scan's
 // colour in a disc of its own (panel pixels).
 constexpr int CAM_CX = 240, CAM_CY = 218, CAM_R = 110, CAM_BTN_Y = 358, CAM_BTN_H = 44;
@@ -158,6 +159,10 @@ struct {
     int still_frames = 0;                   // frames drawn since the scene stopped (paused)
     temperature_sensor_handle_t tsens = nullptr;  // the chip's own thermometer (for the log)
     int title_card = TC_NONE;               // a card over the title: the drivers, or the settings
+    // a slow change asked for (seconds of making a land): its button is drawn pressed and the card says what comes
+    // first, then (once that frame is out) it is made
+    int busy = BUSY_NONE;
+    bool busy_shown = false;
     uint8_t *store[RB_DRIVERS] = {};        // each driver's saved expedition (PSRAM), its length, how far along (per mille; -1: not known)
     int store_len[RB_DRIVERS] = {}, done[RB_DRIVERS] = {};
     char notes[RB_DRIVERS][3][64] = {};     // and what is next in it, for the ribbon (from the save's end)
@@ -808,11 +813,15 @@ void draw_title(rb_overlay_t *o)
     rb_bitmap_pal(o, 82 - 48, 96 - 48, 3, rb_icons::LOGO, rb_icons::LOGO_SIZE, rb_icons::LOGO_KEYS, rb_icons::LOGO_COLOURS, 255);
     rb_bitmap_pal(o, 140 + (290 - 3 * rb_icons::WORDMARK_W) / 2, 96 - 3 * rb_icons::WORDMARK_H / 2, 3, rb_icons::WORDMARK, rb_icons::WORDMARK_H,
                   rb_icons::WORDMARK_KEYS, rb_icons::WORDMARK_COLOURS, 255);
-    rb_fill_round(o, 52, 146, 376, 40, 6, RUST, 235);  // the tagline on a rust ribbon, or the driver's message board
-    rb_text(o, RB_TEXT_13, 62, 150, 356, RB_ALIGN_CENTER, CREAM, 255, 1, 2, ribbon_line());
-    // the driver: their badge, name and how far their expedition is (a tap: the others)
+    // the tagline on a rust ribbon, or the driver's message board (or, Play tapped, what is being made)
     const int d = S.prefs.driver;
     char s[48], how[40];
+    if (S.busy == BUSY_PLAY) {
+        snprintf(s, sizeof(s), S.store_len[d] > 0 ? "Loading %s's expedition..." : "Making %s's land...", DRIVER_NAMES[d]);
+    }
+    rb_fill_round(o, 52, 146, 376, 40, 6, RUST, 235);
+    rb_text(o, RB_TEXT_13, 62, 150, 356, RB_ALIGN_CENTER, CREAM, 255, 1, 2, S.busy == BUSY_PLAY ? s : ribbon_line());
+    // the driver: their badge, name and how far their expedition is (a tap: the others)
     done_words(how, sizeof(how), d);
     rb_fill_round(o, DRV_X + 3, DRV_Y + 4, DRV_W, DRV_H, DRV_H / 2, BLACK, 90);
     rb_fill_round(o, DRV_X, DRV_Y, DRV_W, DRV_H, DRV_H / 2, LEATHER, 240);
@@ -822,8 +831,9 @@ void draw_title(rb_overlay_t *o)
     rb_text(o, RB_TEXT_16, DRV_X + DRV_H + 12, DRV_Y + 7, DRV_W - DRV_H - 60, RB_ALIGN_LEFT, CREAM, 255, 0, 1, s);
     rb_text(o, RB_TEXT_13, DRV_X + DRV_H + 12, DRV_Y + 28, DRV_W - DRV_H - 60, RB_ALIGN_LEFT, CREAM2, 255, 0, 1, how);
     rb_text(o, RB_TEXT_13, DRV_X + DRV_W - 66, DRV_Y + (DRV_H - rb_text_height(RB_TEXT_13)) / 2, 50, RB_ALIGN_RIGHT, BRASS, 255, 0, 1, "Change");
-    raised(o, PLAY_X, PLAY_Y, PLAY_W, PLAY_H + 4, PLAY_H / 2, RUST, RUST_D, 255, false);
-    rb_text(o, RB_TEXT_20, PLAY_X, PLAY_Y + (PLAY_H - rb_text_height(RB_TEXT_20)) / 2, PLAY_W, RB_ALIGN_CENTER, CREAM, 255, 0, 1,
+    const int down = S.busy == BUSY_PLAY ? 3 : 0;
+    raised(o, PLAY_X, PLAY_Y, PLAY_W, PLAY_H + 4, PLAY_H / 2, RUST, RUST_D, 255, down > 0);
+    rb_text(o, RB_TEXT_20, PLAY_X, PLAY_Y + down + (PLAY_H - rb_text_height(RB_TEXT_20)) / 2, PLAY_W, RB_ALIGN_CENTER, CREAM, 255, 0, 1,
             S.store_len[d] > 0 ? "Continue" : "Play");
     raised(o, SET_X, SET_Y, SET_W, SET_H + 4, SET_H / 2, PAPER_L, PAPER_E, 255, false);
     icon(o, games::ICON_COG, SET_X + 16, SET_Y + (SET_H - 24) / 2, INK, INK3, 255);
@@ -996,10 +1006,12 @@ void draw_paused(rb_overlay_t *o)
     card(o, 40, 108, 400, 342, "Paused", games::ICON_NONE, 380);
     raised(o, 140, 196, 200, 58, 27, RUST, RUST_D, 255, false);
     rb_text(o, RB_TEXT_20, 140, 196 + (54 - rb_text_height(RB_TEXT_20)) / 2, 200, RB_ALIGN_CENTER, CREAM, 255, 0, 1, "Resume");
-    raised(o, 140, 270, 200, 54, 25, PAPER_L, PAPER_E, 255, false);
-    rb_text(o, RB_TEXT_16, 140, 270 + (50 - rb_text_height(RB_TEXT_16)) / 2, 200, RB_ALIGN_CENTER, INK, 255, 0, 1, "Title screen");
+    const bool leaving = S.busy == BUSY_TITLE;  // (tapped: pressed in while the title's land is made)
+    raised(o, 140, 270, 200, 54, 25, PAPER_L, PAPER_E, 255, leaving);
+    rb_text(o, RB_TEXT_16, 140, 270 + (leaving ? 3 : 0) + (50 - rb_text_height(RB_TEXT_16)) / 2, 200, RB_ALIGN_CENTER, INK, 255, 0, 1, "Title screen");
     draw_volume(o, VOL_PAUSE_Y, true);
-    rb_text(o, RB_TEXT_13, 60, 404, PW - 120, RB_ALIGN_CENTER, INK2, 255, 1, 2, "Tilt levels to how you hold the board on resume.");
+    rb_text(o, RB_TEXT_13, 60, 404, PW - 120, RB_ALIGN_CENTER, INK2, 255, 1, 2,
+            leaving ? "Saved. Going to the title screen..." : "Tilt levels to how you hold the board on resume.");
 }
 
 void draw_ready(rb_overlay_t *o)
@@ -1070,7 +1082,7 @@ bool update_hud(int64_t now)
     const int cam = int(rb_camera_state()) + rb_camera_fitted() * 8 + S.scanning * 16 + S.photo_driver * 32 + S.has_photo[0] * 128 + S.has_photo[1] * 256 +
                     S.has_photo[2] * 512 + S.has_photo[3] * 1024 + S.prefs.camera * 2048;
     char key[512];  // everything shown, as text: redraw only when it differs
-    snprintf(key, sizeof(key), "%u|%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s|%d|%d", unsigned(marks), int(S.mode), h.score,
+    snprintf(key, sizeof(key), "%u|%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s|%d|%d", unsigned(marks), int(S.mode) + S.busy * 10, h.score,
              int(h.meter * 60), int(h.meter2 * 60), h.meter_color != 0xFF6A3A, h.line, int(h.toast[0] && now < S.toast_until), h.toast,
              h.button[0].on, h.button[1].on, h.button[2].on, h.button[3].on, h.button[0].label, h.button[1].label, h.button[2].label,
              h.button[3].label, unsigned(m.seq), int(m.open),
@@ -1416,7 +1428,8 @@ void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
     } else if (in_box(tx, ty, SET_X - 10, SET_Y - 6, SET_W + 20, SET_H + 14)) {
         S.title_card = TC_SETTINGS;
     } else if (in_box(tx, ty, PLAY_X - 10, PLAY_Y - 8, PLAY_W + 20, PLAY_H + 16)) {
-        start_play(true);
+        S.busy = BUSY_PLAY;  // (seconds of loading: the button shows it pressed first)
+        rb_input_haptic_play(RB_HAPTIC_TAP);
     }
 }
 
@@ -1562,12 +1575,12 @@ void game_task(void *)
                 if (S.cfg.want_prefs) {
                     S.cfg.want_prefs(&S.prefs);
                 }
-            } else if (S.mode == Mode::Title && (pressed & (RB_PAD_START | RB_PAD_B1))) {
-                start_play(true);
-            } else if (S.mode == Mode::Paused && (pressed & (RB_PAD_START | RB_PAD_B1))) {
+            } else if (S.mode == Mode::Title && !S.busy && (pressed & (RB_PAD_START | RB_PAD_B1))) {
+                S.busy = BUSY_PLAY;
+            } else if (S.mode == Mode::Paused && !S.busy && (pressed & (RB_PAD_START | RB_PAD_B1))) {
                 start_play(false);
-            } else if (S.mode == Mode::Paused && (pressed & RB_PAD_B2)) {
-                start_title();
+            } else if (S.mode == Mode::Paused && !S.busy && (pressed & RB_PAD_B2)) {
+                S.busy = BUSY_TITLE;
             }
         }
         if (S.module) {  // the Interaction module: pedals (the game asks for them)
@@ -1578,12 +1591,25 @@ void game_task(void *)
             }
         }
         const bool tapped = in.tap_x >= 0 || title_tap >= 0;
+        if (S.busy && S.busy_shown) {  // the button pressed and the card's word are out: the slow part now
+            const int64_t t0 = esp_timer_get_time();
+            const bool title = S.busy == BUSY_TITLE;
+            if (title) {
+                start_title();
+            } else {
+                start_play(true);
+            }
+            S.busy = BUSY_NONE, S.busy_shown = false;
+            S.swallow = true;  // (a tap made while it was made was on a screen that stood still: not one on what comes up)
+            ESP_LOGI(TAG, "%s in %d ms", title ? "the title made" : "the expedition loaded", int((esp_timer_get_time() - t0) / 1000));
+            continue;  // (the next frame is the new screen's)
+        }
         switch (S.mode) {
         case Mode::Title:
             if (!S.asleep && S.title_card != TC_PHOTO) {  // (asleep, or the camera's card up: the land stands still, not drawn)
                 S.game->step(dt, games::Input{});
             }
-            if (title_tap >= 0) {
+            if (title_tap >= 0 && !S.busy) {
                 on_title_tap(tx, ty);
             }
             break;
@@ -1659,11 +1685,12 @@ void game_task(void *)
             }
             break;
         case Mode::Paused:
-            if (tapped) {
+            if (tapped && !S.busy) {
                 if (in_box(tx, ty, 130, 196, 220, 70)) {
                     start_play(false);
                 } else if (in_box(tx, ty, 130, 264, 220, 66)) {
-                    start_title();
+                    S.busy = BUSY_TITLE;  // (seconds of making the title's land: the button shows it pressed first)
+                    rb_input_haptic_play(RB_HAPTIC_TAP);
                 } else {
                     set_volume(volume_tap(tx, ty, VOL_PAUSE_Y));
                 }
@@ -1771,6 +1798,7 @@ void game_task(void *)
         if (!S.asleep || S.still_frames <= 2 || drew) {
             rb_display_present();
         }
+        S.busy_shown = S.busy != BUSY_NONE;  // (drawn this frame, as the key changed: on its way to the panel)
         if (S.asleep) {
             vTaskDelay(pdMS_TO_TICKS(100));  // (asleep: ten looks a second for a touch or someone near)
         } else if (S.still_frames > 2) {
