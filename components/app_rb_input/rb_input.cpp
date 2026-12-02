@@ -18,6 +18,7 @@
 #include "esp_timer.h"
 #include "mosaico_module_interact.h"
 #include "mosaico_module_mgr.h"
+#include "touch_sensor_lowlevel.h"
 #include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -56,6 +57,10 @@ struct {
     std::atomic<bool> module {
         false
     }, left{false}, right{false};
+    std::atomic<int64_t> touch_frame{0};  // when its touch pads were last read (the scan's last frame)
+    // its LEDs shown a developer's colours (RPC 0x4744/50: which one is where), until then
+    uint8_t chart[3 * MOSAICO_INTERACT_LED_COUNT] = {};
+    std::atomic<int64_t> chart_until{0};
     // a developer's command (op << 8 | arg; -1: none)
     std::atomic<int> dev{-1};
     // the vibration motor
@@ -63,32 +68,70 @@ struct {
     esp_timer_handle_t motor_off = nullptr;
 } I;
 
+// Mechanical keys fitted on the Interaction module short its touch pads to ground, and the touch scan (no time limit)
+// stops dead while one is held: a pressed key never reads as a touch. So the pads are read by touch (a bare pad, a
+// finger) until the scan stalls once, and then as plain switches for the rest of the run.
+constexpr int64_t STALL_US = 250000;  // no touch frame for this long (one comes every 11 ms): a key went down
+// the LED under each key (left, right: the last two in the chain), lit while it is held: the brake red, the throttle
+// amber
+constexpr int KEY_LED[2] = {5, 4};
+constexpr mosaico_interact_rgb_t KEY_LIT[2] = {{255, 40, 16}, {255, 150, 40}};
+
+void touch_frame(uint32_t, touch_lowlevel_state_t state, void *, void *)
+{
+    if (state == TOUCH_LOWLEVEL_STATE_NEW_DATA) {
+        I.touch_frame.store(esp_timer_get_time(), std::memory_order_relaxed);
+    }
+}
+
 void module_task(void *)
 {
     mosaico_module_mgr_init(nullptr);  // (idempotent)
     mosaico_interact_handle_t board = nullptr;
     mosaico_interact_info_t info = {};
+    bool keys = false;   // mechanical keys found on the pads: read as switches
+    touch_lowlevel_handle_t frames[2] = {};  // watching the touch scan (while the pads are read by touch)
+    int lit = -1;        // what the LEDs last showed: bit 0 the left key's, bit 1 the right's, 4 a chart (-1: not yet)
+    const auto shut = [&] {
+        for (auto &f : frames) {
+            if (f) {
+                touch_sensor_lowlevel_unregister(f);
+                f = nullptr;
+            }
+        }
+        mosaico_interact_close(board);
+        board = nullptr;
+        I.left = false, I.right = false;  // (nothing held while it is away or opened again)
+    };
     for (;;) {
         if (!board) {
             mosaico_interact_config_t cfg = MOSAICO_INTERACT_DEFAULT_CONFIG();
             cfg.discovery_timeout_ms = 300;
-            cfg.led_brightness = 0;
+            cfg.led_brightness = 110;
+            cfg.button_mode = keys ? MOSAICO_INTERACT_BUTTON_MODE_GPIO : MOSAICO_INTERACT_BUTTON_MODE_AUTO;
             if (mosaico_interact_open(&cfg, &board) != ESP_OK || mosaico_interact_get_info(board, &info) != ESP_OK) {
                 if (board) {
-                    mosaico_interact_close(board);
+                    shut();
                 }
                 board = nullptr;
                 vTaskDelay(pdMS_TO_TICKS(5000));  // a short look now and then
                 continue;
             }
-            ESP_LOGI(TAG, "Interaction module: its buttons are the pedals");
+            touch_lowlevel_info_t ti = {};
+            if (info.button_mode == MOSAICO_INTERACT_BUTTON_MODE_TOUCH && touch_sensor_lowlevel_get_info(&ti) == ESP_OK) {
+                I.touch_frame = 0;
+                for (uint32_t k = 0; k < ti.channel_num && k < 2; ++k) {
+                    touch_sensor_lowlevel_register(ti.channel_list[k], touch_frame, nullptr, &frames[k]);
+                }
+            }
+            lit = -1;
+            ESP_LOGI(TAG, "Interaction module: its buttons are the pedals (%s)", info.button_mode == MOSAICO_INTERACT_BUTTON_MODE_TOUCH ? "touch pads" : "keys");
             I.module = true;
         }
         mosaico_module_mgr_info_t m = {};
         if (mosaico_module_mgr_get_info(info.slot, &m) == ESP_OK && m.presence == MOSAICO_MODULE_PRESENCE_ABSENT) {
-            mosaico_interact_close(board);
-            board = nullptr;
-            I.module = false, I.left = false, I.right = false;
+            shut();
+            I.module = false;
             ESP_LOGI(TAG, "Interaction module removed");
             continue;
         }
@@ -96,8 +139,48 @@ void module_task(void *)
         if (mosaico_interact_read_inputs(board, &in) == ESP_OK) {
             I.left = in.left_pressed, I.right = in.right_pressed;
         }
+        const int64_t now = esp_timer_get_time(), seen = I.touch_frame.load(std::memory_order_relaxed);
+        if (frames[0] && seen && now - seen > STALL_US) {
+            ESP_LOGI(TAG, "Interaction module: keys on its pads (the touch scan stalled), read as switches from now on");
+            keys = true;
+            shut();
+            continue;
+        }
+        const int show = now < I.chart_until.load() ? 4 : (I.left ? 1 : 0) | (I.right ? 2 : 0);
+        if (show != lit) {
+            mosaico_interact_rgb_t rgb[MOSAICO_INTERACT_LED_COUNT] = {};
+            const int n = std::min<int>(info.led_count, MOSAICO_INTERACT_LED_COUNT);
+            for (int k = 0; k < n; ++k) {
+                if (show == 4) {
+                    rgb[k] = {I.chart[3 * k], I.chart[3 * k + 1], I.chart[3 * k + 2]};
+                }
+            }
+            for (int k = 0; k < 2 && show != 4; ++k) {
+                if (show >> k & 1 && KEY_LED[k] < n) {
+                    rgb[KEY_LED[k]] = KEY_LIT[k];
+                }
+            }
+            if (mosaico_interact_led_write(board, rgb, size_t(n)) == ESP_OK) {
+                lit = show;
+            }
+        }
         vTaskDelay(pdMS_TO_TICKS(15));
     }
+}
+
+// A developer's look at the Interaction module's LEDs: a colour for each (r, g, b; 18 bytes) shown for 20 s, or none
+// (no payload) to end it.
+esp_err_t chart_rpc(const esp_iris_rpc_request_t *request, uint8_t *, size_t, size_t *size, void *)
+{
+    *size = 0;
+    if (request->payload_size != 0 && request->payload_size != sizeof(I.chart)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (request->payload_size) {
+        memcpy(I.chart, request->payload, sizeof(I.chart));
+    }
+    I.chart_until = request->payload_size ? esp_timer_get_time() + 20000000 : 0;
+    return ESP_OK;
 }
 
 void motor_off(void *)
@@ -228,6 +311,7 @@ esp_err_t rb_input_start(void)
         ESP_LOGW(TAG, "scripted touch unavailable");
     }
     esp_iris_rpc_register(0x4744, 49, dev_rpc, nullptr);  // (a developer's command: none is lost if it fails)
+    esp_iris_rpc_register(0x4744, 50, chart_rpc, nullptr);
     if (xTaskCreatePinnedToCoreWithCaps(reader, "rb_input", 4096, nullptr, 6, nullptr, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }

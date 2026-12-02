@@ -14,6 +14,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "game_ridgeback.h"
@@ -37,12 +38,21 @@ constexpr uint32_t INK = 0x2A2017, INK2 = 0x6B5944, INK3 = 0xA08A6A, PAPER = 0xE
                    BRASS_D = 0x9A6E22, CREAM = 0xF7F0E0, CREAM2 = 0xCDBB98, BLACK = 0x000000;
 constexpr uint32_t TEXT = 0xF4F1EA, HI = 0xF2E2A8;  // (a view seen bare: its words on the black bars)
 constexpr int PW = 480, PH = 480;
-constexpr int BTN_Y = 414, BTN_H = 46, BTN_W = 104, BTN_GAP = 8;
-constexpr int PAUSE_X = 446, PAUSE_Y = 34, PAUSE_R = 22;
+constexpr int BTN_Y = 414, BTN_H = 46, BTN_GAP = 8;
+constexpr int PAUSE_R = 22;
+// The panel's rounded corners (Glimdock's setting, NVS mshell/radius; 80 px unless changed) clip what sits close to
+// them, so the pieces there are laid out at start (corner_layout): the gauges' plaque in from the top left, the pause
+// button in from the top right, the card's corners rounded with the panel's, the switches along the bottom narrower.
+int corner_r = 80;
+int BTN_W = 104;
+int PAUSE_X = 446, PAUSE_Y = 40;
+int PLAQUE_X = 8;
+constexpr int PLAQUE_Y = 14, GAUGE_W = 98;  // (the gauges' plaque: its top, and each gauge's bar)
+int CARD_R = 20;
 // a card: its leather, the canvas page inside, a rust band across the top (the title; the way out at its right end)
 constexpr int CARD_X = 18, CARD_Y = 12, CARD_W = 444, CARD_H = 456, HEAD_H = 46, CLOSE_W = 150;
 constexpr int ROW_X = 36, ROW_W = 408, ROW_Y0 = 124, ROW_H = 50, ROW_GAP = 5;  // (the sixth row ends at 449)
-constexpr int NOTE_Y = 70;             // the status line, and a message in its place (clear of the view's middle)
+constexpr int NOTE_Y = 78;             // the status line, and a message in its place (clear of the view's middle)
 constexpr int PLAY_X = 150, PLAY_Y = 352, PLAY_W = 180, PLAY_H = 52;
 constexpr int TOG_Y = 300, TOG_H = 34;
 constexpr int VOL_X = 124, VOL_H = 34, VOL_TITLE_Y = 244, VOL_PAUSE_Y = 352;  // the volume row: its name, -, ten steps, + (centred)
@@ -147,6 +157,33 @@ bool in_box(int x, int y, int bx, int by, int bw, int bh)
     return x >= bx && x < bx + bw && y >= by && y < by + bh;
 }
 
+// Whether a disc of radius r, its centre x and y in from the nearest corner's two sides, stays inside the panel's
+// rounded corner with 3 px to spare.
+bool clear_of_corner(int x, int y, int r)
+{
+    if (x >= corner_r || y >= corner_r) {
+        return true;  // (beside the curve: the edge is straight there)
+    }
+    return hypotf(float(corner_r - x), float(corner_r - y)) <= float(corner_r - r - 3);
+}
+
+void corner_layout()
+{
+    while (PLAQUE_X < 60 && !clear_of_corner(PLAQUE_X + 14, PLAQUE_Y + 14, 14)) {
+        ++PLAQUE_X;
+    }
+    while (PAUSE_X > 400 && !clear_of_corner(PW - PAUSE_X, PAUSE_Y, PAUSE_R)) {
+        --PAUSE_X;
+    }
+    while (CARD_R < 48 && !clear_of_corner(CARD_X + CARD_R, CARD_Y + CARD_R, CARD_R)) {  // (the bottom's the same: 12 px up)
+        ++CARD_R;
+    }
+    while (BTN_W > 90 && !clear_of_corner(button_x(0, games::HUD_BUTTONS) + 12, PH - BTN_Y - BTN_H + 12, 12)) {
+        --BTN_W;
+    }
+    ESP_LOGI(TAG, "panel corners %d px: gauges from x %d, pause at x %d, card corners %d, switches %d wide", corner_r, PLAQUE_X, PAUSE_X, CARD_R, BTN_W);
+}
+
 // ---- the field kit's pieces --------------------------------------------------------------------
 // A picture (games::Icon) at twice its pixel art: ink, and a lighter tone for its fills.
 void icon(rb_overlay_t *o, int id, int x, int y, uint32_t ink, uint32_t tone, int alpha)
@@ -164,28 +201,29 @@ void raised(rb_overlay_t *o, int x, int y, int w, int h, int r, uint32_t face, u
     rb_fill_round(o, x, y + (pressed ? 3 : 0), w, h - 4, r, face, alpha);
 }
 
-// Stitching: short dashes just inside the edges of a piece of leather.
-void stitch(rb_overlay_t *o, int x, int y, int w, int h, uint32_t rgb)
+// Stitching: short dashes just inside the edges of a piece of leather (its corners rounded r: none on the curve).
+void stitch(rb_overlay_t *o, int x, int y, int w, int h, uint32_t rgb, int r = 20)
 {
-    for (int i = 14; i + 6 < w - 12; i += 11) {
+    const int from = std::max(14, r - int(sqrtf(float(4 * r - 4))) + 2);
+    for (int i = from; i + 6 < w - from + 2; i += 11) {
         rb_fill_round(o, x + i, y, 6, 2, 0, rgb, 255);
         rb_fill_round(o, x + i, y + h - 2, 6, 2, 0, rgb, 255);
     }
-    for (int j = 14; j + 6 < h - 12; j += 11) {
+    for (int j = from; j + 6 < h - from + 2; j += 11) {
         rb_fill_round(o, x, y + j, 2, 6, 0, rgb, 255);
         rb_fill_round(o, x + w - 2, y + j, 2, 6, 0, rgb, 255);
     }
 }
 
 // A card: a shadow on the land, stitched leather, the canvas page, a rust band across the top with the title in it.
-void card(rb_overlay_t *o, int x, int y, int w, int h, const char *title, int title_icon, int title_w)
+void card(rb_overlay_t *o, int x, int y, int w, int h, const char *title, int title_icon, int title_w, int r = 20)
 {
     rb_fill_round(o, x + w - 16, y + 6, 20, h, 10, BLACK, 100);  // (its shadow: only the edges that show, not blended under it all)
     rb_fill_round(o, x + 4, y + h - 14, w, 20, 10, BLACK, 100);
-    rb_fill_round(o, x, y, w, h, 20, LEATHER, 255);
-    stitch(o, x + 3, y + 3, w - 6, h - 6, LEATHER_L);
-    rb_fill_round(o, x + 7, y + 7, w - 14, h - 14, 13, PAPER, 255);
-    rb_fill_round(o, x + 7, y + 7, w - 14, HEAD_H, 13, RUST, 255);
+    rb_fill_round(o, x, y, w, h, r, LEATHER, 255);
+    stitch(o, x + 3, y + 3, w - 6, h - 6, LEATHER_L, r);
+    rb_fill_round(o, x + 7, y + 7, w - 14, h - 14, r - 7, PAPER, 255);
+    rb_fill_round(o, x + 7, y + 7, w - 14, HEAD_H, r - 7, RUST, 255);
     rb_fill_round(o, x + 7, y + 7 + HEAD_H / 2, w - 14, HEAD_H / 2, 0, RUST, 255);  // (square below: the page meets it straight)
     rb_fill_round(o, x + 7, y + 7 + HEAD_H - 3, w - 14, 3, 0, RUST_D, 255);
     int tx = x + 22;
@@ -214,8 +252,8 @@ void note(rb_overlay_t *o, int y, int wmax, const char *text, int alpha)
 void gauge(rb_overlay_t *o, int x, int y, int ic, float v, uint32_t color, int alpha)
 {
     icon(o, ic, x, y, CREAM, CREAM2, alpha);
-    rb_fill_round(o, x + 30, y + 7, 106, 10, 5, LEATHER_D, 255);
-    rb_fill_round(o, x + 30, y + 7, std::max(8, int(106 * std::clamp(v, 0.f, 1.f))), 10, 5, color, alpha);
+    rb_fill_round(o, x + 30, y + 7, GAUGE_W, 10, 5, LEATHER_D, 255);
+    rb_fill_round(o, x + 30, y + 7, std::max(8, int(GAUGE_W * std::clamp(v, 0.f, 1.f))), 10, 5, color, alpha);
 }
 
 // The map's marks, sharp over the game's map: a canvas badge ringed by what it is (brass a camp, moss done, rust the
@@ -294,13 +332,13 @@ void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
         // fuel and the truck: gauges on a plaque at the top left
         if (h.meter_name[0]) {
             const bool two = h.meter2_name[0] != 0, load = h.cargo >= 0;
-            rb_fill_round(o, 8, 6, 152, (two ? 58 : 34) + (load ? 24 : 0), 14, LEATHER, 215 - int(70 * h.night));
+            rb_fill_round(o, PLAQUE_X, PLAQUE_Y, GAUGE_W + 46, (two ? 58 : 34) + (load ? 24 : 0), 14, LEATHER, 215 - int(70 * h.night));
             if (load) {  // (a load on: its worth, by the crate)
-                gauge(o, 14, two ? 59 : 35, games::ICON_CRATE, h.cargo, h.cargo < 0.6f ? 0xFF5040 : h.cargo < 0.85f ? 0xF0C040 : 0x7ED060, na);
+                gauge(o, PLAQUE_X + 6, PLAQUE_Y + (two ? 53 : 29), games::ICON_CRATE, h.cargo, h.cargo < 0.6f ? 0xFF5040 : h.cargo < 0.85f ? 0xF0C040 : 0x7ED060, na);
             }
-            gauge(o, 14, 11, strcmp(h.meter_name, "Fuel") ? games::ICON_WRENCH : games::ICON_CAN, h.meter, h.meter_color, na);
+            gauge(o, PLAQUE_X + 6, PLAQUE_Y + 5, strcmp(h.meter_name, "Fuel") ? games::ICON_WRENCH : games::ICON_CAN, h.meter, h.meter_color, na);
             if (two) {
-                gauge(o, 14, 35, strcmp(h.meter2_name, "Fuel") ? games::ICON_WRENCH : games::ICON_CAN, h.meter2, h.meter2_color, na);
+                gauge(o, PLAQUE_X + 6, PLAQUE_Y + 29, strcmp(h.meter2_name, "Fuel") ? games::ICON_WRENCH : games::ICON_CAN, h.meter2, h.meter2_color, na);
             }
         }
     }
@@ -374,7 +412,7 @@ int note_width(const char *s)
 void draw_menu(rb_overlay_t *o, const games::Menu &m, const char *notice)
 {
     const int cw = std::min(CLOSE_W - 14, rb_text_width(RB_TEXT_16, m.close) + 50), cx = CARD_X + CARD_W - 7 - 9 - cw, cy = CARD_Y + 7 + 6;
-    card(o, CARD_X, CARD_Y, CARD_W, CARD_H, m.title, m.title_icon, cx - 10 - CARD_X);  // (the title up to the tab)
+    card(o, CARD_X, CARD_Y, CARD_W, CARD_H, m.title, m.title_icon, cx - 10 - CARD_X, CARD_R);  // (the title up to the tab)
     {
         // the way out: a leather tab at the band's right end
         const bool back = !strcmp(m.close, "Back"), pressed = S.press_row == -2;
@@ -1073,6 +1111,15 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
 {
     S.cfg = *config;
     S.prefs = config->prefs;
+    nvs_handle_t h;  // the panel's corner radius, as Glimdock keeps it
+    if (nvs_open("mshell", NVS_READONLY, &h) == ESP_OK) {
+        uint8_t r = uint8_t(corner_r);
+        if (nvs_get_u8(h, "radius", &r) == ESP_OK) {
+            corner_r = std::min<int>(r, 160);
+        }
+        nvs_close(h);
+    }
+    corner_layout();
     games::clock_us = [] {
         return int64_t(esp_timer_get_time());
     };

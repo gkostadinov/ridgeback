@@ -20,8 +20,13 @@ publishes snapshots under a spinlock.
 - **Interaction module:** a second task (`rb_module`, priority 4) looks for the
   module in either slot (a short look every 5 s), then reads its buttons every
   15 ms; `rb_input_buttons()` gives them (the game's pedals). Pulled out, it is
-  let go and looked for again.
+  let go and looked for again. Its pads are read by touch until the touch scan
+  stalls, which is what a mechanical key fitted on a pad does (it shorts the pad
+  to ground); from then on, for the run, they are read as plain switches. The
+  LED under each key lights while it is held (the brake red, the throttle
+  amber). ESP-Iris RPC 0x4744/50 shows a colour on each of its six LEDs for 20 s
+  (18 bytes, r g b each), to see which is where.
 - **Haptics:** `rb_input_haptic()` buzzes the vibration motor (18 or 40 ms, an
   esp_timer switches it off), unless Glimdock's haptics setting is off.
 - **Dependencies:** esp-mosaico-bsp, mosaico_module_interact, mosaico_module_mgr,
-  esp_lcd, esp_timer, esp_iris, nvs_flash.
+  esp_lcd, esp_timer, esp_iris, nvs_flash, touch_sensor_lowlevel.
