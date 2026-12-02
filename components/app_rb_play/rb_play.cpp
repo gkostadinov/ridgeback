@@ -207,6 +207,50 @@ void update_lights(const games::Hud &h, uint32_t ev, float dt, int64_t now)
     rb_input_lights(out);
 }
 
+// ---- the vibration motor --------------------------------------------------------------------------
+// Each of the game's moments its own feel (the weightiest of a frame's): a knock, a hard landing, the winch's clunk,
+// a splash, thunder rolling, a find, a trail run, a warning, a tick for a pickup. Under them, on the road, a rumble:
+// rough ground shaking the truck, its tyres spinning, the winch straining, and a rollover coming felt as pulses
+// with the lights' red.
+void update_haptics(const games::Hud &h, uint32_t ev, int64_t now)
+{
+    if (S.mode != Mode::Play) {
+        rb_input_rumble(0);
+        return;
+    }
+    static const struct {
+        uint32_t bits;
+        rb_haptic_t pattern;
+    } ORDER[] = {{games::EV_OVER, RB_HAPTIC_OVER},
+        {games::EV_HIT, RB_HAPTIC_KNOCK},
+        {games::EV_THUD, RB_HAPTIC_THUD},
+        {games::EV_FANFARE, RB_HAPTIC_CHEER},
+        {games::EV_SHIMMER | games::EV_DISCOVER | games::EV_LEVEL, RB_HAPTIC_FIND},
+        {games::EV_CLUNK, RB_HAPTIC_CLUNK},
+        {games::EV_WARN, RB_HAPTIC_WARN},
+        {games::EV_THUNDER, RB_HAPTIC_THUNDER},
+        {games::EV_SPLASH, RB_HAPTIC_SPLASH},
+        {games::EV_POWER | games::EV_PICKUP, RB_HAPTIC_TAP}
+    };
+    for (const auto &o : ORDER) {
+        if (ev & o.bits) {
+            rb_input_haptic_play(o.pattern);
+            break;
+        }
+    }
+    float r = 0;
+    if (!S.menu.open && !h.map && h.cinematic < 0.5f && !h.quiet) {
+        r = std::max({h.jolt * 0.9f, h.engine_slip * 0.4f, h.strain * 0.35f});
+        if (h.tip > 0.4f) {  // (in step with the lights' pulse: its bright half)
+            const float t = float(now % 60000000) / 1e6f;
+            if (sinf(t * (2 + 7 * h.tip) * 6.2831853f) > 0.3f) {
+                r = std::max(r, 0.35f + 0.5f * h.tip);
+            }
+        }
+    }
+    rb_input_rumble(r);
+}
+
 // ---- the HUD -------------------------------------------------------------------------------------
 int button_x(int i, int count)
 {
@@ -1086,6 +1130,9 @@ void game_task(void *)
                 ESP_LOGI(TAG, "debug %d %d: %s", op, arg, S.game->debug(op, arg) ? "done" : "not known");
             }
             S.game->step(dt, in);
+            if (in.button >= 0 || in.choice != -1) {  // a switch or a card's row: a tick under the finger
+                rb_input_haptic_play(RB_HAPTIC_TAP);
+            }
             break;
         case Mode::Paused:
             if (tapped) {
@@ -1133,11 +1180,7 @@ void game_task(void *)
             }
         }
         update_lights(S.hud, ev, dt, now);
-        if (S.mode == Mode::Play && (ev & (games::EV_HIT | games::EV_OVER))) {  // a knock: a buzz
-            rb_input_haptic(true);
-        } else if (S.mode == Mode::Play && (ev & (games::EV_LEVEL | games::EV_POWER | games::EV_PICKUP))) {
-            rb_input_haptic(false);
-        }
+        update_haptics(S.hud, ev, now);
         // (paused, counting back in, under a card or the map: it all goes on, softer)
         if (S.prefs.sound && (S.mode == Mode::Play || S.mode == Mode::Paused || S.mode == Mode::Ready)) {
             const bool aside = S.menu.open || S.hud.map || S.mode != Mode::Play;

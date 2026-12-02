@@ -825,6 +825,7 @@ public:
         const float lean = std::max(fabsf(atan2f(truck_.bx.y, truck_.by.y)), fabsf(atan2f(truck_.bz.y, truck_.by.y))) * (180 / PI);
         out->tip = demo_ || map_open_ ? 0.f : truck_.by.y < 0.25f ? 1.f : clampf((lean - 24) / 14, 0, 1);
         out->reversing = !demo_ && truck_.ctl.throttle < -0.05f;
+        out->jolt = demo_ || map_open_ ? 0.f : jolt_;
         out->engine_whine = truck_.winch_on && truck_.reeling ? clampf(0.35f + 0.65f * truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0.f;
         float slip = 0;
         for (const VehicleWheel &wh : truck_.wheel) {  // tyres spinning under power: grit in the hum
@@ -1131,6 +1132,9 @@ private:
     V3 streak_from_{0, 1, 0}, streak_to_{0, 1, 0};
     int hooked_ = -1;  // the meteorite on the winch
     float revs_ = 0.14f, spin_prev_ = 0, base_mass_ = 1650;
+    V3 accel_mean_{0, 0, 0};  // the body's acceleration, its running mean (a jolt is off it), and the jolt, 0..1
+    float jolt_ = 0;
+    static constexpr float JOLT_FROM = 1.2f, JOLT_SPAN = 10;  // m/s/s off the mean: from nothing to a full shake
     int gear_ = 0;                            // the automatic box's gear (for the engine's voice)
     float shift_t_ = 0, shift_wait_ = 0;      // a change under way, and the pause before the next
     bool was_wading_ = false;  // the engine's revs (0..1) and the wheels' turn last step
@@ -1920,12 +1924,16 @@ private:
         c.brake = brk;
         c.low_range = low_, c.diff_lock = lock_, c.aired = aired_;
         const int n = std::clamp(int(dt / STEP + 0.5f), 1, 8);
+        float shake = 0;  // (the body's acceleration off its running mean: a jolt, not a steady pull)
         for (int k = 0; k < n; ++k) {
             truck_.step(dt / float(n), world_);
             if (truck_.winch_on && truck_.reeling && truck_.cable <= 2.4f && !pulling()) {
                 truck_.reeling = false;
             }
+            shake = std::max(shake, length(truck_.accel - accel_mean_));
+            accel_mean_ = accel_mean_ + (truck_.accel - accel_mean_) * 0.1f;
         }
+        jolt_ = std::max(jolt_ * expf(-dt * 9), clampf((shake - JOLT_FROM) / JOLT_SPAN, 0, 1));
         collide();
         // fuel: more in low range, more on soft tyres (they drag), more with the lockers in (and more again when they bind)
         fuel_ = std::max(0.f, fuel_ - dt * (0.004f + 0.05f * fabsf(c.throttle) * (low_ ? 1.15f : 1) * (aired_ ? 1.25f : 1) *

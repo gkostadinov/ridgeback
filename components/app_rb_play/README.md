@@ -19,6 +19,11 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   The LEDs under its keys: the brake red, white once the truck backs up; the
   throttle amber, flickering red while the tyres spin, dull red with the
   engine dead or out of fuel.
+- **Haptics:** each of the game's moments its own pattern (a knock, a hard
+  landing, the winch's clunk, a splash, thunder, a find, a trail run, a
+  warning, a tick for a pickup or a tapped switch or row), and on the road a
+  rumble: rough ground (the game's `jolt`), tyres spinning, the winch
+  straining, and pulses with the lights' red as a rollover comes.
 - **Controls:** as Glimdock's Games app. Tilt steers and drives (levelled at
   the count), a drag turns the view; with Tilt off, the left thumb steers and the
   right drives, a drag along the top band turns the view and a tap there is the

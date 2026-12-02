@@ -65,9 +65,15 @@ struct {
     std::atomic<int64_t> chart_until{0};
     // a developer's command (op << 8 | arg; -1: none)
     std::atomic<int> dev{-1};
-    // the vibration motor
+    // the vibration motor: a pattern playing (its steps, the one at, how far into it in ms) and a rumble held
+    // (permille, until), the strength last set; a 10 ms tick runs it
     bool haptics = false;
-    esp_timer_handle_t motor_off = nullptr;
+    esp_timer_handle_t motor_tick = nullptr;
+    portMUX_TYPE haptic_lock = portMUX_INITIALIZER_UNLOCKED;
+    int pattern = -1, step = 0, step_ms = 0;
+    std::atomic<int> rumble{0};
+    std::atomic<int64_t> rumble_until{0};
+    int motor_pct = -1;
 } I;
 
 // Mechanical keys fitted on the Interaction module short its touch pads to ground, and the touch scan (no time limit)
@@ -193,9 +199,50 @@ esp_err_t chart_rpc(const esp_iris_rpc_request_t *request, uint8_t *, size_t, si
     return ESP_OK;
 }
 
-void motor_off(void *)
+// The patterns, rb_haptic_t's order (the later, the weightier): steps of a strength (%) for a time (ms), 0 ms ending.
+struct HapticStep {
+    uint8_t pct;
+    uint16_t ms;
+};
+constexpr int MAX_STEPS = 8;
+const HapticStep PATTERNS[][MAX_STEPS] = {
+    {{50, 20}, {0, 0}},                                                    // tap
+    {{75, 30}, {50, 60}, {32, 100}, {0, 0}},                               // splash: a slap, then the wash
+    {{30, 70}, {60, 120}, {42, 160}, {30, 220}, {0, 0}},                   // thunder: a roll that swells and dies
+    {{65, 35}, {0, 70}, {65, 35}, {0, 0}},                                 // warn
+    {{90, 20}, {0, 35}, {70, 25}, {0, 0}},                                 // clunk: two sharp knocks
+    {{60, 40}, {0, 60}, {85, 90}, {0, 0}},                                 // find: a lift
+    {{70, 50}, {0, 70}, {70, 50}, {0, 70}, {100, 160}, {0, 0}},            // cheer
+    {{100, 55}, {55, 60}, {30, 60}, {0, 0}},                               // thud: a landing, felt through the frame
+    {{100, 45}, {50, 35}, {0, 0}},                                         // knock
+    {{100, 130}, {0, 90}, {75, 260}, {35, 200}, {0, 0}},                   // over
+};
+
+void motor_tick(void *)
 {
-    bsp_motor_set(false);
+    int pct = 0;
+    portENTER_CRITICAL(&I.haptic_lock);
+    if (I.pattern >= 0) {
+        I.step_ms += 10;
+        while (I.step < MAX_STEPS && PATTERNS[I.pattern][I.step].ms && I.step_ms >= PATTERNS[I.pattern][I.step].ms) {
+            I.step_ms -= PATTERNS[I.pattern][I.step].ms, ++I.step;
+        }
+        if (I.step >= MAX_STEPS || !PATTERNS[I.pattern][I.step].ms) {
+            I.pattern = -1;
+        } else {
+            pct = PATTERNS[I.pattern][I.step].pct;
+        }
+    }
+    portEXIT_CRITICAL(&I.haptic_lock);
+    // the rumble: from where the motor first turns (~28 %) up
+    const int r = esp_timer_get_time() < I.rumble_until.load() ? I.rumble.load() : 0;
+    if (r > 40) {
+        pct = std::max(pct, 28 + r * 52 / 1000);
+    }
+    if (pct != I.motor_pct) {
+        bsp_motor_set_strength(uint8_t(pct));  // (only the strength: bsp_motor_set(true) would be 100 %)
+        I.motor_pct = pct;
+    }
 }
 
 // A developer's command for the game (Game::debug): two bytes, op and arg.
@@ -335,12 +382,14 @@ esp_err_t rb_input_start(void)
         nvs_get_u8(h, "haptics", &on);
         nvs_close(h);
     }
-    const esp_timer_create_args_t args = {.callback = motor_off, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "rb_motor",
+    const esp_timer_create_args_t args = {.callback = motor_tick, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "rb_motor",
                                           .skip_unhandled_events = true
                                          };
-    I.haptics = on && bsp_motor_init() == ESP_OK && esp_timer_create(&args, &I.motor_off) == ESP_OK;
+    I.haptics = on && bsp_motor_init() == ESP_OK && esp_timer_create(&args, &I.motor_tick) == ESP_OK;
     if (I.haptics) {
-        bsp_motor_set(false);
+        bsp_motor_set_strength(0);
+        I.motor_pct = 0;
+        I.haptics = esp_timer_start_periodic(I.motor_tick, 10000) == ESP_OK;
     }
     return ESP_OK;
 }
@@ -373,15 +422,28 @@ bool rb_input_dev(int *op, int *arg)
     return true;
 }
 
-void rb_input_haptic(bool strong)
+void rb_input_haptic_play(rb_haptic_t pattern)
 {
-    if (!I.haptics) {
+    const int p = int(pattern);
+    if (!I.haptics || p < 0 || p >= int(sizeof(PATTERNS) / sizeof(PATTERNS[0]))) {
         return;
     }
-    esp_timer_stop(I.motor_off);  // the BSP's own tap feedback: 18-40 ms
-    bsp_motor_set_strength(strong ? 45 : 24);
-    bsp_motor_set(true);
-    esp_timer_start_once(I.motor_off, strong ? 40000 : 18000);
+    portENTER_CRITICAL(&I.haptic_lock);
+    if (I.pattern < 0 || p >= I.pattern) {
+        I.pattern = p, I.step = 0, I.step_ms = -10;  // (the tick adds its 10 ms before the first step's time counts)
+    }
+    portEXIT_CRITICAL(&I.haptic_lock);
+}
+
+void rb_input_rumble(float level)
+{
+    I.rumble.store(int(std::clamp(level, 0.f, 1.f) * 1000), std::memory_order_relaxed);
+    I.rumble_until.store(level > 0 ? esp_timer_get_time() + 250000 : 0);
+}
+
+void rb_input_haptic(bool strong)
+{
+    rb_input_haptic_play(strong ? RB_HAPTIC_KNOCK : RB_HAPTIC_TAP);
 }
 
 void rb_input_touch(rb_touch_t *out)

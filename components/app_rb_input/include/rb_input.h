@@ -42,7 +42,23 @@ void rb_input_lights(const uint32_t rgb[4]);
 // The colours the LEDs under its keys light while each is held (0xRRGGBB; 0: their own, the brake red and the
 // throttle amber). A key lights the moment it goes down, in the colour last given.
 void rb_input_key_lights(uint32_t left, uint32_t right);
-// A buzz on the vibration motor (strong: a knock), unless haptics are off.
+// The vibration motor, unless haptics are off: a pattern played (a weightier one cuts in on a lighter one, not the
+// other way), over a rumble the caller holds (0..1; it dies away 250 ms after it was last given).
+typedef enum {
+    RB_HAPTIC_TAP,      // a light tick: a button, a row, a pickup
+    RB_HAPTIC_SPLASH,   // into water
+    RB_HAPTIC_THUNDER,  // a storm's thunder, rolling
+    RB_HAPTIC_WARN,     // running low: two short
+    RB_HAPTIC_CLUNK,    // metal on metal: a hook on, a winch let go, a stake driven
+    RB_HAPTIC_FIND,     // a place found, a treasure, a level
+    RB_HAPTIC_CHEER,    // a trail run, a big step
+    RB_HAPTIC_THUD,     // a hard landing
+    RB_HAPTIC_KNOCK,    // a hit
+    RB_HAPTIC_OVER,     // the end
+} rb_haptic_t;
+void rb_input_haptic_play(rb_haptic_t pattern);
+void rb_input_rumble(float level);
+// A buzz (strong: a knock, else a tick).
 void rb_input_haptic(bool strong);
 // A developer's command from the RPC 0x4744/49 (two bytes: op, arg), for the game's debug(); true once per
 // command (then it is cleared).

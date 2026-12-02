@@ -28,7 +28,11 @@ publishes snapshots under a spinlock.
   the other four, a strip up its side, show the colours
   `rb_input_lights()` was last given (app_rb_play's: the game's lights). ESP-Iris RPC 0x4744/50 shows a colour on each of its six LEDs for 20 s
   (18 bytes, r g b each), to see which is where.
-- **Haptics:** `rb_input_haptic()` buzzes the vibration motor (18 or 40 ms, an
-  esp_timer switches it off), unless Glimdock's haptics setting is off.
+- **Haptics:** unless Glimdock's haptics setting is off, the vibration motor
+  (PWM strength) runs from a 10 ms esp_timer tick: `rb_input_haptic_play()`
+  plays a pattern (a tap, a splash, thunder, a warning, a clunk, a find, a
+  cheer, a landing, a knock, the end; a weightier one cuts in on a lighter
+  one) over the rumble `rb_input_rumble()` holds (0..1, gone 250 ms after it
+  was last given).
 - **Dependencies:** esp-mosaico-bsp, mosaico_module_interact, mosaico_module_mgr,
   esp_lcd, esp_timer, esp_iris, nvs_flash, touch_sensor_lowlevel.
