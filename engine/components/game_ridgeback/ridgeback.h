@@ -409,6 +409,17 @@ private:
     float rough_ = 0;
     bool built_ = false;
     Landform landforms_[MAX_LANDFORMS];
+    // which landforms reach into each band of the land along z (32 m deep), for landform_h: worked out again whenever
+    // a landform is added (lf_bands_n_ then differs from n_landforms_)
+    static constexpr float LF_BAND = 32;
+    static constexpr int LF_BANDS = int(WORLD_Z / LF_BAND) + 1;
+    mutable uint16_t lf_bands_[LF_BANDS] = {};
+    static_assert(MAX_LANDFORMS <= 16, "a band's landforms are bits of a uint16_t");
+    mutable int lf_bands_n_ = -1;
+    static float landform_reach(const Landform &f)  // past this (m from its middle) it adds nothing
+    {
+        return f.kind == 1 ? std::max(2.6f * f.len, 5.2f * f.h) + 4 : std::max(f.r, f.len) * 2.4f;
+    }
     V3 path_[64];  // a summit track being laid (make_landforms' scratch)
     int n_landforms_ = 0;
     void make_landforms();

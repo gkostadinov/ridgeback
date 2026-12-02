@@ -1538,7 +1538,11 @@ void update_brightness(int64_t now)
 void game_task(void *)
 {
     S.game = games::make_ridgeback();
-    start_title();
+    {
+        const int64_t t0 = esp_timer_get_time();
+        start_title();
+        ESP_LOGI(TAG, "the first title made in %d ms", int((esp_timer_get_time() - t0) / 1000));
+    }
     int64_t last = esp_timer_get_time(), log_at = last + 10000000;
     S.active_at = last;
     int frames = 0;

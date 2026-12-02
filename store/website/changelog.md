@@ -30,6 +30,10 @@
   to be made (another driver's, a new land), the button says so at once
   ("Going to the title screen..." or "Loading Fox's expedition..."), and a tap
   made meanwhile no longer lands on the screen that comes up.
+- A land is made in about two seconds instead of six (switching to a driver
+  on another land, a new land, the first title after switching on): the
+  rivers' curves no longer go through the board's slow sine. Every land is the
+  same as before.
 - The game looks after the board's heat: when the chip runs warm on a long
   drive it eases off to 20 frames a second (15 if it is hot) until it has
   cooled, and the pause card says so.
