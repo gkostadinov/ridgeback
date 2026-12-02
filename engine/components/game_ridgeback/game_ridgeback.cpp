@@ -5000,7 +5000,7 @@ private:
             deco(0, ICON_PEAK, "Rougher: more mud, rock and ravines");
             row(1, true, "", "Start over from scratch");
             deco(1, ICON_CLOSE, "The trucks and Marks go too");
-            snprintf(menu_.close, sizeof(menu_.close), "Keep playing");
+            snprintf(menu_.close, sizeof(menu_.close), "Not now");  // (short: the band's button holds ~10 letters)
             break;
         default:
             break;
