@@ -26,6 +26,7 @@
 namespace {
 const char *TAG = "rb_input";
 constexpr int PERIOD_MS = 10;
+constexpr int LDR_DARK_CODE = 2196;  // the module's light sensor in the dark, its raw ADC code (as its driver has it)
 
 struct Key {
     int ms, n;
@@ -58,6 +59,8 @@ struct {
         false
     }, left{false}, right{false};
     std::atomic<int64_t> touch_frame{0};  // when its touch pads were last read (the scan's last frame)
+    std::atomic<int> light{-1};           // its light sensor (ADC counts from dark), and when its motion sensor last fired
+    std::atomic<int64_t> moved_at{0};
     std::atomic<uint32_t> lights[4] = {};  // the game's colours for its four spare LEDs (bottom first)
     std::atomic<uint32_t> key_rgb[2] = {};  // and for the LEDs under its keys while held (0: KEY_LIT)
     // its LEDs shown a developer's colours (RPC 0x4744/50: which one is where), until then
@@ -111,6 +114,7 @@ void module_task(void *)
         mosaico_interact_close(board);
         board = nullptr;
         I.left = false, I.right = false;  // (nothing held while it is away or opened again)
+        I.light.store(-1, std::memory_order_relaxed);
     };
     for (;;) {
         if (!board) {
@@ -147,6 +151,12 @@ void module_task(void *)
         mosaico_interact_inputs_t in = {};
         if (mosaico_interact_read_inputs(board, &in) == ESP_OK) {
             I.left = in.left_pressed, I.right = in.right_pressed;
+            // (the light: the reading's distance from the LDR's dark code. The module's own 0..100 spans to full sun,
+            // so a lit room reads 1 or 2 on it: too coarse to set a brightness by)
+            I.light.store(abs(in.light_raw - LDR_DARK_CODE), std::memory_order_relaxed);
+            if (in.motion_detected) {
+                I.moved_at.store(esp_timer_get_time(), std::memory_order_relaxed);
+            }
         }
         const int64_t now = esp_timer_get_time(), seen = I.touch_frame.load(std::memory_order_relaxed);
         if (frames[0] && seen && now - seen > STALL_US) {
@@ -398,6 +408,12 @@ bool rb_input_buttons(bool *left, bool *right)
 {
     *left = I.left, *right = I.right;
     return I.module;
+}
+
+bool rb_input_room(int *light, int64_t *moved_at)
+{
+    *light = I.light.load(std::memory_order_relaxed), *moved_at = I.moved_at.load(std::memory_order_relaxed);
+    return I.module && *light >= 0;
 }
 
 void rb_input_key_lights(uint32_t left, uint32_t right)

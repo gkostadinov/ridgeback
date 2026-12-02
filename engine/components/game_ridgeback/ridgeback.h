@@ -475,6 +475,10 @@ struct Livery {
 };
 const Livery &livery(int i);
 constexpr int NLIVERIES = 10, SHOP_LIVERIES = 6;  // the last four come only from crates
+// One more: a colour the camera saw (each truck its own), its shades made from it; livery(CUSTOM_LIVERY) is the one
+// set last (the truck driven).
+constexpr int CUSTOM_LIVERY = NLIVERIES;
+void set_custom_livery(uint32_t rgb);
 
 // What the truck is fitted with (the garage's parts that show).
 // The trucks: the pickup, a short-wheelbase crawler, a canopied wagon, a low desert runner with a tube cage over its

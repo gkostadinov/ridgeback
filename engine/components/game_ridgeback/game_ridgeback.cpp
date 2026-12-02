@@ -52,7 +52,7 @@ const char *const PART_FOR[NPARTS] = {
 const uint8_t PART_ICON[NPARTS] = {ICON_ENGINE, ICON_TYRE, ICON_SPRING, ICON_LOCK, ICON_HOOK, ICON_WATER, ICON_CAN, ICON_LAMP, ICON_SHIELD, ICON_CRATE};
 const int REP_GATE[NREGIONS] = {0, 120, 400, 750};  // reputation that opens each region (with a deed in the one before: region_done)
 const float REGION_PAY[NREGIONS] = {1, 1.3f, 1.6f, 1.95f};
-const int LIVERY_PRICE = 150;
+const int LIVERY_PRICE = 150, SCAN_PRICE = 150;  // a colour from the shop; one taken with the camera
 const char *const SURFACE_NAMES[NMATS][NREGIONS] = {
     {"Grass", "Meadow", "Sand", "Snow"},       {"Trail", "Trail", "Trail", "Snow trail"}, {"Mud", "Mud", "Soft sand", "Deep snow"},
     {"Rock", "Rock", "Slickrock", "Rock"},     {"Bank", "Bank", "Wash", "Bank"},          {"Ice", "Ice", "Ice", "Ice"},
@@ -64,7 +64,7 @@ constexpr int EXX = 46, EXZ = 72;  // the explored map: 20 m cells
 constexpr float EXC = 20;
 constexpr int EXPLORED_BYTES = (EXX * EXZ + 7) / 8;
 constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
-constexpr uint16_t SAVE_VERSION = 13;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed; 10: wrecks salvaged; 11: the next storm; 12: each truck's paint, achievements, progress; 13: notes for the title
+constexpr uint16_t SAVE_VERSION = 14;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed; 10: wrecks salvaged; 11: the next storm; 12: each truck's paint, achievements, progress; 13: notes for the title; 14: each truck's own colour (the camera's)
 constexpr uint16_t PROGRESS_TAG = 0x2550;  // "P%": a save's last two bytes, after its progress (per mille)
 constexpr int NOTES = 3, NOTE_LEN = 64;    // the title's message board: what is next, from the save's end
 // How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
@@ -168,7 +168,7 @@ struct Job {
     int pay = 0, rep = 0;
     float par = 0, time = 0, value = 1;  // trial: par and the clock; deliver: what the cargo is still worth
 };
-enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM, M_DONE, M_TOW, M_RECORDS, M_FEATS };
+enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM, M_DONE, M_TOW, M_RECORDS, M_FEATS, M_PAINT3 };
 
 float sq(float x)
 {
@@ -359,6 +359,10 @@ public:
             feats = r.get<uint32_t>(), night_m = r.get<float>();
             hooks = r.get<uint16_t>(), flips = r.get<uint16_t>(), tows = r.get<uint16_t>();
         }
+        uint32_t custom[NTRUCKS] = {};
+        for (int t = 0; version >= 14 && t < NTRUCKS; ++t) {
+            custom[t] = r.get<uint32_t>();
+        }
         if (gen != WORLD_GEN) {  // (laid out by other rules: from its camp, no pin)
             have_spot = false, pin_on_ = false;
         }
@@ -383,10 +387,12 @@ public:
         for (int i = 0; i < NPARTS; ++i) {
             tiers_[i] = std::min<uint8_t>(tiers[i], 3);
         }
-        livery_ = std::min<int>(livery, NLIVERIES - 1), owned_ = (owned | owned_hi << 8) | 1, cans_ = std::min<int>(cans, 6);
+        owned_ = (owned | owned_hi << 8) | 1, cans_ = std::min<int>(cans, 6);
         for (int t = 0; t < NTRUCKS; ++t) {  // (before 12 one paint for all: the one driven keeps it, the others as they came)
-            paint_[t] = uint8_t(std::min<int>(paint[t], NLIVERIES - 1));
+            custom_[t] = custom[t] >> 24 ? custom[t] : 0;
+            paint_[t] = uint8_t(paint[t] == CUSTOM_LIVERY && custom_[t] ? CUSTOM_LIVERY : std::min<int>(paint[t], NLIVERIES - 1));
         }
+        livery_ = livery == CUSTOM_LIVERY && vehicle < NTRUCKS && custom_[vehicle] ? CUSTOM_LIVERY : std::min<int>(livery, NLIVERIES - 1);
         paint_[vehicle < NTRUCKS ? vehicle : 0] = uint8_t(livery_);
         opened_ = std::clamp<int>(opened, 1, NREGIONS), owed_ = std::max<int>(0, owed);
         found_ = found;
@@ -463,6 +469,25 @@ public:
 
     // How much of the land is done, per mille: its places, trails, passes, summits, crates and animals, the trucks and
     // the achievements (those last kept across lands).
+    // The camera's colour for the paint shop's scan (or -1: put away): the truck painted it, its own from now.
+    void scanned(int32_t rgb) override
+    {
+        if (!scan_) {
+            return;
+        }
+        scan_ = false;
+        if (rgb < 0 || marks_ < SCAN_PRICE) {
+            return;
+        }
+        marks_ -= SCAN_PRICE;
+        custom_[vehicle_] = 0xFF000000u | uint32_t(rgb & 0xFFFFFF);
+        livery_ = CUSTOM_LIVERY, paint_[vehicle_] = uint8_t(CUSTOM_LIVERY);
+        apply_parts();
+        toast("Painted in your colour");
+        events_ |= EV_POWER | EV_SAVE;
+        open_menu(M_PAINT3);
+    }
+
     int progress() const override
     {
         int places = 0, all = 0;
@@ -624,6 +649,9 @@ public:
         w.put(uint16_t(std::min(hooks_, 65535)));
         w.put(uint16_t(std::min(flips_, 65535)));
         w.put(uint16_t(std::min(tows_, 65535)));
+        for (const uint32_t c : custom_) {
+            w.put(c);
+        }
         // (last: what the title shows of it without loading it: its notes, their length, the progress)
         char notes[NOTES][NOTE_LEN];
         board(notes);
@@ -642,6 +670,7 @@ public:
     void step(float dt, const Input &input_in) override
     {
         ++steps_;
+        camera_ = input_in.camera;  // (whatever else the input is set aside for: a reveal, a swallowed tap)
         dt_avg_ += (std::min(dt, 0.2f) - dt_avg_) * 0.05f;  // the frames' pace (for the vistas)
         dt = std::min(dt, 0.1f);
         toasts(dt);
@@ -967,6 +996,7 @@ public:
         out->meter2_color = condition_ < 0.3f ? 0xFF5040 : condition_ < 0.6f ? 0xF0C040 : 0x7ED060;
         out->meter2_name = "Truck";
         out->stage = world_.open_regions;
+        out->scan = scan_ && menu_.open;
         snprintf(out->line, sizeof(out->line), "%s", map_open_ ? "" : line_);
         const bool airing = air_down_ ? tyre_air_ < 0.98f : tyre_air_ > 0.02f;
         const char *labels[HUD_BUTTONS] = {"Low", lock_ && truck_.bind > 0.35f ? "Bind!" : "Lock", airing ? (air_down_ ? "Air out" : "Pumping") : "Air",
@@ -1075,6 +1105,12 @@ public:
             open_menu(M_DONE);
             return true;
         }
+        if (op == 6) {  // the paint shop's scan, as its card asks for it (paid for only if a colour comes back)
+            menu_ = Menu{}, map_open_ = false;
+            open_menu(M_PAINT3);
+            scan_ = camera_;
+            return true;
+        }
         if (op == 5) {  // a storm now (arg: how long it rages, in tens of seconds; 0 as it would)
             storm_wait_ = 0, storm_t_ = -1;
             storm_step(0);
@@ -1181,6 +1217,8 @@ private:
     float distance_ = 0;
     int tows_ = 0;  // tows called (an achievement's: never once)
     uint8_t paint_[NTRUCKS] = {0, 3, 5, 1, 6};  // each truck's paint (livery_ is the one driven)
+    uint32_t custom_[NTRUCKS] = {};             // and its own colour, from the camera (0xFFRRGGBB; 0: none taken)
+    bool camera_ = false, scan_ = false;         // the app has a camera; the paint shop waits for a colour from it
     // achievements, and what some of them count (kept across expeditions)
     uint32_t feats_ = 0, feats_due_ = 0;
     float night_m_ = 0, feat_wait_ = 0;
@@ -1364,6 +1402,8 @@ private:
         index_lines();
         marks_ = 150, lifetime_ = 0, rep_ = 0, livery_ = 0, owned_ = 1, cans_ = 1, jobs_done_ = 0;
         memcpy(paint_, FACTORY_PAINT, NTRUCKS);
+        memset(custom_, 0, sizeof(custom_));
+        scan_ = false;
         memset(tiers_, 0, sizeof(tiers_));
         memset(stash_, 0, sizeof(stash_));
         // the truck as it comes: an electric winch, a snorkel, a light bar and a rack (the rest is the garage's)
@@ -1495,6 +1535,12 @@ private:
             lock_ = false;
         }
         Kit kit;
+        if (livery_ == CUSTOM_LIVERY && !custom_[vehicle_]) {
+            livery_ = FACTORY_PAINT[vehicle_];
+        }
+        if (livery_ == CUSTOM_LIVERY) {
+            set_custom_livery(custom_[vehicle_] & 0xFFFFFF);
+        }
         kit.livery = livery_;
         kit.body = TRUCKS[vehicle_].body;
         kit.winch = 1 + tiers_[P_WINCH];  // a hand winch at least
@@ -4561,8 +4607,31 @@ private:
                 menu_.swatch[r] = 0xFF000000u | livery(i).mid;
             }
             menu_.title_icon = ICON_PAINT;
-            row(5, true, "", "%s", k == M_PAINT ? "More colours" : "The first colours");
-            deco(5, k == M_PAINT ? ICON_NEXT : ICON_BACK);
+            row(5, true, "", "%s", "More colours");
+            deco(5, ICON_NEXT, k == M_PAINT ? "" : "Your own, from the camera");
+            snprintf(menu_.close, sizeof(menu_.close), "Back");
+            break;
+        }
+        case M_PAINT3: {  // a colour of your own: held up to the camera module, the truck painted it
+            snprintf(menu_.title, sizeof(menu_.title), "Paint shop  ·  %d Marks", marks_);
+            snprintf(menu_.body, sizeof(menu_.body), "%s",
+                     camera_ ? "Hold anything up to the camera, a shirt, a toy, a leaf: the truck is painted its colour."
+                     : "With the camera module in the left slot, the truck can be painted any colour you hold up to it.");
+            snprintf(note, sizeof(note), "%s", camera_ ? "" : "no camera");
+            if (camera_) {
+                snprintf(note, sizeof(note), "%d", SCAN_PRICE);
+            }
+            row(0, camera_ && marks_ >= SCAN_PRICE, note, "%s", "Scan a colour");
+            deco(0, ICON_CAMERA, camera_ ? "The camera's view: a colour in its ring" : "Fit the camera module to scan");
+            if (custom_[vehicle_]) {
+                const bool on = livery_ == CUSTOM_LIVERY;
+                row(1, !on, on ? "wearing" : "yours", "%s", "Your colour");
+                deco(1, ICON_PAINT, on ? "On the truck now" : "Scanned for this truck: free to wear");
+                menu_.swatch[1] = 0xFF000000u | (custom_[vehicle_] & 0xFFFFFF);
+            }
+            menu_.title_icon = ICON_PAINT;
+            row(5, true, "", "%s", "The first colours");
+            deco(5, ICON_BACK);
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
         }
@@ -4941,7 +5010,7 @@ private:
         const MenuKind k = menu_kind_;
         if (c == -2) {  // closed: back a level
             open_menu(k == M_JOBS || k == M_HUB || k == M_LOG || k == M_TRAVEL ? M_CAMP
-                      : k == M_GARAGE || k == M_GARAGE2 || k == M_PAINT || k == M_PAINT2 || k == M_TRUCKS ? M_HUB
+                      : k == M_GARAGE || k == M_GARAGE2 || k == M_PAINT || k == M_PAINT2 || k == M_PAINT3 || k == M_TRUCKS ? M_HUB
                       : k == M_CONFIRM || k == M_LOGR || k == M_RECORDS   ? M_LOG
                       : k == M_ALBUM || k == M_FEATS                       ? M_RECORDS
                       : k == M_TOW                                         ? M_FIELD
@@ -5034,10 +5103,23 @@ private:
             }
             open_menu(k);
             return;
+        case M_PAINT3:
+            if (c == 5) {
+                open_menu(M_PAINT);
+            } else if (c == 0 && camera_ && marks_ >= SCAN_PRICE) {
+                scan_ = true;  // (the app shows the camera's view over the card: scanned() comes back with a colour)
+            } else if (c == 1 && custom_[vehicle_] && livery_ != CUSTOM_LIVERY) {
+                livery_ = CUSTOM_LIVERY, paint_[vehicle_] = uint8_t(CUSTOM_LIVERY);
+                apply_parts();
+                toast("Painted in your colour");
+                events_ |= EV_POWER | EV_SAVE;
+                open_menu(M_PAINT3);
+            }
+            return;
         case M_PAINT:
         case M_PAINT2:
             if (c == 5) {
-                open_menu(k == M_PAINT ? M_PAINT2 : M_PAINT);
+                open_menu(k == M_PAINT ? M_PAINT2 : M_PAINT3);
                 return;
             }
             c += k == M_PAINT ? 0 : 5;
@@ -5122,7 +5204,7 @@ private:
                 vehicle_ = c;
                 memcpy(tiers_, stash_[vehicle_], NPARTS);
                 livery_ = paint_[c];
-                owned_ |= 1 << livery_;
+                owned_ |= livery_ < NLIVERIES ? 1 << livery_ : 0;
                 apply_parts();
                 spawn_at_camp(camp_);
                 toast("Now driving the %s", TRUCKS[c].name);

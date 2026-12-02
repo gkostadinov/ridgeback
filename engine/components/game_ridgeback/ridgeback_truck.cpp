@@ -222,9 +222,28 @@ int side_split(const P2 *zy, int n, bool upper, float sx, V3 *out)
 }
 }  // namespace
 
+Livery custom_livery = {0x6A6A6A, 0xB0B0B0, 0xDADADA, "Your colour"};
+
 const Livery &livery(int i)
 {
-    return LIVERIES[std::clamp(i, 0, NLIVERIES - 1)];
+    return i == CUSTOM_LIVERY ? custom_livery : LIVERIES[std::clamp(i, 0, NLIVERIES - 1)];
+}
+
+void set_custom_livery(uint32_t rgb)
+{
+    // A camera's colour is dull (a print, a sweater in room light): lifted until it reads as paint, and a little
+    // richer, before its shadow and its light are made from it.
+    float c[3] = {float(rgb >> 16 & 255), float(rgb >> 8 & 255), float(rgb & 255)};
+    const float top = std::max({c[0], c[1], c[2], 1.f}), grey = (c[0] + c[1] + c[2]) / 3;
+    const float lift = top < 200 ? 200 / top : 1;
+    uint32_t mid = 0, shadow = 0, light = 0;
+    for (int k = 0; k < 3; ++k) {
+        const float v = std::clamp((grey + (c[k] - grey) * 1.3f) * lift, 0.f, 255.f);
+        mid = mid << 8 | uint32_t(v);
+        shadow = shadow << 8 | uint32_t(v * 0.55f);
+        light = light << 8 | uint32_t(v + (255 - v) * 0.45f);
+    }
+    custom_livery.shadow = shadow, custom_livery.mid = mid, custom_livery.light = light;
 }
 
 // ---- building ----------------------------------------------------------------------------------

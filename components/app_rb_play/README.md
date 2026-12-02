@@ -8,14 +8,32 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   game is to a new driver and is otherwise a message board, a line every six
   seconds: the achievement nearest, the next truck or pass, where the expedition
   was left (notes the game keeps at the save's end), and a tip; the driver and
-  how far their expedition is, Play or Continue, Settings), its two cards (the drivers: four,
-  each with an expedition of their own, a tap picks who drives; the settings:
-  the Tilt, Flip, Sound and Pedals switches and the volume), a getting-ready count (the tilt levels to the board as
+  how far their expedition is, Play or Continue, Settings), its cards (the drivers: four,
+  each with an expedition of their own, a tap picks who drives, the camera's
+  button takes a photo for their badge; the settings: the Tilt, Flip, Sound,
+  Pedals and Room sensors switches and the volume; a driver's photo: the
+  camera's view in a disc, Turn and Mirror to set it upright, Take, Remove), a getting-ready count (the tilt levels to the board as
   held), play (the HUD: score, meters, status line, messages, the game's four
   buttons, pause) with the game's menu cards, and pause. The pieces near the
   panel's rounded corners (the gauges, pause, the card's corners, the buttons'
   width) are laid out at start for Glimdock's corner radius (NVS
   `mshell/radius`, 80 px unless changed), clear of the curve.
+- **The room (the Interaction module's sensors, Room sensors on):** the
+  panel's brightness is Glimdock's (NVS `mshell/bright`), lowered by the room's
+  light on a log scale (35% of it in the dark, all of it in a lit room), in
+  steps of 5% at most every 0.3 s and only once a change is worth one. The
+  title or the pause card left alone for three minutes sleeps: the frame goes
+  black, the land stops, the sound fades, the panel dims to a fifth and the
+  loop looks ten times a second for a touch, a button, a stick or (sensors on)
+  the motion sensor; the touch that wakes it does nothing more. Driving never
+  sleeps.
+- **The camera (app_rb_camera):** open only while one of its cards is up: the
+  title's photo card, or the paint shop's scan (the game asks with
+  `Hud::scan`; the card shows the camera's view with a ring in its middle, the
+  colour there beside the button that sends it to `scanned()`; Cancel sends
+  -1). Under a camera card the scene isn't drawn: the frame is dark with the
+  view in a disc the HUD layer leaves clear. A badge photo is the view's
+  middle, 3 x 3 pixels to one (40 x 40), handed to `want_photo`.
 - **The Interaction module's lights:** its four spare LEDs, a strip up its
   side, show the engine's revs as a bar (green to red at the top), a rollover
   coming as a red pulse over all four (quicker the nearer: the game's `tip`),
@@ -36,6 +54,8 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   action. A quick tap anywhere also reports its spot (the game opens its map
   from a tap on the minimap). HUD buttons and menu rows take taps.
 - **Saves:** never written here (a flash write needs an internal stack):
-  `want_save` and `want_prefs` hand copies to the caller (app_main writes them,
-  in Glimdock's NVS keys so progress carries over).
-- **Dependencies:** app_rb_engine, app_rb_display, app_rb_hud, app_rb_input.
+  `want_save`, `want_prefs` and `want_photo` hand copies to the caller
+  (app_main writes them, in Glimdock's NVS keys so progress carries over; the
+  photos in `games/rb_photo1..4`).
+- **Dependencies:** app_rb_engine, app_rb_display, app_rb_hud, app_rb_input,
+  app_rb_camera.

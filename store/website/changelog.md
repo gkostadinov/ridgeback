@@ -17,6 +17,13 @@
   expedition; and music of its own. Its ribbon is a message board once you
   have an expedition: the achievement nearest, the next truck or pass, where
   you left off, and a tip.
+- With the Interaction module: the panel follows the room's light (dimmer in
+  the dark), and the title or the pause card left alone for three minutes goes
+  to sleep, dark and quiet, until a touch or someone moving near the board
+  wakes it (Room sensors, in Settings).
+- With the camera module: a photo for each driver's badge (the camera button
+  on the drivers card), and a third page in the paint shop that paints the
+  truck any colour you hold up to the camera, each truck its own.
 
 - Steadier land: new ground close by is worked out nearest first and never
   shows as a hole; big tiles near the truck take the average of the small ones

@@ -12,7 +12,10 @@ Glimdock's Games app (tilt or two thumbs, drag to turn the view, the Interaction
 module's buttons as pedals), the engine's hum, the world's sound bed, the music
 and the effects, haptics, and up to four drivers on one board, each with their
 own expedition (the first's is Glimdock's, so a saved expedition from it carries
-over). A locked 30 frames a second (the panel's limit); the scene draws in about
+over). With the Interaction module, the panel dims in a dark room and the title
+sleeps when nobody is about and wakes as someone comes near; with the camera
+module, each driver can take a photo for their badge and the paint shop paints
+the truck any colour held up to it. A locked 30 frames a second (the panel's limit); the scene draws in about
 20-23 ms.
 
 ![The title screen](store/covers/01-title.png)
@@ -32,9 +35,10 @@ python ../../mosaico.py iris app-update --project . --skip-build --timeout 300
 
 | Path | Purpose |
 | --- | --- |
-| `main/main.c` | Start-up order; the saved game and settings (written on its internal stack) |
+| `main/main.c` | Start-up order; the saved games, settings and badge photos (written on its internal stack) |
 | `components/app_rb_display` | The panel: sender, doubling, screenshots |
-| `components/app_rb_input` | Touch, IMU, scripted touch |
+| `components/app_rb_input` | Touch, IMU, scripted touch; the Interaction module (buttons, LEDs, light and motion sensors) |
+| `components/app_rb_camera` | The camera module: its view as a small picture, open only while a card wants it |
 | `components/app_rb_net` | Wi-Fi (Vibe Mode's network) |
 | `components/app_rb_play` | The game's loop, controls, title, pause, HUD and menus |
 | `components/app_rb_audio` | The speaker: hum, sound bed, effects |

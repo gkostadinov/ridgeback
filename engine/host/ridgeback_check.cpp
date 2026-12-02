@@ -94,6 +94,47 @@ void played()
     check(!strncmp(m->title, "Paint", 5) && h.score == 0, "a new colour costs its 150 Marks");
 }
 
+// The camera's colour: the paint shop's last page asks the app for one (with a camera), the truck is painted it for
+// 150 Marks, and it is kept (the truck's own) through a save.
+void scanned()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    auto step = [&](Input in) {
+        in.camera = true;
+        g->step(DT, in);
+        g->take_events();
+    };
+    for (int i = 0; i < 30; ++i) {
+        step({});
+    }
+    Input tap;
+    tap.action = true;
+    step(tap);
+    static const int ROWS[] = {2, 2, 5, 5};  // the garage, its paint shop, its second and third pages
+    for (const int row : ROWS) {
+        Input pick_row;
+        pick_row.choice = row;
+        step(pick_row);
+    }
+    Input scan;
+    scan.choice = 0;
+    step(scan);
+    Hud h;
+    g->hud(&h);
+    const games::Menu *m = g->menu();
+    check(h.scan && m && m->open && !strcmp(m->row[0], "Scan a colour"), "the paint shop's scan asks the app for the camera");
+    g->scanned(0x2060C0);
+    h = Hud{};
+    g->hud(&h);
+    check(!h.scan && h.score == 0 && !strcmp(m->row[1], "Your colour") && (m->swatch[1] & 0xFFFFFF) == 0x2060C0, "a scanned colour costs 150 Marks and the truck wears it");
+    static uint8_t blob[2048];
+    const int n = g->save(blob, sizeof(blob));
+    auto g2 = games::make_ridgeback();
+    g2->reset(2, false);
+    check(n > 0 && g2->load(blob, n) && g2->save(blob, sizeof(blob)) == n, "a save keeps the truck's own colour");
+}
+
 }  // namespace
 
 int main()
@@ -101,6 +142,7 @@ int main()
     printf("Ridgeback:\n");
     pilot();
     played();
+    scanned();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

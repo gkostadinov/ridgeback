@@ -36,6 +36,10 @@ void rb_input_motion(rb_motion_t *out);
 // The Interaction module's two buttons (the game's pedals), when one is fitted
 // in either slot: false when none is.
 bool rb_input_buttons(bool *left, bool *right);
+// The Interaction module's room sensors: the light (ADC counts up from dark, unfiltered: a lit room reads a few
+// dozen, full sun a couple of thousand; not lux) and when its motion sensor last saw someone move (esp_timer
+// microseconds; 0: not yet). False when no module is fitted.
+bool rb_input_room(int *light, int64_t *moved_at);
 // The Interaction module's four spare LEDs, the strip up its side (the bottom one first): 0xRRGGBB each (0: off),
 // shown until changed. The LEDs under its keys stay the keys'.
 void rb_input_lights(const uint32_t rgb[4]);

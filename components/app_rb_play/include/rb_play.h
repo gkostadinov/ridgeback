@@ -17,23 +17,30 @@ extern "C" {
 // Drivers: each their own expedition (saved apart), for more than one person playing on the board.
 #define RB_DRIVERS 4
 #define RB_SAVE_CAP 2048
+// A driver's photo for their badge (taken with the camera module): RB_PHOTO_SIDE square, RGB565 in native byte order.
+#define RB_PHOTO_SIDE 40
+#define RB_PHOTO_BYTES (RB_PHOTO_SIDE * RB_PHOTO_SIDE * 2)
 
 typedef struct {
     bool tilt, flip, sound;  // the player's switches
     bool pedals;             // with the Interaction module: only its buttons drive and brake (tilt steers only)
+    bool room;               // with the Interaction module: its light sets the panel's brightness, its motion sensor wakes the title
     uint8_t volume;          // the sound's volume, 0..100 (Glimdock's until the player sets it)
     uint8_t driver;          // the driver playing, 0..RB_DRIVERS-1: whose expedition Play goes on with
+    uint8_t camera;          // how the camera's view is turned (rb_camera.h: quarter turns | mirrors); 0xFF: as its sensor sits
     uint32_t best;           // the best score kept
 } rb_prefs_t;
 
 typedef struct {
     const uint8_t *save[RB_DRIVERS];  // each driver's saved expedition (the first's: NVS games/save9), or NULL
     int save_len[RB_DRIVERS];
+    const uint16_t *photo[RB_DRIVERS];  // each driver's badge photo (RB_PHOTO_BYTES), or NULL
     rb_prefs_t prefs;
     int volume;           // the volume the speaker started at, 0..100 (as prefs.volume)
     // Called from the game task; copy what you need and return at once.
     void (*want_save)(int driver, const uint8_t *data, int len);
     void (*want_prefs)(const rb_prefs_t *prefs);
+    void (*want_photo)(int driver, const uint16_t *photo);  // a new badge photo (RB_PHOTO_BYTES), or NULL: removed
     void (*want_back)(void);  // the player asked to leave (to Vibe Mode)
 } rb_play_config_t;
 

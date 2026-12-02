@@ -21,6 +21,7 @@
 #include "games_common.h"
 #include "games_engine.h"
 #include "rb_audio.h"
+#include "rb_camera.h"
 #include "rb_display.h"
 #include "rb_draw.h"
 #include "rb_icons.h"
@@ -58,9 +59,9 @@ constexpr int DRV_X = 80, DRV_Y = 200, DRV_W = 320, DRV_H = 54;
 constexpr int PLAY_X = 150, PLAY_Y = 274, PLAY_W = 180, PLAY_H = 52;
 constexpr int SET_X = 165, SET_Y = 344, SET_W = 150, SET_H = 42;
 // the title's two cards: the drivers, one a row; the settings, a switch a row and the volume
-constexpr int TC_X = 40, TC_Y = 70, TC_W = 400, TC_H = 352, TC_ROW0 = TC_Y + 7 + HEAD_H + 12, TC_ROW_H = 46, TC_DRV_H = 56;
+constexpr int TC_X = 40, TC_Y = 50, TC_W = 400, TC_H = 386, TC_ROW0 = TC_Y + 7 + HEAD_H + 12, TC_ROW_H = 46, TC_DRV_H = 56;
 constexpr int TOG_H = 34;
-constexpr int VOL_X = 124, VOL_H = 34, VOL_TITLE_Y = TC_ROW0 + 4 * TC_ROW_H + 18, VOL_PAUSE_Y = 352;  // the volume row: its name, -, ten steps, +
+constexpr int VOL_X = 124, VOL_H = 34, VOL_TITLE_Y = TC_ROW0 + 5 * TC_ROW_H + 18, VOL_PAUSE_Y = 352;  // the volume row: its name, -, ten steps, +
 constexpr int TOP_BAND = 130;          // with two thumbs: above, a drag looks and a tap is the action
 constexpr float LOOK_REACH = 150;      // px of drag to look right round
 constexpr float THUMB_REACH = 60;      // px of thumb travel for full steering or pedal
@@ -74,14 +75,25 @@ constexpr uint8_t DEFAULT_IMU_MAP = 8; // Glimdock's mapping of the IMU's axes t
 constexpr int MINI_CX_FRAME = 31, MINI_CY_FRAME = 179;  // Ridgeback's minimap, in the frame's pixels (a tap there opens its map)
 constexpr int COMPASS_X_FRAME = 120, COMPASS_Y_FRAME = 78;  // and its compass (a tap there turns the view back behind the truck)
 
-const char *TOGGLE_NAMES[4] = {"Tilt", "Flip", "Sound", "Pedals"};
-const char *TOGGLE_WHAT[4] = {"Steer and drive by tilting the board", "Tip the other way to drive forward", "The engine, the land and the music",
-                              "The module's buttons drive and brake"
-                             };
+constexpr int TOGGLES = 5;
+const char *TOGGLE_NAMES[TOGGLES] = {"Tilt", "Flip", "Sound", "Pedals", "Room sensors"};
+const char *TOGGLE_WHAT[TOGGLES] = {"Steer and drive by tilting the board", "Tip the other way to drive forward", "The engine, the land and the music",
+                                    "The module's buttons drive and brake", "Dims in the dark, wakes as you come near"
+                                   };
+const char *TOGGLE_ALONE[TOGGLES] = {"", "", "", "With the Interaction module: its buttons drive", "With the Interaction module's sensors"};
+// Asleep: the title or the pause card left alone this long goes dark (no game drawn, the panel dim), until a touch, a
+// button or (the room sensors on) someone moving near the board wakes it.
+constexpr int64_t SLEEP_US = 180000000;
 // the drivers: each a name and a colour, and an expedition of their own
 const char *const DRIVER_NAMES[RB_DRIVERS] = {"Fox", "Hawk", "Bear", "Elk"};
 constexpr uint32_t DRIVER_COLOURS[RB_DRIVERS] = {RUST, 0x4F7FA8, MOSS, BRASS_D};
-enum TitleCard { TC_NONE, TC_DRIVERS, TC_SETTINGS };
+enum TitleCard { TC_NONE, TC_DRIVERS, TC_SETTINGS, TC_PHOTO };
+// The camera's cards (a driver's photo, the paint shop's scan): its view in a disc, the buttons under it, and the scan's
+// colour in a disc of its own (panel pixels).
+constexpr int CAM_CX = 240, CAM_CY = 218, CAM_R = 110, CAM_BTN_Y = 358, CAM_BTN_H = 44;
+constexpr int TURN_X = 56, TURN_W = 84, TAKE_X = 150, TAKE_W = 180, MIRROR_X = 340, MIRROR_W = 84, REMOVE_Y = 412;
+constexpr int SWATCH_CX = 96, SWATCH_CY = 380, SWATCH_R = 24, PAINT_X = 140, PAINT_W = 280;
+constexpr uint16_t CAM_BACK = 0x10A2;  // (the frame round the view: near black, warm)
 // the title's ribbon: what the game is, for a driver with no expedition yet; else a message board (their save's notes
 // on what is next, and a tip), a line every few seconds
 const char *const TAGLINE = "Four wild regions in a 4x4: crest the hills, find what's out there, winch on through.";
@@ -151,6 +163,23 @@ struct {
     char notes[RB_DRIVERS][3][64] = {};     // and what is next in it, for the ribbon (from the save's end)
     int notes_n[RB_DRIVERS] = {};
     int ribbon = 0;                         // the ribbon's line now (its turn: time on the title, in NOTE_US)
+    // the room: the last sign of someone there (a touch, a button, the module's motion sensor), asleep, the touch that
+    // woke it (not a tap), the panel's brightness (Glimdock's, as the light makes it now: eased, 5% steps)
+    int64_t active_at = 0;
+    bool asleep = false, swallow = false;
+    int bright_base = 80, bright_now = -1;
+    bool bright_moving = false, bright_asleep = false;
+    int64_t bright_at = 0;
+    float light = -1;                       // the room's light, eased over a few seconds (-1: not known)
+    // the camera: each driver's badge photo (PSRAM), whose the photo card takes, the newest picture and its number,
+    // the paint shop's scan card up (the game asked, Hud::scan) and the colour in its ring
+    uint16_t *photo[RB_DRIVERS] = {};
+    bool has_photo[RB_DRIVERS] = {};
+    int photo_driver = 0;
+    uint16_t *cam = nullptr;
+    uint32_t cam_seq = 0;
+    bool scanning = false;
+    uint32_t scan_rgb = 0;
 } S;
 
 // ---- the Interaction module's lights -------------------------------------------------------------
@@ -695,11 +724,41 @@ void set_volume(int v)
     }
 }
 
-// A driver's badge: a disc in their colour, their initial on it.
+// A disc of the layer cleared: the game's frame shows through it (the camera's view, the scan's colour).
+void cut_disc(rb_overlay_t *o, int cx, int cy, int r)
+{
+    for (int y = std::max(0, cy - r); y <= std::min(PH - 1, cy + r); ++y) {
+        const int dx = int(sqrtf(float(r * r - (y - cy) * (y - cy))));
+        const int x0 = std::max(0, cx - dx), x1 = std::min(PW - 1, cx + dx);
+        memset(o->alpha + size_t(y) * PW + x0, 0, size_t(x1 - x0 + 1));
+    }
+}
+
+// A picture (side x side, RGB565) on the layer, scaled into a disc of radius r.
+void picture_disc(rb_overlay_t *o, int cx, int cy, int r, const uint16_t *px, int side)
+{
+    const int d = 2 * r + 1;
+    for (int y = std::max(0, cy - r); y <= std::min(PH - 1, cy + r); ++y) {
+        const int dx = int(sqrtf(float(r * r - (y - cy) * (y - cy)) + 0.5f));
+        const int sy = (y - (cy - r)) * side / d;
+        for (int x = std::max(0, cx - dx); x <= std::min(PW - 1, cx + dx); ++x) {
+            const size_t i = size_t(y) * PW + x;
+            o->color[i] = px[sy * side + (x - (cx - r)) * side / d];
+            o->alpha[i] = 255;
+            o->blocks[y] |= uint16_t(1u << (x / RB_OVERLAY_BLOCK));
+        }
+    }
+}
+
+// A driver's badge: a disc in their colour, their initial on it; or their photo.
 void badge(rb_overlay_t *o, int cx, int cy, int r, int d)
 {
     rb_fill_circle(o, cx + 1, cy + 3, r, BLACK, 80);
     rb_fill_circle(o, cx, cy, r, CREAM2, 255);  // (a pale rim round it)
+    if (S.has_photo[d] && S.photo[d]) {
+        picture_disc(o, cx, cy, r - 2, S.photo[d], RB_PHOTO_SIDE);
+        return;
+    }
     rb_fill_circle(o, cx, cy, r - 2, DRIVER_COLOURS[d], 255);
     const char s[2] = {DRIVER_NAMES[d][0], 0};
     rb_text(o, RB_TEXT_20, cx - r, cy - rb_text_height(RB_TEXT_20) / 2, 2 * r, RB_ALIGN_CENTER, CREAM, 255, 0, 1, s);
@@ -775,9 +834,117 @@ void draw_title(rb_overlay_t *o)
             : "Left thumb steers, right thumb drives  \xC2\xB7  drag along the top to turn the view, tap it for the menu");
 }
 
+// The camera's view on its card: a hole in a brass ring (the frame shows it), or why there is none.
+void draw_camera_ring(rb_overlay_t *o)
+{
+    rb_fill_circle(o, CAM_CX, CAM_CY + 3, CAM_R + 6, PAPER_E, 255);
+    rb_fill_circle(o, CAM_CX, CAM_CY, CAM_R + 6, BRASS, 255);
+    cut_disc(o, CAM_CX, CAM_CY, CAM_R);
+    const rb_camera_state_t st = rb_camera_state();
+    const char *say = st == RB_CAMERA_NONE ? "No camera module: fit it in the left slot" : st == RB_CAMERA_FAILED ? "The camera didn't start"
+                      : st != RB_CAMERA_ON ? "Starting the camera..." : nullptr;
+    if (say) {
+        rb_text(o, RB_TEXT_16, CAM_CX - CAM_R + 24, CAM_CY - 22, 2 * CAM_R - 48, RB_ALIGN_CENTER, CREAM2, 255, 1, 3, say);
+    }
+}
+
+void cam_button(rb_overlay_t *o, int x, int w, const char *label, bool main, bool on)
+{
+    raised(o, x, CAM_BTN_Y, w, CAM_BTN_H + 4, CAM_BTN_H / 2, main ? RUST : PAPER_L, main ? RUST_D : PAPER_E, on ? 255 : 120, false);
+    rb_text(o, main ? RB_TEXT_20 : RB_TEXT_16, x, CAM_BTN_Y + (CAM_BTN_H - rb_text_height(main ? RB_TEXT_20 : RB_TEXT_16)) / 2, w, RB_ALIGN_CENTER,
+            main ? CREAM : INK, on ? 255 : 140, 0, 1, label);
+}
+
+// A driver's photo for their badge: the camera's view, Turn and Mirror to set it upright, Take; Remove for one taken.
+void draw_photo_card(rb_overlay_t *o)
+{
+    char title[32];
+    snprintf(title, sizeof(title), "%s's photo", DRIVER_NAMES[S.photo_driver]);
+    card(o, TC_X, TC_Y, TC_W, TC_H, title, games::ICON_CAMERA, TC_W - 80);
+    rb_text(o, RB_TEXT_16, TC_X + TC_W - 92, TC_Y + 7 + (HEAD_H - rb_text_height(RB_TEXT_16)) / 2, 70, RB_ALIGN_RIGHT, CREAM, 255, 0, 1, "Done");
+    draw_camera_ring(o);
+    const bool on = rb_camera_state() == RB_CAMERA_ON;
+    cam_button(o, TURN_X, TURN_W, "Turn", false, on);
+    cam_button(o, TAKE_X, TAKE_W, "Take", true, on);
+    cam_button(o, MIRROR_X, MIRROR_W, "Mirror", false, on);
+    if (S.has_photo[S.photo_driver]) {
+        rb_text(o, RB_TEXT_13, TC_X, REMOVE_Y, TC_W, RB_ALIGN_CENTER, RUST_D, 255, 0, 1, "Remove the photo");
+    }
+}
+
+// The paint shop's scan (over its card): the camera's view with a small ring in its middle, the colour in that ring
+// beside the button that paints the truck it.
+void draw_scan_card(rb_overlay_t *o)
+{
+    card(o, TC_X, TC_Y, TC_W, TC_H, "Scan a colour", games::ICON_CAMERA, TC_W - 80);
+    rb_text(o, RB_TEXT_16, TC_X + TC_W - 92, TC_Y + 7 + (HEAD_H - rb_text_height(RB_TEXT_16)) / 2, 70, RB_ALIGN_RIGHT, CREAM, 255, 0, 1, "Cancel");
+    draw_camera_ring(o);
+    const bool on = rb_camera_state() == RB_CAMERA_ON;
+    if (on) {
+        rb_fill_circle(o, CAM_CX, CAM_CY, 16, PAPER_L, 235);
+        cut_disc(o, CAM_CX, CAM_CY, 12);
+    }
+    rb_text(o, RB_TEXT_13, TC_X + 20, CAM_CY + CAM_R + 12, TC_W - 40, RB_ALIGN_CENTER, INK2, 255, 0, 1, "Hold a colour up to the camera, in the small ring");
+    rb_fill_circle(o, SWATCH_CX, SWATCH_CY + 2, SWATCH_R + 5, PAPER_E, 255);
+    rb_fill_circle(o, SWATCH_CX, SWATCH_CY, SWATCH_R + 5, PAPER_D, 255);
+    cut_disc(o, SWATCH_CX, SWATCH_CY, SWATCH_R);
+    cam_button(o, PAINT_X, PAINT_W, "Paint it this colour", true, on);
+}
+
+// The game's frame under a camera card: dark, the camera's view in its disc, the scan's colour (the middle of the
+// view, averaged) in its own.
+void draw_camera_frame(uint16_t *frame)
+{
+    for (int i = 0; i < RB_FRAME_W * RB_FRAME_H; ++i) {
+        frame[i] = CAM_BACK;
+    }
+    if (!S.cam || rb_camera_state() != RB_CAMERA_ON) {
+        S.cam_seq = 0;
+        return;
+    }
+    rb_camera_picture(S.cam, &S.cam_seq);
+    if (!S.cam_seq) {
+        return;
+    }
+    constexpr int SIDE = RB_CAMERA_SIDE;
+    const int fcx = CAM_CX / 2, fcy = CAM_CY / 2, r = CAM_R / 2 + 1;
+    for (int y = -r; y <= r; ++y) {
+        const int dx = int(sqrtf(float(r * r - y * y)));
+        const int sy = std::clamp(y + SIDE / 2, 0, SIDE - 1);
+        for (int x = -dx; x <= dx; ++x) {
+            frame[(fcy + y) * RB_FRAME_W + fcx + x] = S.cam[sy * SIDE + std::clamp(x + SIDE / 2, 0, SIDE - 1)];
+        }
+    }
+    if (!S.scanning) {
+        return;
+    }
+    int sum[3] = {};
+    constexpr int A = 6;  // (the ring's middle: 12 x 12 of the picture)
+    for (int y = -A; y < A; ++y) {
+        for (int x = -A; x < A; ++x) {
+            const uint16_t c = S.cam[(SIDE / 2 + y) * SIDE + SIDE / 2 + x];
+            sum[0] += (c >> 11) << 3 | (c >> 13), sum[1] += ((c >> 5) & 63) << 2 | ((c >> 9) & 3), sum[2] += (c & 31) << 3 | ((c >> 2) & 7);
+        }
+    }
+    constexpr int N = 4 * A * A;
+    S.scan_rgb = uint32_t(sum[0] / N) << 16 | uint32_t(sum[1] / N) << 8 | uint32_t(sum[2] / N);
+    const uint16_t c = uint16_t(((S.scan_rgb >> 8) & 0xF800) | ((S.scan_rgb >> 5) & 0x07E0) | ((S.scan_rgb >> 3) & 0x1F));
+    const int scx = SWATCH_CX / 2, scy = SWATCH_CY / 2, sr = SWATCH_R / 2 + 1;
+    for (int y = -sr; y <= sr; ++y) {
+        const int dx = int(sqrtf(float(sr * sr - y * y)));
+        for (int x = -dx; x <= dx; ++x) {
+            frame[(scy + y) * RB_FRAME_W + scx + x] = c;
+        }
+    }
+}
+
 // Over the title: the drivers, a row each (a tap: that one drives), or the settings (a switch a row, the volume).
 void draw_title_card(rb_overlay_t *o)
 {
+    if (S.title_card == TC_PHOTO) {
+        draw_photo_card(o);
+        return;
+    }
     rb_fill_fade(o, 0, PH, 150, 150);
     card(o, TC_X, TC_Y, TC_W, TC_H, S.title_card == TC_DRIVERS ? "Drivers" : "Settings", S.title_card == TC_DRIVERS ? games::ICON_TRUCK : games::ICON_COG, TC_W - 80);
     rb_text(o, RB_TEXT_16, TC_X + TC_W - 92, TC_Y + 7 + (HEAD_H - rb_text_height(RB_TEXT_16)) / 2, 70, RB_ALIGN_RIGHT, CREAM, 255, 0, 1, "Done");
@@ -792,23 +959,31 @@ void draw_title_card(rb_overlay_t *o)
             badge(o, TC_X + 16 + 30, y + (TC_DRV_H - 4) / 2, 18, d);
             char how[40];
             done_words(how, sizeof(how), d);
+            const bool cam = rb_camera_fitted() || S.has_photo[d];  // (a photo for the badge: the camera's button)
             rb_text(o, RB_TEXT_16, TC_X + 16 + 60, y + 6, TC_W - 32 - 150, RB_ALIGN_LEFT, INK, 255, 0, 1, DRIVER_NAMES[d]);
-            rb_text(o, RB_TEXT_13, TC_X + 16 + 60, y + 27, TC_W - 32 - 70, RB_ALIGN_LEFT, INK2, 255, 0, 1, how);
+            rb_text(o, RB_TEXT_13, TC_X + 16 + 60, y + 27, TC_W - 32 - (cam ? 120 : 70), RB_ALIGN_LEFT, INK2, 255, 0, 1, how);
             if (on) {
-                rb_text(o, RB_TEXT_13, TC_X + TC_W - 110, y + 6, 80, RB_ALIGN_RIGHT, MOSS_D, 255, 0, 1, "driving");
+                rb_text(o, RB_TEXT_13, TC_X + TC_W - (cam ? 150 : 110), y + 6, 80, RB_ALIGN_RIGHT, MOSS_D, 255, 0, 1, "driving");
+            }
+            if (cam) {
+                const int cx = TC_X + TC_W - 46, cy = y + (TC_DRV_H - 4) / 2;
+                rb_fill_circle(o, cx, cy + 2, 19, PAPER_E, 255);
+                rb_fill_circle(o, cx, cy, 19, PAPER_D, 255);
+                icon(o, games::ICON_CAMERA, cx - 12, cy - 12, INK, INK3, 255);
             }
         }
+        rb_text(o, RB_TEXT_13, TC_X + 30, TC_ROW0 + RB_DRIVERS * (TC_DRV_H + 6) + 12, TC_W - 60, RB_ALIGN_CENTER, INK2, 255, 1, 2,
+                rb_camera_fitted() ? "Tap a driver to drive. The camera takes a photo for their badge." : "Tap a driver to drive: each has an expedition of their own.");
         return;
     }
-    const bool v[4] = {S.prefs.tilt, S.prefs.flip, S.prefs.sound, S.prefs.pedals};
-    for (int i = 0; i < 4; ++i) {
+    const bool v[TOGGLES] = {S.prefs.tilt, S.prefs.flip, S.prefs.sound, S.prefs.pedals, S.prefs.room};
+    for (int i = 0; i < TOGGLES; ++i) {
         const int y = TC_ROW0 + i * TC_ROW_H;
-        const bool dim = i == 3 && !S.module;  // (Pedals: dim without the module)
-        rb_text(o, RB_TEXT_16, TC_X + 24, y + 2, 120, RB_ALIGN_LEFT, INK, dim ? 140 : 255, 0, 1, TOGGLE_NAMES[i]);
-        rb_text(o, RB_TEXT_13, TC_X + 24, y + 22, TC_W - 110, RB_ALIGN_LEFT, INK2, dim ? 140 : 255, 0, 1,
-                dim ? "With the Interaction module: its buttons drive" : TOGGLE_WHAT[i]);
+        const bool dim = i >= 3 && !S.module;  // (Pedals and the room sensors: dim without the module)
+        rb_text(o, RB_TEXT_16, TC_X + 24, y + 2, 200, RB_ALIGN_LEFT, INK, dim ? 140 : 255, 0, 1, TOGGLE_NAMES[i]);
+        rb_text(o, RB_TEXT_13, TC_X + 24, y + 22, TC_W - 110, RB_ALIGN_LEFT, INK2, dim ? 140 : 255, 0, 1, dim ? TOGGLE_ALONE[i] : TOGGLE_WHAT[i]);
         draw_switch(o, TC_X + TC_W - 72, y + 4, v[i], dim);
-        if (i < 3) {
+        if (i < TOGGLES - 1) {
             rb_fill_round(o, TC_X + 20, y + TC_ROW_H - 4, TC_W - 40, 1, 0, PAPER_E, 255);
         }
     }
@@ -837,6 +1012,17 @@ void draw_ready(rb_overlay_t *o)
     note(o, 262, 360, S.prefs.tilt ? "Hold the board as you'll play" : "Get ready", 245);
 }
 
+// Asleep: the emblem, small and dim on black, and how to wake it.
+void draw_sleep(rb_overlay_t *o)
+{
+    rb_fill_circle(o, PW / 2, 208, 34, LEATHER_D, 150);
+    rb_bitmap_pal(o, PW / 2 - 32, 208 - 32, 2, rb_icons::LOGO, rb_icons::LOGO_SIZE, rb_icons::LOGO_KEYS, rb_icons::LOGO_COLOURS, 150);
+    int light = -1;
+    int64_t moved = 0;
+    const bool near = S.prefs.room && rb_input_room(&light, &moved);
+    rb_text(o, RB_TEXT_13, 60, 262, PW - 120, RB_ALIGN_CENTER, INK3, 200, 1, 2, near ? "Asleep: touch it, or come near" : "Asleep: touch to wake");
+}
+
 int menu_choice(int x, int y);
 
 // A tap on a card counts unless its finger went down as the card changed (a bounce), or it is the same spot as the
@@ -854,7 +1040,7 @@ bool update_hud(int64_t now)
 {
     const games::Hud &h = S.hud;
     const games::Menu &m = S.menu;
-    S.ribbon = S.mode == Mode::Title ? int(now / NOTE_US) : S.ribbon;  // (the title's ribbon: its next line in turn)
+    S.ribbon = S.mode == Mode::Title && !S.asleep ? int(now / NOTE_US) : S.ribbon;  // (the title's ribbon: its next line in turn)
     if (h.toast_seq != S.toast_seq) {
         S.toast_seq = h.toast_seq;
         S.toast_until = now + 2000000 + 35000 * int64_t(strlen(h.toast));  // (as long as it takes to read, as the game times it)
@@ -880,25 +1066,34 @@ bool update_hud(int64_t now)
         marks = marks * 31 + uint32_t(h.map_mark[i].x) * 7 + uint32_t(h.map_mark[i].y) + h.map_mark[i].tone + uint32_t(h.map_mark[i].name[0]);
     }
     marks = marks * 31 + uint32_t(h.map_truck_x) * 3 + uint32_t(h.map_truck_y) + uint32_t(int(h.map_truck_yaw * 20));
+    // (the camera's cards: its state, whose photo, which are taken, how it is turned)
+    const int cam = int(rb_camera_state()) + rb_camera_fitted() * 8 + S.scanning * 16 + S.photo_driver * 32 + S.has_photo[0] * 128 + S.has_photo[1] * 256 +
+                    S.has_photo[2] * 512 + S.has_photo[3] * 1024 + S.prefs.camera * 2048;
     char key[512];  // everything shown, as text: redraw only when it differs
-    snprintf(key, sizeof(key), "%u|%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s|%d", unsigned(marks), int(S.mode), h.score,
+    snprintf(key, sizeof(key), "%u|%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s|%d|%d", unsigned(marks), int(S.mode), h.score,
              int(h.meter * 60), int(h.meter2 * 60), h.meter_color != 0xFF6A3A, h.line, int(h.toast[0] && now < S.toast_until), h.toast,
              h.button[0].on, h.button[1].on, h.button[2].on, h.button[3].on, h.button[0].label, h.button[1].label, h.button[2].label,
              h.button[3].label, unsigned(m.seq), int(m.open),
-             unsigned(S.title_card * 100000 + S.prefs.driver * 10000 + (S.store_len[S.prefs.driver] > 0) * 5000 + S.done[S.prefs.driver] + 1), S.prefs.tilt, S.prefs.flip, S.prefs.sound * 1000 + S.prefs.volume + S.prefs.pedals * 100000 + S.module * 1000000,
+             unsigned(S.title_card * 100000 + S.prefs.driver * 10000 + (S.store_len[S.prefs.driver] > 0) * 5000 + S.done[S.prefs.driver] + 1), S.prefs.tilt, S.prefs.flip, S.prefs.sound * 1000 + S.prefs.volume + S.prefs.pedals * 100000 + S.module * 1000000 + S.prefs.room * 10000000 + S.asleep * 20000000,
              unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000,
              int(h.cinematic * 10) + int(h.cargo * 50) * 10000000 + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000 + int(h.night * 4) * 100000 +
              int(h.quiet) * 1000000, h.title,
-             h.subtitle, S.ribbon);  // (a bare view: its fade in steps, its words; what is pressed in)
+             h.subtitle, S.ribbon, cam);  // (a bare view: its fade in steps, its words; what is pressed in)
     if (!strcmp(key, S.drawn)) {
         return false;
     }
     strcpy(S.drawn, key);
     rb_overlay_clear();
     rb_overlay_t *o = rb_overlay_back();
+    if (S.asleep) {
+        draw_sleep(o);
+        return true;
+    }
     switch (S.mode) {
     case Mode::Title:
-        draw_title(o);
+        if (S.title_card != TC_PHOTO) {  // (the photo card: over the camera's frame, not the title)
+            draw_title(o);
+        }
         if (S.title_card != TC_NONE) {
             draw_title_card(o);
         }
@@ -908,7 +1103,9 @@ bool update_hud(int64_t now)
         draw_ready(o);
         break;
     case Mode::Play:
-        if (m.open) {
+        if (S.scanning) {
+            draw_scan_card(o);
+        } else if (m.open) {
             draw_menu(o, m, h.toast[0] && now < S.toast_until && h.toast_seq != S.card_seq ? h.toast : nullptr);
         } else {
             draw_play_hud(o, h, now);
@@ -1107,16 +1304,89 @@ void keep_save()
     }
 }
 
+// How the camera's view is turned: the player's, else as its sensor sits.
+uint8_t cam_orient()
+{
+    return S.prefs.camera == 0xFF ? rb_camera_upright() : S.prefs.camera;
+}
+
+// A photo for a driver's badge: the middle of the camera's view, each 3 x 3 of its pixels made one.
+void take_photo(int d)
+{
+    if (!S.photo[d] || !S.cam || !S.cam_seq) {
+        return;
+    }
+    constexpr int K = RB_CAMERA_SIDE / RB_PHOTO_SIDE;
+    for (int y = 0; y < RB_PHOTO_SIDE; ++y) {
+        for (int x = 0; x < RB_PHOTO_SIDE; ++x) {
+            int r = 0, g = 0, b = 0;
+            for (int j = 0; j < K; ++j) {
+                for (int i = 0; i < K; ++i) {
+                    const uint16_t c = S.cam[(y * K + j) * RB_CAMERA_SIDE + x * K + i];
+                    r += c >> 11, g += (c >> 5) & 63, b += c & 31;
+                }
+            }
+            S.photo[d][y * RB_PHOTO_SIDE + x] = uint16_t((r / (K * K)) << 11 | (g / (K * K)) << 5 | (b / (K * K)));
+        }
+    }
+    S.has_photo[d] = true;
+    if (S.cfg.want_photo) {
+        S.cfg.want_photo(d, S.photo[d]);
+    }
+}
+
+// A tap on the photo card: Turn, Take, Mirror, Remove.
+void photo_tap(int tx, int ty)
+{
+    const int d = S.photo_driver;
+    const bool on = rb_camera_state() == RB_CAMERA_ON;
+    const bool row = ty >= CAM_BTN_Y - 8 && ty <= CAM_BTN_Y + CAM_BTN_H + 10;
+    const uint8_t o = cam_orient();
+    if (on && row && in_box(tx, ty, TURN_X - 6, CAM_BTN_Y - 8, TURN_W + 10, CAM_BTN_H + 18)) {
+        S.prefs.camera = uint8_t((o & ~RB_CAMERA_TURN) | ((o + 1) & RB_CAMERA_TURN));
+    } else if (on && row && in_box(tx, ty, MIRROR_X - 4, CAM_BTN_Y - 8, MIRROR_W + 10, CAM_BTN_H + 18)) {
+        S.prefs.camera = uint8_t(o ^ RB_CAMERA_MIRROR_X);
+    } else if (on && row && in_box(tx, ty, TAKE_X - 4, CAM_BTN_Y - 8, TAKE_W + 8, CAM_BTN_H + 18)) {
+        take_photo(d);
+        if (S.prefs.sound) {
+            rb_audio_effect(RB_SOUND_PICKUP);
+        }
+        S.title_card = TC_DRIVERS;  // (back to the drivers: the badge with it)
+        return;
+    } else if (S.has_photo[d] && in_box(tx, ty, TC_X + 90, REMOVE_Y - 8, TC_W - 180, 30)) {
+        S.has_photo[d] = false;
+        if (S.cfg.want_photo) {
+            S.cfg.want_photo(d, nullptr);
+        }
+        return;
+    } else {
+        return;
+    }
+    rb_camera_orient(cam_orient());
+    if (S.cfg.want_prefs) {
+        S.cfg.want_prefs(&S.prefs);
+    }
+}
+
 void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
 {
     if (S.title_card != TC_NONE) {
         if (!in_box(tx, ty, TC_X, TC_Y, TC_W, TC_H) || ty < TC_Y + 7 + HEAD_H) {  // (off the card, or its band: Done)
-            S.title_card = TC_NONE;
+            S.title_card = S.title_card == TC_PHOTO ? TC_DRIVERS : TC_NONE;
+            return;
+        }
+        if (S.title_card == TC_PHOTO) {
+            photo_tap(tx, ty);
             return;
         }
         if (S.title_card == TC_DRIVERS) {
             for (int d = 0; d < RB_DRIVERS; ++d) {
-                if (in_box(tx, ty, TC_X + 10, TC_ROW0 + d * (TC_DRV_H + 6) - 3, TC_W - 20, TC_DRV_H + 6)) {
+                const int y = TC_ROW0 + d * (TC_DRV_H + 6);
+                if ((rb_camera_fitted() || S.has_photo[d]) && in_box(tx, ty, TC_X + TC_W - 80, y - 3, 70, TC_DRV_H + 6)) {
+                    S.photo_driver = d, S.title_card = TC_PHOTO;  // (the camera's button: their photo)
+                    return;
+                }
+                if (in_box(tx, ty, TC_X + 10, y - 3, TC_W - 20, TC_DRV_H + 6)) {
                     S.prefs.driver = uint8_t(d);  // (their expedition: Play goes on with it)
                     S.title_card = TC_NONE;
                     if (S.cfg.want_prefs) {
@@ -1130,9 +1400,9 @@ void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
             return;
         }
         set_volume(volume_tap(tx, ty, VOL_TITLE_Y));
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < TOGGLES; ++i) {
             if (in_box(tx, ty, TC_X + 10, TC_ROW0 + i * TC_ROW_H - 4, TC_W - 20, TC_ROW_H)) {
-                bool *v[4] = {&S.prefs.tilt, &S.prefs.flip, &S.prefs.sound, &S.prefs.pedals};
+                bool *v[TOGGLES] = {&S.prefs.tilt, &S.prefs.flip, &S.prefs.sound, &S.prefs.pedals, &S.prefs.room};
                 *v[i] = !*v[i];
                 if (S.cfg.want_prefs) {
                     S.cfg.want_prefs(&S.prefs);
@@ -1150,11 +1420,75 @@ void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
     }
 }
 
+// The room: someone there keeps it awake (a touch, a button, the module's motion sensor; driving, always), and the
+// title or the pause card left alone goes to sleep; the panel's brightness follows the room's light.
+void update_room(int64_t now, float dt, bool touched)
+{
+    int light = -1;
+    int64_t moved = 0;
+    const bool sensors = S.prefs.room && rb_input_room(&light, &moved);
+    if (touched || S.mode == Mode::Play || S.mode == Mode::Ready) {
+        S.active_at = now;
+    }
+    const bool someone = sensors && moved > S.active_at;
+    if (someone) {
+        S.active_at = moved;
+    }
+    if (S.asleep && (touched || someone)) {
+        S.asleep = false, S.still_frames = 0;  // (the scene drawn again: the title's goes on, the paused one is shown)
+        S.swallow = touched;                   // (the touch that woke it is not a tap on what comes up)
+        ESP_LOGI(TAG, "awake (%s)", touched ? "a touch" : "someone near");
+    } else if (!S.asleep && (S.mode == Mode::Title || S.mode == Mode::Paused) && now - S.active_at > SLEEP_US) {
+        S.asleep = true, S.still_frames = 0;
+        ESP_LOGI(TAG, "asleep");
+    }
+    if (sensors && light >= 0) {  // (eased: a hand or a shadow passing doesn't flicker the panel)
+        S.light = S.light < 0 ? float(light) : S.light + (float(light) - S.light) * std::min(1.f, dt * 0.4f);
+    } else {
+        S.light = -1;
+    }
+}
+
+// The panel's brightness: Glimdock's, dimmer in a dim room (the room sensors on), low asleep. A change comes in
+// steps of a few percent (a sleep or a wake at once), and only once it is worth one (no hunting round a level).
+void update_brightness(int64_t now)
+{
+    int target = S.bright_base;
+    if (S.light >= 0) {
+        // (by the light's octaves: dark 35% of Glimdock's brightness, a dim lamp about two thirds, a lit room near all
+        // of it, daylight all)
+        const float k = log2f(1 + S.light) / 6;  // (64 counts and up: 1)
+        target = int(lroundf(float(S.bright_base) * std::clamp(0.35f + 0.65f * k, 0.35f, 1.f)));
+    }
+    if (S.asleep) {
+        target = std::max(3, target / 5);
+    }
+    if (S.bright_now < 0 || S.asleep != S.bright_asleep) {  // (the first, a sleep, a wake: at once)
+        S.bright_now = target, S.bright_asleep = S.asleep, S.bright_moving = false, S.bright_at = now;
+        rb_display_brightness(target);
+        return;
+    }
+    if (target == S.bright_now) {
+        S.bright_moving = false;
+        return;
+    }
+    if (!S.bright_moving && abs(target - S.bright_now) < 5) {
+        return;
+    }
+    if (now - S.bright_at < 300000) {
+        return;
+    }
+    S.bright_moving = true, S.bright_at = now;
+    S.bright_now += std::clamp(target - S.bright_now, -5, 5);
+    rb_display_brightness(S.bright_now);
+}
+
 void game_task(void *)
 {
     S.game = games::make_ridgeback();
     start_title();
     int64_t last = esp_timer_get_time(), log_at = last + 10000000;
+    S.active_at = last;
     int frames = 0;
     char prof[320];
     for (;;) {
@@ -1175,8 +1509,19 @@ void game_task(void *)
         rb_pad_t pad;
         rb_pad_read(&pad);
         S.pad_on = pad.connected;
-        const uint32_t pressed = pad.connected ? pad.buttons & ~S.pad_prev : 0;
+        uint32_t pressed = pad.connected ? pad.buttons & ~S.pad_prev : 0;
         S.pad_prev = pad.connected ? pad.buttons : 0;
+        bool left = false, right = false;
+        S.module = rb_input_buttons(&left, &right);
+        // someone there: a finger, a button, a stick; asleep, it wakes (and that touch or button does nothing more)
+        const bool sticks = pad.connected && (fabsf(pad.lx) > 0.3f || fabsf(pad.ly) > 0.3f || fabsf(pad.rx) > 0.3f || fabsf(pad.ry) > 0.3f ||
+                                              pad.lt > 0.3f || pad.rt > 0.3f);
+        const bool was_asleep = S.asleep;
+        update_room(now, dt, touch.n > 0 || pressed || sticks || left || right);
+        if (was_asleep || S.swallow) {
+            in = games::Input{}, pressed = 0, title_tap = -1, pause_tap = false;
+            S.swallow = S.swallow && touch.n > 0;  // (until that finger lifts)
+        }
         if (pad.connected) {
             auto dz = [](float v) {
                 return fabsf(v) < 0.12f ? 0.f : (v - (v > 0 ? 0.12f : -0.12f)) / 0.88f;
@@ -1225,8 +1570,6 @@ void game_task(void *)
                 start_title();
             }
         }
-        bool left = false, right = false;
-        S.module = rb_input_buttons(&left, &right);
         if (S.module) {  // the Interaction module: pedals (the game asks for them)
             in.module = true, in.module_left = left, in.module_right = right;
             in.left = in.left || left, in.right = in.right || right;
@@ -1237,7 +1580,9 @@ void game_task(void *)
         const bool tapped = in.tap_x >= 0 || title_tap >= 0;
         switch (S.mode) {
         case Mode::Title:
-            S.game->step(dt, games::Input{});
+            if (!S.asleep && S.title_card != TC_PHOTO) {  // (asleep, or the camera's card up: the land stands still, not drawn)
+                S.game->step(dt, games::Input{});
+            }
             if (title_tap >= 0) {
                 on_title_tap(tx, ty);
             }
@@ -1252,6 +1597,21 @@ void game_task(void *)
             if (pause_tap && !S.menu.open) {
                 S.mode = Mode::Paused;
                 keep_save();
+                break;
+            }
+            if (S.scanning) {  // the scan's card takes the taps (and a controller's B1, B2): the colour, or put away
+                in = games::Input{};
+                const bool counts = tapped && card_tap_counts(S.tap_t0, tx, ty);
+                const bool cancel = (counts && (!in_box(tx, ty, TC_X, TC_Y, TC_W, TC_H) || ty < TC_Y + 7 + HEAD_H)) || (pressed & (RB_PAD_B2 | RB_PAD_START));
+                const bool paint = rb_camera_state() == RB_CAMERA_ON && S.cam_seq &&
+                                   ((counts && in_box(tx, ty, PAINT_X - 6, CAM_BTN_Y - 8, PAINT_W + 12, CAM_BTN_H + 18)) || (pressed & RB_PAD_B1));
+                if (paint || cancel) {
+                    S.game->scanned(paint ? int32_t(S.scan_rgb) : -1);
+                    S.last_tap_x = tx, S.last_tap_y = ty;
+                    rb_input_haptic_play(RB_HAPTIC_TAP);
+                }
+                in.camera = true;
+                S.game->step(dt, in);
                 break;
             }
             if (S.menu.open) {  // the card takes the taps (and a controller's d-pad and buttons)
@@ -1292,6 +1652,7 @@ void game_task(void *)
             if (int op, arg; rb_input_dev(&op, &arg)) {
                 ESP_LOGI(TAG, "debug %d %d: %s", op, arg, S.game->debug(op, arg) ? "done" : "not known");
             }
+            in.camera = rb_camera_fitted();  // (the paint shop can scan a colour)
             S.game->step(dt, in);
             if (in.button >= 0 || in.choice != -1) {  // a switch or a card's row: a tick under the finger
                 rb_input_haptic_play(RB_HAPTIC_TAP);
@@ -1310,8 +1671,17 @@ void game_task(void *)
             break;
         }
         // Paused, the scene stands still: drawn twice (both frames), then left as it is, so a board left paused runs cool.
-        S.still_frames = S.mode == Mode::Paused ? S.still_frames + 1 : 0;
-        if (S.still_frames <= 2) {
+        // Asleep, both frames go black.
+        // A camera's card: the frame is its view (the scene behind it isn't drawn).
+        S.still_frames = S.mode == Mode::Paused || S.asleep ? S.still_frames + 1 : 0;
+        const bool camera_card = S.scanning || (S.mode == Mode::Title && S.title_card == TC_PHOTO);
+        if (S.asleep) {
+            if (S.still_frames <= 2) {
+                memset(rb_display_back(), 0, size_t(RB_FRAME_W) * RB_FRAME_H * sizeof(uint16_t));
+            }
+        } else if (camera_card) {
+            draw_camera_frame(rb_display_back());
+        } else if (S.still_frames <= 2) {
             S.game->render(rb_display_back());
         }
         S.game->hud(&S.hud);
@@ -1320,6 +1690,16 @@ void game_task(void *)
         if (S.menu.open && S.menu.seq != S.card_seen) {
             S.card_seen = S.menu.seq, S.card_at = now;
         }
+        // the camera: open while one of its cards is up (the game asks for the scan's; the title's is the photo's)
+        const bool scan = S.mode == Mode::Play && S.hud.scan;
+        if (scan != S.scanning) {
+            S.scanning = scan, S.card_at = now, S.cam_seq = 0;  // (the tap that asked is not a tap on it)
+        }
+        const bool camera_wanted = !S.asleep && (S.scanning || (S.mode == Mode::Title && S.title_card == TC_PHOTO));
+        if (camera_wanted) {
+            rb_camera_orient(cam_orient());
+        }
+        rb_camera_open(camera_wanted);
         const uint32_t ev = S.game->take_events();
         if (S.prefs.sound && S.mode == Mode::Play) {  // two sounds a frame (the mixer's two voices), the weightiest first
             static const struct {
@@ -1345,7 +1725,9 @@ void game_task(void *)
         update_lights(S.hud, ev, dt, now);
         update_haptics(S.hud, ev, now);
         // (paused, counting back in, under a card or the map: it all goes on, softer)
-        if (S.prefs.sound && (S.mode == Mode::Play || S.mode == Mode::Paused || S.mode == Mode::Ready)) {
+        if (S.asleep) {
+            // (asleep: quiet; what was playing fades out)
+        } else if (S.prefs.sound && (S.mode == Mode::Play || S.mode == Mode::Paused || S.mode == Mode::Ready)) {
             const bool aside = S.menu.open || S.hud.map || S.mode != Mode::Play;
             if (S.hud.engine >= 0) {  // (under a card, the map or paused: the engine settles to an idle, never cut or jumped)
                 const float k = std::min(1.f, dt * (aside ? 4.f : 25.f));
@@ -1381,11 +1763,17 @@ void game_task(void *)
                 }
             }
         }
-        if (update_hud(now)) {
+        const bool drew = update_hud(now);
+        if (drew) {
             rb_overlay_swap();
         }
-        rb_display_present();
-        if (S.still_frames > 2) {
+        update_brightness(now);  // (before the frame goes: the panel's link is free then)
+        if (!S.asleep || S.still_frames <= 2 || drew) {
+            rb_display_present();
+        }
+        if (S.asleep) {
+            vTaskDelay(pdMS_TO_TICKS(100));  // (asleep: ten looks a second for a touch or someone near)
+        } else if (S.still_frames > 2) {
             vTaskDelay(pdMS_TO_TICKS(30));  // (still quick to a tap)
         }
         ++frames;
@@ -1396,7 +1784,8 @@ void game_task(void *)
             if (!S.tsens || temperature_sensor_get_celsius(S.tsens, &chip_c) != ESP_OK) {
                 chip_c = 0;
             }
-            ESP_LOGI(TAG, "game: %.1f fps, chip %.0f C, touch skips %u; %s", frames / 10.0, chip_c, unsigned(rb_input_skipped()), prof);
+            ESP_LOGI(TAG, "game: %.1f fps%s, chip %.0f C, light %d, panel %d%%, touch skips %u; %s", frames / 10.0, S.asleep ? " (asleep)" : "", chip_c,
+                     int(lroundf(S.light)), S.bright_now, unsigned(rb_input_skipped()), prof);
             frames = 0, log_at = now + 10000000;
         }
     }
@@ -1408,7 +1797,13 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
     S.cfg = *config;
     S.prefs = config->prefs;
     S.prefs.driver = std::min<uint8_t>(S.prefs.driver, RB_DRIVERS - 1);
+    S.cam = static_cast<uint16_t *>(heap_caps_malloc(size_t(RB_CAMERA_SIDE) * RB_CAMERA_SIDE * 2, MALLOC_CAP_SPIRAM));
     for (int d = 0; d < RB_DRIVERS; ++d) {  // each driver's expedition, copied: the game saves into it as it goes
+        S.photo[d] = static_cast<uint16_t *>(heap_caps_malloc(RB_PHOTO_BYTES, MALLOC_CAP_SPIRAM));  // (and their photo)
+        S.has_photo[d] = S.photo[d] && config->photo[d];
+        if (S.has_photo[d]) {
+            memcpy(S.photo[d], config->photo[d], RB_PHOTO_BYTES);
+        }
         S.store[d] = static_cast<uint8_t *>(heap_caps_malloc(RB_SAVE_CAP, MALLOC_CAP_SPIRAM));
         const int n = config->save[d] && S.store[d] ? std::min(config->save_len[d], int(RB_SAVE_CAP)) : 0;
         if (n > 0) {
@@ -1417,11 +1812,14 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
         S.store_len[d] = n;
         learn(d);
     }
-    nvs_handle_t h;  // the panel's corner radius, as Glimdock keeps it
+    nvs_handle_t h;  // the panel's corner radius and brightness, as Glimdock keeps them
     if (nvs_open("mshell", NVS_READONLY, &h) == ESP_OK) {
-        uint8_t r = uint8_t(corner_r);
+        uint8_t r = uint8_t(corner_r), b = uint8_t(S.bright_base);
         if (nvs_get_u8(h, "radius", &r) == ESP_OK) {
             corner_r = std::min<int>(r, 160);
+        }
+        if (nvs_get_u8(h, "bright", &b) == ESP_OK) {
+            S.bright_base = std::clamp<int>(b, 5, 100);
         }
         nvs_close(h);
     }

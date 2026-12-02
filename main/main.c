@@ -16,6 +16,7 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "rb_audio.h"
+#include "rb_camera.h"
 #include "rb_display.h"
 #include "rb_input.h"
 #include "rb_net.h"
@@ -31,9 +32,12 @@ static const char *TAG = "ridgeback";
 #define BEST_KEY "best9"
 #define VOLUME_KEY "rb_volume"  // (the game's own: Glimdock's stays its own)
 #define DRIVER_KEY "rb_driver"
+#define ROOM_KEY "rb_room"
+#define CAMERA_KEY "rb_cam"
+static const char *const PHOTO_KEYS[RB_DRIVERS] = {"rb_photo1", "rb_photo2", "rb_photo3", "rb_photo4"};
 static const char *const SAVE_KEYS[RB_DRIVERS] = {"save9", "rb_save2", "rb_save3", "rb_save4"};
 enum { SAVE_CAP = RB_SAVE_CAP };
-enum { ASK_HEALTHY = 1 << 0, ASK_BACK = 1 << 1, ASK_SAVE = 1 << 2, ASK_PREFS = 1 << 3 };
+enum { ASK_HEALTHY = 1 << 0, ASK_BACK = 1 << 1, ASK_SAVE = 1 << 2, ASK_PREFS = 1 << 3, ASK_PHOTO = 1 << 4 };
 
 static struct {
     TaskHandle_t main_task;
@@ -43,11 +47,16 @@ static struct {
     uint8_t *loaded[RB_DRIVERS];  // the blobs read at start
     int loaded_len[RB_DRIVERS];
     rb_prefs_t prefs;     // the settings to write next
+    uint16_t *photo[RB_DRIVERS];  // the badge photos read at start (PSRAM), and the one to write next (or remove)
+    bool has_photo[RB_DRIVERS];
+    uint16_t *photo_new;
+    int photo_driver;
+    bool photo_gone;
 } M = {.lock = portMUX_INITIALIZER_UNLOCKED};
 
 static void load_saved(rb_prefs_t *prefs)
 {
-    prefs->tilt = true, prefs->flip = false, prefs->sound = true, prefs->pedals = true, prefs->driver = 0, prefs->best = 0;  // (the volume: set before)
+    prefs->tilt = true, prefs->flip = false, prefs->sound = true, prefs->pedals = true, prefs->room = true, prefs->camera = 0xFF, prefs->driver = 0, prefs->best = 0;  // (the volume: set before)
     nvs_handle_t h;
     if (nvs_open(GAMES_NS, NVS_READONLY, &h) != ESP_OK) {
         return;
@@ -65,6 +74,12 @@ static void load_saved(rb_prefs_t *prefs)
     if (nvs_get_u8(h, "rb_pedals", &v) == ESP_OK) {  // (the game's own: the namespace is shared with Glimdock's games)
         prefs->pedals = v;
     }
+    if (nvs_get_u8(h, ROOM_KEY, &v) == ESP_OK) {
+        prefs->room = v;
+    }
+    if (nvs_get_u8(h, CAMERA_KEY, &v) == ESP_OK) {
+        prefs->camera = v;
+    }
     if (nvs_get_u8(h, VOLUME_KEY, &v) == ESP_OK) {
         prefs->volume = v > 100 ? 100 : v;
     }
@@ -80,6 +95,8 @@ static void load_saved(rb_prefs_t *prefs)
         if (M.loaded[d] && nvs_get_blob(h, SAVE_KEYS[d], M.loaded[d], &len) == ESP_OK) {
             M.loaded_len[d] = (int)len;
         }
+        len = RB_PHOTO_BYTES;
+        M.has_photo[d] = M.photo[d] && nvs_get_blob(h, PHOTO_KEYS[d], M.photo[d], &len) == ESP_OK && len == RB_PHOTO_BYTES;
     }
     nvs_close(h);
 }
@@ -103,6 +120,19 @@ static void want_prefs(const rb_prefs_t *prefs)
     taskEXIT_CRITICAL(&M.lock);
     xTaskNotify(M.main_task, ASK_PREFS, eSetBits);
 }
+static void want_photo(int driver, const uint16_t *photo)
+{
+    if (driver < 0 || driver >= RB_DRIVERS || !M.photo_new) {
+        return;
+    }
+    taskENTER_CRITICAL(&M.lock);
+    if (photo) {
+        memcpy(M.photo_new, photo, RB_PHOTO_BYTES);
+    }
+    M.photo_driver = driver, M.photo_gone = !photo;
+    taskEXIT_CRITICAL(&M.lock);
+    xTaskNotify(M.main_task, ASK_PHOTO, eSetBits);
+}
 static void want_back(void)
 {
     xTaskNotify(M.main_task, ASK_BACK, eSetBits);
@@ -123,6 +153,23 @@ static void write_save(void)
         nvs_close(h);
     }
 }
+static void write_photo(void)
+{
+    static uint8_t blob[RB_PHOTO_BYTES];  // (app_main's: a copy taken out of the lock)
+    taskENTER_CRITICAL(&M.lock);
+    const int driver = M.photo_driver;
+    const bool gone = M.photo_gone;
+    memcpy(blob, M.photo_new, RB_PHOTO_BYTES);
+    taskEXIT_CRITICAL(&M.lock);
+    nvs_handle_t h;
+    if (nvs_open(GAMES_NS, NVS_READWRITE, &h) == ESP_OK) {
+        const esp_err_t err = gone ? nvs_erase_key(h, PHOTO_KEYS[driver]) : nvs_set_blob(h, PHOTO_KEYS[driver], blob, RB_PHOTO_BYTES);
+        if ((err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) || nvs_commit(h) != ESP_OK) {
+            ESP_LOGW(TAG, "the photo wasn't written (%s)", esp_err_to_name(err));
+        }
+        nvs_close(h);
+    }
+}
 static void write_prefs(void)
 {
     taskENTER_CRITICAL(&M.lock);
@@ -134,6 +181,8 @@ static void write_prefs(void)
         nvs_set_u8(h, "flip", p.flip);
         nvs_set_u8(h, "sound", p.sound);
         nvs_set_u8(h, "rb_pedals", p.pedals);
+        nvs_set_u8(h, ROOM_KEY, p.room);
+        nvs_set_u8(h, CAMERA_KEY, p.camera);
         nvs_set_u8(h, VOLUME_KEY, p.volume);
         nvs_set_u8(h, DRIVER_KEY, p.driver);
         nvs_set_u32(h, BEST_KEY, p.best);
@@ -183,12 +232,17 @@ void app_main(void)
     if (rb_input_start() != ESP_OK) {
         ESP_LOGW(TAG, "no input");
     }
+    if (rb_camera_start() != ESP_OK) {  // (idle: it opens only while a card wants it)
+        ESP_LOGW(TAG, "no camera task");
+    }
     ESP_LOGI(TAG, "internal RAM free: %u after the speaker, %u after the network, %u after Bluetooth, %u after the panel", (unsigned)ram0,
              (unsigned)ram1, (unsigned)ram2, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     M.save = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
     for (int d = 0; d < RB_DRIVERS; ++d) {
         M.loaded[d] = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
+        M.photo[d] = heap_caps_malloc(RB_PHOTO_BYTES, MALLOC_CAP_SPIRAM);
     }
+    M.photo_new = heap_caps_malloc(RB_PHOTO_BYTES, MALLOC_CAP_SPIRAM);
     rb_play_config_t play = {0};
     play.prefs.volume = (uint8_t)volume;
     load_saved(&play.prefs);
@@ -196,11 +250,17 @@ void app_main(void)
     for (int d = 0; d < RB_DRIVERS; ++d) {
         play.save[d] = M.loaded_len[d] > 0 ? M.loaded[d] : NULL;
         play.save_len[d] = M.loaded_len[d];
+        play.photo[d] = M.has_photo[d] ? M.photo[d] : NULL;
     }
     play.want_save = want_save;
     play.want_prefs = want_prefs;
     play.want_back = want_back;
-    ESP_LOGI(TAG, "saved games: %d, %d, %d, %d bytes; driver %d", M.loaded_len[0], M.loaded_len[1], M.loaded_len[2], M.loaded_len[3], play.prefs.driver + 1);
+    play.want_photo = want_photo;
+    nvs_stats_t stats = {0};
+    nvs_get_stats(NULL, &stats);
+    ESP_LOGI(TAG, "saved games: %d, %d, %d, %d bytes; photos %d%d%d%d; driver %d; NVS %u of %u entries used", M.loaded_len[0], M.loaded_len[1],
+             M.loaded_len[2], M.loaded_len[3], M.has_photo[0], M.has_photo[1], M.has_photo[2], M.has_photo[3], play.prefs.driver + 1,
+             (unsigned)stats.used_entries, (unsigned)stats.total_entries);
     if (rb_play_start(&play) != ESP_OK) {
         ESP_LOGE(TAG, "the game didn't start; Recovery remains active");
         return;
@@ -222,6 +282,9 @@ void app_main(void)
         }
         if (asks & ASK_PREFS) {
             write_prefs();
+        }
+        if (asks & ASK_PHOTO) {
+            write_photo();
         }
         if (asks & ASK_BACK) {
             ESP_LOGI(TAG, "back: to Vibe Mode");

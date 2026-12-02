@@ -7,6 +7,10 @@ dependencies:
   mosaico_module_interact:
     version: "*"
     override_path: "../../../submodule/esp-mosaico-bsp/components/mosaico_module_interact"
+  # The camera module (the left slot): a driver's badge photo, a colour for the paint shop.
+  mosaico_module_camera:
+    version: "*"
+    override_path: "../../../submodule/esp-mosaico-bsp/components/mosaico_module_camera"
   # The games engine and Ridgeback (engine/ in this repository).
   games_engine:
     version: "*"
