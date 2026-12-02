@@ -14,7 +14,9 @@
   land is done on the title.
 - The title: the driver, Play or Continue, and Settings (the switches and the
   volume on a card of their own); up to four drivers, each with their own
-  expedition; and music of its own.
+  expedition; and music of its own. Its ribbon is a message board once you
+  have an expedition: the achievement nearest, the next truck or pass, where
+  you left off, and a tip.
 
 - Steadier land: new ground close by is worked out nearest first and never
   shows as a hole; big tiles near the truck take the average of the small ones

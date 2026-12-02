@@ -64,8 +64,9 @@ constexpr int EXX = 46, EXZ = 72;  // the explored map: 20 m cells
 constexpr float EXC = 20;
 constexpr int EXPLORED_BYTES = (EXX * EXZ + 7) / 8;
 constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
-constexpr uint16_t SAVE_VERSION = 12;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed; 10: wrecks salvaged; 11: the next storm; 12: each truck's paint, achievements, progress
+constexpr uint16_t SAVE_VERSION = 13;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed; 10: wrecks salvaged; 11: the next storm; 12: each truck's paint, achievements, progress; 13: notes for the title
 constexpr uint16_t PROGRESS_TAG = 0x2550;  // "P%": a save's last two bytes, after its progress (per mille)
+constexpr int NOTES = 3, NOTE_LEN = 64;    // the title's message board: what is next, from the save's end
 // How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
 // truck was left or the pin (the ground there may be a hill now): it starts at its camp.
 constexpr uint16_t WORLD_GEN = 20;  // (19: the ridge crawls' rock; 20: ravines and rock walls)
@@ -479,6 +480,74 @@ public:
         return std::clamp(int(p), 0, 1000);
     }
 
+    // The title's message board: the achievement nearest to earned, the next truck or pass, where the expedition
+    // was left (a line each, empty when there is nothing to say).
+    void board(char out[NOTES][NOTE_LEN]) const
+    {
+        for (int i = 0; i < NOTES; ++i) {
+            out[i][0] = 0;
+        }
+        int explored = 0;
+        for (int i = 0; i < EXPLORED_BYTES; ++i) {
+            explored += popcount(explored_[i]);
+        }
+        const struct {
+            int feat, have, need;
+            const char *what;
+        } COUNTS[] = {
+            {F_JOBS10, jobs_done_, 10, "jobs"},
+            {F_JOBS50, jobs_done_, 50, "jobs"},
+            {F_SUMMITS, popcount(summits_), 5, "summits"},
+            {F_CRATES, popcount(crates_), 10, "crates"},
+            {F_WINCH, hooks_, 10, "winch pulls"},
+            {F_NIGHT, int(night_m_ / 1000), 5, "km by night"},
+            {F_FAR, int(distance_ / 1000), 100, "km driven"},
+            {F_SELF, tows_ == 0 ? int(distance_ / 1000) : -1, 30, "km with no tow"},
+            {F_RICH, lifetime_, 20000, "Marks earned"},
+            {F_FLEET, popcount(vehicles_), NTRUCKS, "trucks"},
+            {F_ALBUM, popcount(photos_), NSPECIES, "animals photographed"},
+            {F_TRAILS, popcount(ch_done_), world_.challenge_count(), "trails"},
+            {F_MAPPER, explored * 100 / (EXX * EXZ), 25, "% of the map"},
+        };
+        struct Num {  // a count as said: thousands marked off
+            char s[16];
+            explicit Num(int v)
+            {
+                if (v >= 1000) {
+                    snprintf(s, sizeof(s), "%d,%03d", v / 1000, v % 1000);
+                } else {
+                    snprintf(s, sizeof(s), "%d", v);
+                }
+            }
+        };
+        float best = -1;
+        for (const auto &c : COUNTS) {
+            const float k = c.have >= 0 && c.need > 0 ? float(c.have) / float(c.need) : -1;
+            if (!(feats_ >> c.feat & 1) && k < 1 && k > best) {
+                best = k;
+                snprintf(out[0], NOTE_LEN, "Next achievement, %s: %s of %s %s", FEATS[c.feat].name, Num(c.have).s, Num(c.need).s, c.what);
+            }
+        }
+        for (int t = 1; t < NTRUCKS && !out[1][0]; ++t) {  // the next truck, else the next pass
+            if (!(vehicles_ >> t & 1)) {
+                snprintf(out[1], NOTE_LEN, "The %s: %d of %d trails run, or %s Marks", TRUCKS[t].name, std::min(popcount(ch_done_), TRUCKS[t].trails),
+                         TRUCKS[t].trails, Num(TRUCKS[t].price).s);
+            }
+        }
+        if (world_.open_regions < NREGIONS) {
+            const int r = world_.open_regions;
+            char *line = out[out[1][0] ? 2 : 1];
+            if (rep_ < REP_GATE[r]) {
+                snprintf(line, NOTE_LEN, "The way to %s: %d of %d reputation", region_name(r), rep_, REP_GATE[r]);
+            } else {
+                snprintf(line, NOTE_LEN, "The way to %s: a deed in %s opens it", region_name(r), region_name(r - 1));
+            }
+        }
+        if (!out[2][0]) {
+            snprintf(out[2], NOTE_LEN, "Left in %s with %s Marks%s", region_name(region_at(truck_.p.z)), Num(marks_).s, job_.kind != J_NONE ? ", a job under way" : "");
+        }
+    }
+
     int save(uint8_t *out, int cap) const override
     {
         if (demo_) {
@@ -555,7 +624,17 @@ public:
         w.put(uint16_t(std::min(hooks_, 65535)));
         w.put(uint16_t(std::min(flips_, 65535)));
         w.put(uint16_t(std::min(tows_, 65535)));
-        w.put(uint16_t(progress()));  // (last: what the title shows of it without loading it)
+        // (last: what the title shows of it without loading it: its notes, their length, the progress)
+        char notes[NOTES][NOTE_LEN];
+        board(notes);
+        int total = 0;
+        for (const char *line : notes) {
+            const int n = int(strlen(line)) + 1;
+            w.bytes(reinterpret_cast<const uint8_t *>(line), n);
+            total += n;
+        }
+        w.put(uint8_t(total));
+        w.put(uint16_t(progress()));
         w.put(PROGRESS_TAG);
         return w.n <= cap ? w.n : 0;
     }
@@ -6157,6 +6236,28 @@ int ridgeback_progress(const uint8_t *save, int len)
     }
     memcpy(&magic, save, 4), memcpy(&version, save + 4, 2), memcpy(&tag, save + len - 2, 2), memcpy(&done, save + len - 4, 2);
     return magic == rb::SAVE_MAGIC && version >= 12 && tag == rb::PROGRESS_TAG && done <= 1000 ? done : -1;
+}
+
+int ridgeback_notes(const uint8_t *save, int len, char lines[][64], int max)
+{
+    uint16_t version = 0;
+    if (ridgeback_progress(save, len) < 0 || max <= 0) {
+        return 0;
+    }
+    memcpy(&version, save + 4, 2);
+    const int total = len > 5 ? save[len - 5] : 0, at = len - 5 - total;
+    if (version < 13 || total <= 0 || at < 8) {
+        return 0;
+    }
+    int n = 0;
+    for (int i = at; i < len - 5 && n < max;) {
+        const int k = int(strnlen(reinterpret_cast<const char *>(save + i), size_t(len - 5 - i)));
+        if (k > 0) {
+            snprintf(lines[n++], 64, "%.*s", k, reinterpret_cast<const char *>(save + i));
+        }
+        i += k + 1;
+    }
+    return n;
 }
 
 }  // namespace games

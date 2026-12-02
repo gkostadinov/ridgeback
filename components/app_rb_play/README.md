@@ -4,8 +4,11 @@ The game on the board. One task (`rb_game`, priority 3, core 1, PSRAM stack)
 owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
 
 - **Screens:** the title (the game drives itself behind it to its own music:
-  every region's tunes in turn, round their keys; the driver and how far their
-  expedition is, Play or Continue, Settings), its two cards (the drivers: four,
+  every region's tunes in turn, round their keys; a ribbon that says what the
+  game is to a new driver and is otherwise a message board, a line every six
+  seconds: the achievement nearest, the next truck or pass, where the expedition
+  was left (notes the game keeps at the save's end), and a tip; the driver and
+  how far their expedition is, Play or Continue, Settings), its two cards (the drivers: four,
   each with an expedition of their own, a tap picks who drives; the settings:
   the Tilt, Flip, Sound and Pedals switches and the volume), a getting-ready count (the tilt levels to the board as
   held), play (the HUD: score, meters, status line, messages, the game's four

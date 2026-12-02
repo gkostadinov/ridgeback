@@ -82,6 +82,18 @@ const char *TOGGLE_WHAT[4] = {"Steer and drive by tilting the board", "Tip the o
 const char *const DRIVER_NAMES[RB_DRIVERS] = {"Fox", "Hawk", "Bear", "Elk"};
 constexpr uint32_t DRIVER_COLOURS[RB_DRIVERS] = {RUST, 0x4F7FA8, MOSS, BRASS_D};
 enum TitleCard { TC_NONE, TC_DRIVERS, TC_SETTINGS };
+// the title's ribbon: what the game is, for a driver with no expedition yet; else a message board (their save's notes
+// on what is next, and a tip), a line every few seconds
+const char *const TAGLINE = "Four wild regions in a 4x4: crest the hills, find what's out there, winch on through.";
+const char *const TIPS[] = {
+    "Tip: let air out of the tyres for sand, snow and rock; pump them up again for the trail",
+    "Tip: low range and the lockers before a climb, not half way up it",
+    "Tip: a tow from far out costs a lot; the winch and a stake driven in cost nothing",
+    "Tip: the logbook's records card keeps your achievements",
+    "Tip: up to four drivers, each with an expedition of their own: tap Change",
+    "Tip: summits put the land below on the map",
+};
+constexpr int64_t NOTE_US = 6000000;  // a line's time on the ribbon
 
 enum class Mode { Title, Ready, Play, Paused };
 
@@ -136,6 +148,9 @@ struct {
     int title_card = TC_NONE;               // a card over the title: the drivers, or the settings
     uint8_t *store[RB_DRIVERS] = {};        // each driver's saved expedition (PSRAM), its length, how far along (per mille; -1: not known)
     int store_len[RB_DRIVERS] = {}, done[RB_DRIVERS] = {};
+    char notes[RB_DRIVERS][3][64] = {};     // and what is next in it, for the ribbon (from the save's end)
+    int notes_n[RB_DRIVERS] = {};
+    int ribbon = 0;                         // the ribbon's line now (its turn: time on the title, in NOTE_US)
 } S;
 
 // ---- the Interaction module's lights -------------------------------------------------------------
@@ -690,6 +705,25 @@ void badge(rb_overlay_t *o, int cx, int cy, int r, int d)
     rb_text(o, RB_TEXT_20, cx - r, cy - rb_text_height(RB_TEXT_20) / 2, 2 * r, RB_ALIGN_CENTER, CREAM, 255, 0, 1, s);
 }
 
+// The ribbon's line: what the game is (a driver with no expedition), else their notes in turn and a tip.
+const char *ribbon_line()
+{
+    const int d = S.prefs.driver, n = S.notes_n[d];
+    if (S.store_len[d] <= 0) {
+        return TAGLINE;
+    }
+    const int k = S.ribbon % (n + 1);
+    constexpr int NTIPS = int(sizeof(TIPS) / sizeof(TIPS[0]));
+    return k < n ? S.notes[d][k] : TIPS[S.ribbon / (n + 1) % NTIPS];
+}
+
+// What the title knows of a driver's save: how far along, and its notes.
+void learn(int d)
+{
+    S.done[d] = S.store_len[d] > 0 ? games::ridgeback_progress(S.store[d], S.store_len[d]) : 0;
+    S.notes_n[d] = S.store_len[d] > 0 ? games::ridgeback_notes(S.store[d], S.store_len[d], S.notes[d], 3) : 0;
+}
+
 // How far a driver's expedition is, in words.
 void done_words(char *out, int n, int d)
 {
@@ -715,9 +749,8 @@ void draw_title(rb_overlay_t *o)
     rb_bitmap_pal(o, 82 - 48, 96 - 48, 3, rb_icons::LOGO, rb_icons::LOGO_SIZE, rb_icons::LOGO_KEYS, rb_icons::LOGO_COLOURS, 255);
     rb_bitmap_pal(o, 140 + (290 - 3 * rb_icons::WORDMARK_W) / 2, 96 - 3 * rb_icons::WORDMARK_H / 2, 3, rb_icons::WORDMARK, rb_icons::WORDMARK_H,
                   rb_icons::WORDMARK_KEYS, rb_icons::WORDMARK_COLOURS, 255);
-    rb_fill_round(o, 52, 146, 376, 40, 6, RUST, 235);  // the tagline on a rust ribbon
-    rb_text(o, RB_TEXT_13, 62, 150, 356, RB_ALIGN_CENTER, CREAM, 255, 1, 2,
-            "Four wild regions in a 4x4: crest the hills, find what's out there, winch on through.");
+    rb_fill_round(o, 52, 146, 376, 40, 6, RUST, 235);  // the tagline on a rust ribbon, or the driver's message board
+    rb_text(o, RB_TEXT_13, 62, 150, 356, RB_ALIGN_CENTER, CREAM, 255, 1, 2, ribbon_line());
     // the driver: their badge, name and how far their expedition is (a tap: the others)
     const int d = S.prefs.driver;
     char s[48], how[40];
@@ -821,6 +854,7 @@ bool update_hud(int64_t now)
 {
     const games::Hud &h = S.hud;
     const games::Menu &m = S.menu;
+    S.ribbon = S.mode == Mode::Title ? int(now / NOTE_US) : S.ribbon;  // (the title's ribbon: its next line in turn)
     if (h.toast_seq != S.toast_seq) {
         S.toast_seq = h.toast_seq;
         S.toast_until = now + 2000000 + 35000 * int64_t(strlen(h.toast));  // (as long as it takes to read, as the game times it)
@@ -847,7 +881,7 @@ bool update_hud(int64_t now)
     }
     marks = marks * 31 + uint32_t(h.map_truck_x) * 3 + uint32_t(h.map_truck_y) + uint32_t(int(h.map_truck_yaw * 20));
     char key[512];  // everything shown, as text: redraw only when it differs
-    snprintf(key, sizeof(key), "%u|%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s", unsigned(marks), int(S.mode), h.score,
+    snprintf(key, sizeof(key), "%u|%d|%d|%d|%d|%d|%s|%d|%s|%d%d%d%d|%s%s%s%s|%u|%d|%u|%d%d%d|%u|%d|%d|%s|%s|%d", unsigned(marks), int(S.mode), h.score,
              int(h.meter * 60), int(h.meter2 * 60), h.meter_color != 0xFF6A3A, h.line, int(h.toast[0] && now < S.toast_until), h.toast,
              h.button[0].on, h.button[1].on, h.button[2].on, h.button[3].on, h.button[0].label, h.button[1].label, h.button[2].label,
              h.button[3].label, unsigned(m.seq), int(m.open),
@@ -855,7 +889,7 @@ bool update_hud(int64_t now)
              unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000,
              int(h.cinematic * 10) + int(h.cargo * 50) * 10000000 + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000 + int(h.night * 4) * 100000 +
              int(h.quiet) * 1000000, h.title,
-             h.subtitle);  // (a bare view: its fade in steps, its words; what is pressed in)
+             h.subtitle, S.ribbon);  // (a bare view: its fade in steps, its words; what is pressed in)
     if (!strcmp(key, S.drawn)) {
         return false;
     }
@@ -1065,7 +1099,8 @@ void keep_save()
     const int d = S.prefs.driver;
     const int n = S.store[d] ? S.game->save(S.store[d], RB_SAVE_CAP) : 0;
     if (n > 0) {  // the driver's next Play goes on from it, and the title says how far it is
-        S.store_len[d] = n, S.done[d] = games::ridgeback_progress(S.store[d], n);
+        S.store_len[d] = n;
+        learn(d);
         if (S.cfg.want_save) {
             S.cfg.want_save(d, S.store[d], n);
         }
@@ -1379,7 +1414,8 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
         if (n > 0) {
             memcpy(S.store[d], config->save[d], size_t(n));
         }
-        S.store_len[d] = n, S.done[d] = n > 0 ? games::ridgeback_progress(S.store[d], n) : 0;
+        S.store_len[d] = n;
+        learn(d);
     }
     nvs_handle_t h;  // the panel's corner radius, as Glimdock keeps it
     if (nvs_open("mshell", NVS_READONLY, &h) == ESP_OK) {
