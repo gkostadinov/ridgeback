@@ -25,6 +25,12 @@
         "description": "An off-road expedition in a 4x4: crawl through mud, rivers and snow, winch, haul cargo, find what's out there.",
         "font": "components/app_rb_hud/fonts/Inter-SemiBold.ttf",
         "icon": "store/icon.png"
+      },
+      "zh-CN": {
+        "name": "Ridgeback",
+        "description": "驾驶四驱越野车踏上荒野远征：穿越泥泞、河流与雪原，用绞盘脱困，运送货物，探索未知之地。",
+        "font": "store/fonts/NotoSansSC-Regular-subset.ttf",
+        "icon": "store/icon.png"
       }
     }
   }

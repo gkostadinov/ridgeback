@@ -49,8 +49,12 @@ python ../../mosaico.py iris app-update --project . --skip-build --timeout 300
 ## Store package
 
 `mosaico-ideas.json` describes the Ideas store release (category Games); the
-covers and icon are in `store/`. Build the system-update bundle with
-`idf.py system-update-bundle` before packaging.
+covers, the icon and the zh-CN presentation's font (a Noto Sans SC subset of
+just its characters: remake it with `pyftsubset` when that text changes) are in
+`store/`. Build the system-update bundle with
+`idf.py -D ESP_IRIS_PYTHON=<a Python with the Ideas tools> system-update-bundle`,
+then `python ../../mosaico.py project package --project . --output <zip>`.
+Releases (the package and its firmware) are on the repository's Releases page.
 
 ## Licence
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Tows priced by how far out you are from the nearest camp and how bad the
   spot is (a bog, a slope, deep water, on its roof, night, a storm); repairs

@@ -5,7 +5,7 @@ Licensed under the Apache License, Version 2.0 (see LICENSE). This repository
 also contains, or is derived in part from, the following work, each under its
 own licence:
 
-components/app_rb_engine/
+engine/
   The games engine and Ridgeback, from Glimdock for ESP-Mosaico's Games app
   (https://github.com/gkostadinov/glimdock-mosaico), by the same authors.
   Apache License 2.0.
@@ -22,6 +22,11 @@ components/app_rb_hud/fonts/Inter-SemiBold.ttf, components/app_rb_hud/rb_font_da
   Inter, Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter).
   SIL Open Font License 1.1 (components/app_rb_hud/fonts/OFL.txt). The header
   holds glyphs rasterized from it by tools/make_font.py.
+
+store/fonts/NotoSansSC-Regular-subset.ttf
+  A subset of Noto Sans SC (the glyphs of the store's zh-CN name and
+  description), Copyright 2014-2021 Adobe. SIL Open Font License 1.1
+  (store/fonts/NotoSansSC-OFL.txt).
 
 components/esp_driver_i2c/
   ESP-IDF 6.2 I2C master driver, Copyright Espressif Systems (Shanghai) CO LTD.
