@@ -727,24 +727,49 @@ public:
             draw_tilt(fb);
         }
         prof_.mark(1);
-        if (clock_us) {  // the vistas as far as the frames allow: none where they are already slow
+        if (clock_us) {  // the vistas as far as the frames allow, steadily
             // (the drawing's own time, and the frames' pace: a frame that misses the panel's beat halves it)
             render_avg_ += (float(clock_us() - render_t0) * 1e-3f - render_avg_) * 0.1f;
             far_wait_ = std::max(0, far_wait_ - 1);
-            // (it eases back towards FAR_MIN while frames are slow, and out again slowly when they are quick: never in jumps,
-            // and never off while driving, so the land on the horizon does not come and go; off only when even a
-            // still truck's frames are far too slow, as in Glimdock)
-            const bool resting = fabsf(truck_.speed()) < 0.6f && fabsf(truck_.ctl.throttle) < 0.1f;
-            if (!resting && far_ > FAR_MAX) {
-                far_ = std::max(FAR_MAX, far_ - 1.5f);  // (off the view: back to the driving reach)
+            // The far land's reach. Its edge is where the far land hands over to the coarser outer ring, which shows
+            // the same land differently (no small rises, woods or water), so a reach that wavers makes the land on
+            // the horizon come and go. So it never goes off and never see-saws: outside a view it is the driving
+            // reach, the same parked as moving (FAR_MIN; farther only where frames are quick even while driving,
+            // grown slowly); in a view (a summit, an overlook, a tower's cab) it grows out towards FAR_VIEW while the
+            // frames allow, and goes back to the driving reach quickly as the camera swings back. Too slow, it steps
+            // back and stays under where it got slow until the view (or the place) changes: it settles, and does
+            // not grow into the same slowness again.
+            const bool view = vista_cam_ > 0.5f;
+            if (view != far_in_view_ || flat_dist(cam_.pos, far_cap_at_) > 60) {
+                far_in_view_ = view, far_cap_ = FAR_VIEW, far_cap_at_ = cam_.pos;
             }
-            if (resting && render_avg_ > FAR_SLOW_MS + 16) {
-                far_ = 0, far_wait_ = 150;
-            } else if (resting ? render_avg_ > FAR_SLOW_MS + 7 : render_avg_ > FAR_SLOW_MS + 2 || dt_avg_ > 1.f / 27.f) {
-                far_ = far_ > 0 ? std::max(FAR_MIN, far_ - 0.6f) : FAR_MIN;
-                far_wait_ = 60;  // then two seconds before it may grow again
-            } else if (far_wait_ == 0 && (resting ? render_avg_ < FAR_SLOW_MS + 4 : render_avg_ < FAR_SLOW_MS - 3 && dt_avg_ < 1.f / 29.f)) {
-                far_ = std::min(vista_cam_ > 0.5f ? FAR_VIEW : FAR_MAX, std::max(far_, FAR_MIN) + (resting ? 1.f : 0.25f));  // (still: a still view can spare the time; the view itself, farther)
+            const bool slow = view ? render_avg_ > FAR_SLOW_MS + 7 : render_avg_ > FAR_SLOW_MS + 2 || dt_avg_ > 1.f / 27.f;
+            const bool quick = view ? render_avg_ < FAR_SLOW_MS + 4 : render_avg_ < FAR_SLOW_MS - 3 && dt_avg_ < 1.f / 29.f;
+            if (!view && far_ > far_drive_) {
+                far_ = std::max(far_drive_, far_ - 4.f);  // (the view over: back to the driving reach as the camera swings back)
+            } else {
+                if (!view) {
+                    far_drive_ = std::min(far_drive_, far_);  // (a view that settled nearer: on from there, no jump out)
+                }
+                // (back 12 m at most at a time, then a second for the frames' average to catch up: it lags, and
+                // would otherwise take far more back than the slowness asked for)
+                float &reach = view ? far_ : far_drive_;
+                if (slow && reach > FAR_MIN && far_back_ > 0) {
+                    reach = std::max(FAR_MIN, reach - 0.6f);
+                    far_back_ -= 0.6f;
+                    far_cap_ = std::min(far_cap_, reach), far_wait_ = 30;
+                } else if (far_wait_ == 0) {
+                    far_back_ = 12;
+                    if (quick) {
+                        reach = std::min(std::min(view ? FAR_VIEW : FAR_MAX, far_cap_), std::max(reach, FAR_MIN) + (view ? 0.6f : 0.25f));
+                    }
+                }
+                far_ = reach;
+            }
+            if (far_ != far_seen_) {  // (how often it turns between growing and stepping back: the log's check that it holds steady)
+                const int dir = far_ > far_seen_ ? 1 : -1;
+                far_turns_ += far_dir_ != 0 && dir != far_dir_;
+                far_dir_ = dir, far_seen_ = far_;
             }
             fog_far_ += (far_ - fog_far_) * 0.04f;  // (the haze follows it smoothly: no frame-to-frame shimmer in the land's colours)
             // and the spray, dust and grit thin out (to 60%) while frames run long even without it
@@ -918,7 +943,8 @@ public:
         n = int(strlen(out));
         prof_step_.report(out + n, capacity - n);
         n = int(strlen(out));
-        snprintf(out + n, size_t(std::max(0, capacity - n)), "; %d+%d cells, %d items", stats_.cells, stats_.big, stats_.items);
+        snprintf(out + n, size_t(std::max(0, capacity - n)), "; %d+%d cells, %d items; far %.0f m, %d turns", stats_.cells, stats_.big, stats_.items, double(far_), far_turns_);
+        far_turns_ = 0;
         if (prof_detail) {
             static const char *const K[11] = {"cell", "big", "rock", "tree", "site", "gate", "beam", "fx", "mote", "truck", "sky"};
             for (int k = 0; k < 11; ++k) {
@@ -1061,6 +1087,13 @@ private:
     static constexpr float FAR_MAX = 112, FAR_VIEW = 224, FAR_MIN = 64, FAR_SLOW_MS = 26;
     float far_ = clock_us ? FAR_MIN : FAR_MAX, render_avg_ = 0, dt_avg_ = 1.f / 30;
     float fog_far_ = 0;  // the far reach as the haze follows it (smoothed)
+    float far_drive_ = FAR_MIN;  // the reach outside a view (what the frames sustain while driving)
+    float far_cap_ = FAR_VIEW;   // where it got too slow (no growing past it again until the view or the place changes)
+    V3 far_cap_at_{0, 0, 0};     // (where that was)
+    float far_back_ = 12;        // how much more it may step back before it waits for the frames to show the change
+    bool far_in_view_ = false;
+    float far_seen_ = 0;  // (the log's count of its turns since the last report)
+    int far_dir_ = 0, far_turns_ = 0;
     float vista_cam_ = 0, rest_t_ = 0, high_ = 0, drop_ = 0, high_wait_ = 0, summit_view_ = 0;  // the view camera: how far in, how long still, how high above the land round it
     float view_yaw_ = 0, view_pan_ = 0;  // the way the land falls away most (as the view began), and its slow pan
     float view_rim_ = 0;                 // how far out toward the edge the camera floats (a mesa's broad top: out to its rim)

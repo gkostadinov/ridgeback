@@ -220,6 +220,10 @@ public:
     bool ramp_blocked(const Landform &mesa, const Landform &o) const;  // another landform on a mesa's ramp (or its foot)
     // The land's colour seen from far off (the outer ring): its ground, the woods darker, the river, snow on the heights.
     uint32_t outer_colour(float x, float z, float h, uint32_t hash) const;
+    // The outer ring's 32 m block (i, j) as it draws it: its colour, worked out once (the far land's edge fades to it)
+    static constexpr float OUTER = 32;
+    static constexpr int OUTER_NX = int(2 * HALF_W / OUTER), OUTER_NZ = int(WORLD_Z / OUTER);
+    uint32_t outer_block_colour(int i, int j) const;
     // Crates hidden off the trails, four a region (paint, spares, Marks inside).
     static constexpr int CRATES = 4 * NREGIONS;
     // a region's crate up a climb from a trail (tried for one of its later two; 5 m up and 14 degrees on the way, or
@@ -336,6 +340,10 @@ public:
         const int16_t *r0 = coarse_.data() + j * COARSE_NX + i, *r1 = r0 + COARSE_NX;
         return 0.1f * mixf(mixf(float(r0[0]), float(r0[1]), fu), mixf(float(r1[0]), float(r1[1]), fu), fv);
     }
+    float coarse_at(int i, int j) const  // the 16 m grid's own point (i, j), clamped to the grid
+    {
+        return 0.1f * float(coarse_[size_t(std::clamp(j, 0, COARSE_NZ - 1) * COARSE_NX + std::clamp(i, 0, COARSE_NX - 1))]);
+    }
     float far_h(int i, int j) const  // corner (i, j): 0..FAR_NX, 0..FAR_NZ
     {
         return float(far_h_[size_t(j * (FAR_NX + 1) + i)]) * 0.1f;
@@ -350,6 +358,7 @@ private:
     mutable std::vector<int16_t> far_h_;    // decimetres
     mutable std::vector<uint32_t> far_col_;
     mutable std::vector<uint8_t> far_done_;
+    mutable std::vector<uint32_t> outer_col_;  // (0: not worked out yet)
     std::vector<int16_t> coarse_;  // decimetres
     mutable float far_raw_[(FAR_B + 1) * (FAR_B + 1)];  // a block's bare corner heights (far_block's scratch)
     void far_block(int bi, int bj) const;

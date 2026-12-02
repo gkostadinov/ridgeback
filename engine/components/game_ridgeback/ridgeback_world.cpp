@@ -347,6 +347,7 @@ void World::build(uint32_t seed, float rough)
     far_h_.assign(size_t((FAR_NX + 1) * (FAR_NZ + 1)), 0);
     far_col_.assign(size_t(FAR_NX * FAR_NZ), 0);
     far_done_.assign(size_t(FAR_BX * FAR_BZ), 0);
+    outer_col_.assign(size_t(OUTER_NX * OUTER_NZ), 0);
     Rng r(seed), nr(seed ^ 0x5EEDu);  // (the names and the places' order from their own stream: the layout's stays as it was)
     n_sites_ = n_trail_ = 0;
     memset(trail_graded_, 0, sizeof(trail_graded_));
@@ -1880,6 +1881,23 @@ uint32_t World::outer_colour(float x, float z, float h, uint32_t hash) const
         c = reg == SNOW ? 0xD8ECF6 : p.water;
     }
     return c;
+}
+
+uint32_t World::outer_block_colour(int i, int j) const
+{
+    auto work_out = [&] {
+        const float x0 = float(i) * OUTER - HALF_W, z0 = float(j) * OUTER;
+        const float hm = (coarse_h(x0, z0) + coarse_h(x0 + OUTER, z0) + coarse_h(x0, z0 + OUTER) + coarse_h(x0 + OUTER, z0 + OUTER)) * 0.25f;
+        return outer_colour(x0 + OUTER / 2, z0 + OUTER / 2, hm, uint32_t(hash2(i, j, 91) * 255));
+    };
+    if (i < 0 || j < 0 || i >= OUTER_NX || j >= OUTER_NZ) {
+        return work_out();
+    }
+    uint32_t &c = outer_col_[size_t(j * OUTER_NX + i)];
+    if (c == 0) {
+        c = work_out() | 0x01000000;  // (the top byte: worked out)
+    }
+    return c & 0xFFFFFF;
 }
 
 bool World::ramp_blocked(const Landform &m, const Landform &o) const

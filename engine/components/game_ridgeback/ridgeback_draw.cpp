@@ -1436,6 +1436,17 @@ void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v,
     std::sort(far_, far_ + n, [](const FarItem & a, const FarItem & b) {
         return a.d > b.d;
     });
+    // The outer edge fades into the outer ring over its last stretch (two fifths of the far land's depth, 10 to
+    // 32 m), done a metre in: a cell that comes in there looks as the ring did, and gains its detail as it nears.
+    constexpr float OS = World::OUTER;
+    static_assert(World::OUTER == 2 * World::COARSE, "the outer ring's blocks are two coarse cells");
+    const float fade1 = r1 - 1, fade0 = fade1 - std::clamp((r1 - r0) * 0.4f, 10.f, 32.f);
+    auto dist = [&](float x, float z) {
+        return sqrtf((x - cam.pos.x) * (x - cam.pos.x) + (z - cam.pos.z) * (z - cam.pos.z));
+    };
+    auto fade = [&](float x, float z) {
+        return smoothstep(fade0, fade1, dist(x, z));
+    };
     for (int k = 0; k < n; ++k) {
         if (far_[k].j & 0x2000) {  // a block not worked out yet: from the coarse heights, coloured as the land past it is
             const int i = far_[k].i, j = far_[k].j & 0x1FFF;
@@ -1449,8 +1460,7 @@ void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v,
         }
         const int size = far_[k].j & 0x4000 ? 2 : 1, i = far_[k].i, j = far_[k].j & 0x3FFF;
         const float x0 = float(i) * F - HALF_W, z0 = float(j) * F, S = F * float(size);
-        const float h00 = w.far_h(i, j), h10 = w.far_h(i + size, j), h01 = w.far_h(i, j + size), h11 = w.far_h(i + size, j + size);
-        const V3 q[4] = {{x0, h00, z0}, {x0 + S, h10, z0}, {x0 + S, h11, z0 + S}, {x0, h01, z0 + S}};
+        float h00 = w.far_h(i, j), h10 = w.far_h(i + size, j), h01 = w.far_h(i, j + size), h11 = w.far_h(i + size, j + size);
         const V3 nrm = norm(V3{(h00 + h01 - h10 - h11) * 0.5f, S, (h00 + h10 - h01 - h11) * 0.5f});
         uint32_t base = w.far_col(i, j);
         if (base == 0 || (size == 2 && (w.far_col(i + 1, j) == 0 || w.far_col(i, j + 1) == 0 || w.far_col(i + 1, j + 1) == 0))) {
@@ -1459,8 +1469,28 @@ void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v,
         if (size == 2) {  // the block's four colours, mixed
             base = mixhex(mixhex(base, w.far_col(i + 1, j), 0.5f), mixhex(w.far_col(i, j + 1), w.far_col(i + 1, j + 1), 0.5f), 0.5f);
         }
-        const C3 lit = modulate(c3(base), l.light_at(nrm));
-        cam.poly_world(fb, q, 4, to565(mixc(lit, haze, l.fog(far_[k].d))));
+        C3 col = mixc(modulate(c3(base), l.light_at(nrm)), haze, l.fog(far_[k].d));
+        if (dist(x0 + S / 2, z0 + S / 2) > fade0 - S) {
+            // its edge: the heights eased onto the outer ring's block under it (its two triangles, as drawn) and the
+            // colour onto that block's own, so what comes in at the edge as the truck drives is what was there
+            const int oi = int((x0 + HALF_W) / OS), oj = int(z0 / OS);
+            const float bx = float(oi) * OS - HALF_W, bz = float(oj) * OS;
+            const float o00 = w.coarse_at(2 * oi, 2 * oj), o10 = w.coarse_at(2 * oi + 2, 2 * oj), o01 = w.coarse_at(2 * oi, 2 * oj + 2), o11 = w.coarse_at(2 * oi + 2, 2 * oj + 2);
+            auto ease = [&](float & h, float x, float z) {
+                const float fx = (x - bx) / OS, fz = (z - bz) / OS;
+                const float oy = fx >= fz ? o00 + (o10 - o00) * fx + (o11 - o10) * fz : o00 + (o11 - o01) * fx + (o01 - o00) * fz;
+                h += (oy - h) * fade(x, z);
+            };
+            ease(h00, x0, z0), ease(h10, x0 + S, z0), ease(h01, x0, z0 + S), ease(h11, x0 + S, z0 + S);
+            const float m = fade(x0 + S / 2, z0 + S / 2);
+            if (m > 0) {
+                const V3 on = norm(V3{(o00 + o01 - o10 - o11) * 0.5f, OS, (o00 + o10 - o01 - o11) * 0.5f});
+                const float od = cam.to_cam({bx + OS / 2, w.coarse_at(2 * oi + 1, 2 * oj + 1), bz + OS / 2}).z;
+                col = mixc(col, mixc(modulate(c3(w.outer_block_colour(oi, oj)), l.light_at(on)), haze, l.fog(od)), m);
+            }
+        }
+        const V3 q[4] = {{x0, h00, z0}, {x0 + S, h10, z0}, {x0 + S, h11, z0 + S}, {x0, h01, z0 + S}};
+        cam.poly_world(fb, q, 4, to565(col));
     }
 }
 
@@ -1497,8 +1527,7 @@ void Scenery::draw_outer(uint16_t *fb, const Camera &cam, const World &w, const 
         }
         const V3 q[4] = {{x0, h00, z0}, {x0 + S, h10, z0}, {x0 + S, h11, z0 + S}, {x0, h01, z0 + S}};
         const V3 nrm = norm(V3{(h00 + h01 - h10 - h11) * 0.5f, S, (h00 + h10 - h01 - h11) * 0.5f});
-        const float hm = (h00 + h10 + h01 + h11) * 0.25f;
-        const uint32_t base = w.outer_colour(x0 + S / 2, z0 + S / 2, hm, uint32_t(hash2(i, j, 91) * 255));  // (woods, water, snow)
+        const uint32_t base = w.outer_block_colour(i, j);  // (woods, water, snow)
         const C3 lit = modulate(c3(base), l.light_at(nrm));
         cam.poly_world(fb, q, 4, to565(mixc(lit, haze, l.fog(far_[k].d))));
     }
