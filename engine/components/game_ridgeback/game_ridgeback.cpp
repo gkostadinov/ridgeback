@@ -11,8 +11,12 @@
 //   where the truck has been.
 // - Reputation from jobs opens the pass to the next region: Pine Ridge, Birch
 //   Hollow, Red Mesa, Frost Pass; each harder, each paying more.
-// - Fuel and the truck's condition matter; nothing ends the run (a tow back
-//   to camp costs Marks). Day turns to night; rain, dust and snow come and go.
+// - Fuel and the truck's condition matter; nothing ends the run. A tow back
+//   to a base is priced by the way out and how bad the spot is (steep, soft,
+//   dug in, deep water, on its roof, at night, in a storm), at the region's
+//   rates; short of Marks: the slate, a part handed over, or (for nothing)
+//   hours waiting for someone passing. Mending goes by the truck's worth, its
+//   parts included. Day turns to night; rain, dust and snow come and go.
 // Progress is saved (save()/load()): Marks, reputation, parts, places found,
 // the map, the job in hand.
 #include <stdarg.h>
@@ -65,7 +69,9 @@ constexpr uint16_t SAVE_VERSION = 11;  // 2: trails, crates, tools, vehicles; 3:
 // truck was left or the pin (the ground there may be a hill now): it starts at its camp.
 constexpr uint16_t WORLD_GEN = 20;  // (19: the ridge crawls' rock; 20: ravines and rock walls)
 constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
-constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate
+constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate (more as the passes open: slate_max)
+constexpr float NEAR_TRAIL = 150;     // m: near enough a trail for someone passing to stop (farther: a search party)
+constexpr int SEARCH_REP = 8;         // what a search party costs in the camps' trust
 constexpr int COMPASS_Y = 78;  // the compass's row (a tap on it turns the view back behind the truck)
 constexpr int MINI_R = 27, MINI_CX = 4 + MINI_R, MINI_CY = 206 - MINI_R;  // the minimap's disc (a tap on it opens the map)
 
@@ -121,7 +127,7 @@ struct Job {
     int pay = 0, rep = 0;
     float par = 0, time = 0, value = 1;  // trial: par and the clock; deliver: what the cargo is still worth
 };
-enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM, M_DONE };
+enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM, M_DONE, M_TOW };
 
 float sq(float x)
 {
@@ -359,15 +365,20 @@ public:
         float spot_level = 0;
         const bool drowned = have_spot && world_.water(spot_x, spot_z, &spot_level) && spot_level - world_.ground(spot_x, spot_z) > wade();
         if ((rolled || drowned) && have_spot) {  // left on its roof or in deep water: the tow it would have needed, then the camp
-            const int c = nearest_base({spot_x, 0, spot_z});
-            const int cost = c >= 0 ? int(80 + 0.2f * flat_dist(world_.site(c).p, V3{spot_x, 0, spot_z})) : 80;
-            spend(cost);
-            if (c >= 0) {
-                camp_ = c;
+            const TowQuote q = tow_quote({spot_x, 0, spot_z}, rolled, 0);
+            char part[32];
+            settle(q.cost, true, part, sizeof(part));  // (Marks, the slate, then a part: the tow firm is paid somehow)
+            if (q.camp >= 0) {
+                camp_ = q.camp;
                 spawn_at_camp(camp_);
             }
             fuel_ = std::max(fuel_, 5.f), condition_ = std::max(condition_, 0.1f);
-            toast("%s: towed to %s, -%d Marks", rolled ? "Left on its roof" : "Left in deep water", site_name(world_.site(camp_).name), cost);
+            if (part[0]) {
+                toast("%s: towed to %s for %d Marks; they kept your %s", rolled ? "Left on its roof" : "Left in deep water", site_name(world_.site(camp_).name),
+                      q.cost, part);
+            } else {
+                toast("%s: towed to %s, -%d Marks", rolled ? "Left on its roof" : "Left in deep water", site_name(world_.site(camp_).name), q.cost);
+            }
         } else if (have_spot && region_at(spot_z) < world_.open_regions && fabsf(spot_x) < HALF_W - 40 && !world_.water(spot_x, spot_z, &level)) {
             // where it was left, on its wheels
             truck_.place({spot_x, world_.ground(spot_x, spot_z) + 1.2f, spot_z}, spot_yaw);
@@ -1001,6 +1012,7 @@ private:
     uint64_t found_ = 0;
     uint8_t explored_[EXPLORED_BYTES] = {};
     float distance_ = 0;
+    int tows_ = 0;  // tows called (an achievement's: never once)
     Job job_, offers_[3];
     // the run
     float time_ = 0, tod_ = 0.3f, fuel_ = 40, condition_ = 1;
@@ -1191,7 +1203,7 @@ private:
         }
         found_ = 0;
         memset(explored_, 0, sizeof(explored_));
-        distance_ = 0;
+        distance_ = 0, tows_ = 0;
         salvaged_ = 0, tow_ = -1, tow_free_ = false;
         job_ = Job{};
         pin_on_ = false;
@@ -3244,9 +3256,234 @@ private:
         static const float PRICE[NREGIONS] = {1.5f, 2.f, 2.6f, 3.2f};
         return PRICE[std::clamp<int>(world_.site(camp_).region, 0, NREGIONS - 1)];
     }
+    // The truck's worth: what it cost (the Ridgeback, given at the start, as a Burro less a little) and the parts on it.
+    // Mending goes by it: a dear truck and its kit cost more to put right.
+    int truck_worth() const
+    {
+        int w = TRUCKS[vehicle_].price > 0 ? TRUCKS[vehicle_].price : 6000;
+        for (int i = 0; i < NPARTS; ++i) {
+            for (int t = 1; t <= tiers_[i]; ++t) {
+                w += PARTS[i].price[t];
+            }
+        }
+        return w;
+    }
+    // Mending it from nothing to as new: a twentieth of its worth (a stock pickup 300, a kitted crawler over 3,000).
+    float repair_rate() const
+    {
+        return 0.05f * float(truck_worth());
+    }
+    int repair_cost() const
+    {
+        return int((1 - condition_) * repair_rate() + 0.5f);
+    }
+    int kit_price() const  // (a kit mends a quarter in the field: a little less than the camp would charge for it)
+    {
+        return std::max(40, int(0.25f * 0.7f * repair_rate() + 0.5f));
+    }
+    int fuel_cost() const
+    {
+        return int((tank() - fuel_) * fuel_price() + 0.5f) + (cans_max() - cans_) * 15;
+    }
     int service_cost() const
     {
-        return int((tank() - fuel_) * fuel_price() + 0.5f) + (cans_max() - cans_) * 15 + int((1 - condition_) * 250 + 0.5f) + (2 - kits_) * 60;
+        return fuel_cost() + repair_cost() + (2 - kits_) * kit_price();
+    }
+    // The most the camps put on the slate: more as the passes open (the tows out there cost more).
+    int slate_max() const
+    {
+        return DEBT_MAX + 400 * (opened_ - 1);
+    }
+
+    // A tow to the nearest base from p: a call-out and the way out there (the trails' winding, then crawling off them),
+    // times how hard the spot is to work in (steep, soft, dug in, deep water, on its roof, far off the trails, at night,
+    // in a storm), at the region's rates. Never cheap: about a job's pay from near a camp, several from deep in the hills.
+    struct TowQuote {
+        int camp = -1, cost = 0;
+        float way = 0, hard = 1, off = 0, deep = 0;  // m out; 1 an easy verge, 3 and more a bad spot; m off the trails; water, m
+        char why[48] = "";                           // what makes it hard, for the card
+    };
+    TowQuote tow_quote(V3 p, bool roof, float sink) const
+    {
+        TowQuote q;
+        q.camp = nearest_base(p);
+        if (q.camp < 0) {
+            return q;
+        }
+        const int reg = std::clamp(region_at(p.z), 0, NREGIONS - 1);
+        q.off = off_trails(p);
+        q.way = flat_dist(world_.site(q.camp).p, p) * 1.25f + q.off * 1.5f;
+        const float hx = world_.ground(p.x + 3, p.z) - world_.ground(p.x - 3, p.z), hz = world_.ground(p.x, p.z + 3) - world_.ground(p.x, p.z - 3);
+        const float slope = atanf(sqrtf(hx * hx + hz * hz) / 6) * (180 / PI);
+        float level = 0;
+        q.deep = world_.water(p.x, p.z, &level) ? std::max(0.f, level - world_.ground(p.x, p.z)) : 0;
+        const bool soft = world_.softness(p.x, p.z) > 0.7f || sink > 0.12f;
+        static const char *const SOFT_NAME[NREGIONS] = {"mud", "mud", "soft sand", "deep snow"};
+        struct {
+            float k;
+            const char *name;
+        } f[] = {
+            {clampf((slope - 8) / 30, 0, 1) * 0.8f, "a steep slope"},
+            {soft ? 0.35f + 1.2f * std::min(sink, 0.6f) : 0, sink > 0.25f ? (reg == SNOW ? "dug into deep snow" : reg == 2 ? "dug into sand" : "a bog") : SOFT_NAME[reg]},
+            {q.deep > 0.3f ? 0.3f + 0.6f * std::min(q.deep, 1.5f) : 0, "deep water"},
+            {roof ? 0.35f : 0, "on its roof"},
+            {std::min(q.off, 120.f) / 120 * 0.5f, "off the trails"},
+            {dusk() > 0.3f ? 0.2f : 0, "at night"},
+            {storm_t_ >= 0 ? 0.25f : 0, "in a storm"},
+        };
+        int a = -1, b = -1;  // the two worst
+        for (int i = 0; i < int(sizeof(f) / sizeof(f[0])); ++i) {
+            q.hard += f[i].k;
+            if (f[i].k >= 0.15f && (a < 0 || f[i].k > f[a].k)) {
+                b = a, a = i;
+            } else if (f[i].k >= 0.15f && (b < 0 || f[i].k > f[b].k)) {
+                b = i;
+            }
+        }
+        if (a >= 0) {
+            snprintf(q.why, sizeof(q.why), b >= 0 ? "%s, %s" : "%s", f[a].name, b >= 0 ? f[b].name : "");
+        }
+        q.cost = int((150 + 0.4f * q.way) * q.hard * REGION_PAY[reg] / 5 + 0.5f) * 5;
+        return q;
+    }
+    // How far p is from the trails (out to 400 m), and the nearest spot on one: its own patch's trails, else rings
+    // searched outward (a patch may hold none though one runs just past its edge).
+    float off_trails(V3 p, V3 *on = nullptr) const
+    {
+        float best = 1e9f;
+        V3 bp = p;
+        auto look = [&](V3 s) {
+            V3 way{0, 0, 1};
+            float side = 0;
+            if (world_.trail_distance(s.x, s.z, &way, &side) > 1e8f) {
+                return;
+            }
+            const V3 t = s - V3{way.z, 0, -way.x} * side;  // (the trail's line, beside the spot)
+            if (flat_dist(t, p) < best) {
+                best = flat_dist(t, p), bp = t;
+            }
+        };
+        look(p);
+        for (float r = 32; r <= 400 && best > r; r += 32) {
+            for (int k = 0; k < 8; ++k) {
+                look(p + V3{cosf(float(k) * TAU / 8) * r, 0, sinf(float(k) * TAU / 8) * r});
+            }
+        }
+        if (on) {
+            *on = bp;
+        }
+        return std::min(best, 400.f);
+    }
+    float deepest_sink() const
+    {
+        float s = 0;
+        for (const VehicleWheel &w : truck_.wheel) {
+            s = std::max(s, w.contact ? w.sink : 0.f);
+        }
+        return s;
+    }
+    // What a part fitted now fetches handed over in place of Marks (half what its tier cost), and the part to give up for
+    // a bill: the least that covers it, else the most there is (-1: nothing above stock).
+    int part_trade(int p) const
+    {
+        return tiers_[p] > 0 ? PARTS[p].price[tiers_[p]] / 2 : 0;
+    }
+    int part_for(int bill) const
+    {
+        int best = -1;
+        for (int p = 0; p < NPARTS; ++p) {
+            const int v = part_trade(p);
+            if (v <= 0) {
+                continue;
+            }
+            const int bv = best >= 0 ? part_trade(best) : 0;
+            if (best < 0 || (v >= bill ? bv < bill || v < bv : bv < bill && v > bv)) {
+                best = p;
+            }
+        }
+        return best;
+    }
+    const char *tier_name(int p, int t) const
+    {
+        return p == P_ENGINE ? ENGINES[vehicle_][t] : PARTS[p].what[t];
+    }
+    // A bill paid as far as it goes: Marks, then the slate, then a part handed over (parts: allowed to). Returns what
+    // was left unpaid (let go), and says how in how (a part's name, when one went).
+    int settle(int bill, bool parts, char *how, int how_n)
+    {
+        how[0] = 0;
+        const int paid = std::min(marks_, bill);
+        marks_ -= paid, bill -= paid;
+        const int slate = std::min(bill, std::max(0, slate_max() - owed_));
+        owed_ += slate, bill -= slate;
+        if (bill > 0 && parts) {
+            const int p = part_for(bill);
+            if (p >= 0) {
+                snprintf(how, how_n, "%s", tier_name(p, tiers_[p]));
+                bill -= std::min(bill, part_trade(p));
+                --tiers_[p];
+                memcpy(stash_[vehicle_], tiers_, NPARTS);
+                apply_parts();
+            }
+        }
+        return bill;
+    }
+
+    // Towed to the quote's base: paid (Marks, slate) and maybe a part handed over.
+    void towed(const TowQuote &q, int paid, int slated, const char *part)
+    {
+        if (job_.kind == J_DELIVER && job_.value > 0.5f) {
+            job_.value *= 0.5f;  // (the cargo rode on the tow truck: half pay, if it is delivered that way)
+        }
+        camp_ = q.camp;
+        fuel_ = std::max(fuel_, 5.f), condition_ = std::max(condition_, 0.1f);
+        spawn_at_camp(q.camp);
+        ++tows_;
+        const char *to = site_name(world_.site(q.camp).name);
+        if (part[0]) {
+            toast("Towed to %s: they took your %s%s", to, part, paid > 0 ? " and some Marks" : "");
+        } else if (slated > 0) {
+            toast("Towed to %s: -%d Marks, %d on your slate", to, paid, slated);
+        } else {
+            toast("Towed to %s: -%d Marks", to, paid);
+        }
+        events_ |= EV_SAVE;
+    }
+    // Waited for help that costs no Marks: near a trail someone passing, an hour or few; far out a search party, most of
+    // a day and some of the camps' trust. Either pulls the truck back onto the trail, righted and dug out, and leaves it
+    // a few litres (never a dead end: no Marks, a full slate and nothing to trade still get the truck going again).
+    void passer_by(const TowQuote &q)
+    {
+        static const char *const WHO[NREGIONS] = {"forester", "shepherd", "prospector", "ranger"};
+        const bool near = q.off < NEAR_TRAIL;
+        const float hours = near ? 2 + 2 * q.off / NEAR_TRAIL + 2 * rng_.f() : 6 + 4 * rng_.f();
+        tod_ = fmodf(tod_ + hours / 24, 1);
+        V3 at;
+        off_trails(truck_.p, &at);
+        V3 way{0, 0, 1};
+        world_.trail_distance(at.x, at.z, &way);
+        float level;
+        for (int k = 1; k < 24 && world_.water(at.x, at.z, &level) && level - world_.ground(at.x, at.z) > 0.3f; ++k) {  // (not in a ford)
+            at = at + way * (3.f * float(k) * ((k & 1) ? 1.f : -1.f));
+        }
+        if (!near) {
+            rep_ = std::max(0, rep_ - SEARCH_REP);
+        }
+        truck_.place({at.x, world_.ground(at.x, at.z) + 1.2f, at.z}, atan2f(way.x, way.z));
+        truck_.winch_on = false;
+        for (VehicleWheel &w : truck_.wheel) {
+            w.sink = 0;
+        }
+        eye_set_ = false;
+        last_top_ = -1, crest_wait_ = crest_t_ = crest_ = 0;
+        fuel_ = std::max(fuel_, 3.f);
+        const int h = std::max(1, int(hours + 0.5f));
+        if (near) {
+            toast("A %s comes by after %d hour%s and pulls you back onto the trail", WHO[std::clamp(region_at(at.z), 0, NREGIONS - 1)], h, h == 1 ? "" : "s");
+        } else {
+            toast("The search party finds you after %d hours and brings you to the trail (-%d rep)", h, SEARCH_REP);
+        }
+        events_ |= EV_CLUNK | EV_SAVE;
     }
 
     // Fuel, cans and repairs, as far as the Marks go (the camp helps a broke driver out).
@@ -3254,24 +3491,24 @@ private:
     {
         const int before = marks_, owed_before = owed_;
         if (marks_ < 15 && fuel_ < 10) {  // broke: enough to get going, on the slate
-            owed_ = std::min(DEBT_MAX, owed_ + int((10 - fuel_) * 1.5f + 0.5f));
+            owed_ = std::min(slate_max(), owed_ + int((10 - fuel_) * fuel_price() + 0.5f));
             fuel_ = 10;
         }
         if (marks_ < 40 && condition_ < 0.25f) {
-            owed_ = std::min(DEBT_MAX, owed_ + int((0.25f - condition_) * 250 + 0.5f));
+            owed_ = std::min(slate_max(), owed_ + int((0.25f - condition_) * repair_rate() + 0.5f));
             condition_ = 0.25f;
         }
-        const int fuel_cost = std::min(marks_, int((tank() - fuel_) * fuel_price() + 0.5f) + (cans_max() - cans_) * 15);
-        fuel_ = std::min(tank(), fuel_ + float(fuel_cost) / fuel_price());
+        const int fuel_paid = std::min(marks_, fuel_cost());
+        fuel_ = std::min(tank(), fuel_ + float(fuel_paid) / fuel_price());
         if (fuel_ >= tank() - 0.5f) {
             fuel_ = tank(), cans_ = cans_max();
         }
-        marks_ -= fuel_cost;
-        const int fix = std::min(marks_, int((1 - condition_) * 250 + 0.5f));
-        condition_ = std::min(1.f, condition_ + float(fix) / 250);
+        marks_ -= fuel_paid;
+        const int fix = std::min(marks_, repair_cost());  // (by the truck's worth: its parts are mended too)
+        condition_ = std::min(1.f, condition_ + float(fix) / repair_rate());
         marks_ -= fix;
-        const int kits = std::min(marks_ / 60, 2 - kits_);  // repair kits, 60 Marks each, two at most (after fuel and repairs)
-        kits_ += kits, marks_ -= kits * 60;
+        const int kits = std::min(marks_ / kit_price(), 2 - kits_);  // repair kits, two at most (after fuel and repairs)
+        kits_ += kits, marks_ -= kits * kit_price();
         anchors_ = std::max(anchors_, 2);  // the stakes put back in the truck, and the jacks
         jacks_ = 2;
         if (owed_ > owed_before) {
@@ -3289,18 +3526,18 @@ private:
     {
         lifetime_ += m;
         if (owed_ > 0) {
-            const int pay = std::min(owed_, owed_ >= DEBT_MAX ? m : m / 2);  // at the limit, all of it
+            const int pay = std::min(owed_, owed_ >= slate_max() ? m : m / 2);  // at the limit, all of it
             owed_ -= pay, m -= pay;
         }
         marks_ += m;
     }
     // What a camp does for a broke driver it adds to the slate.
-    // What is paid now, the rest on the slate (help when broke), never more than DEBT_MAX owed.
+    // What is paid now, the rest on the slate (help when broke), never more than slate_max() owed.
     void spend(int cost)
     {
         const int paid = std::min(marks_, cost);
         marks_ -= paid;
-        owed_ = std::min(DEBT_MAX, owed_ + cost - paid);
+        owed_ = std::min(slate_max(), owed_ + cost - paid);
     }
 
     void region_complete(int reg)
@@ -3968,7 +4205,13 @@ private:
                     snprintf(note, sizeof(note), "%d Marks", cost);
                 }
                 row(1, cost > 0 && (marks_ > 0 || help), note, "Refuel and repair");
-                deco(1, ICON_WRENCH, "A full tank, cans and the truck mended");
+                char sub[48];  // (what it comes to: the litres it takes, mending by the truck's worth, the kits)
+                if (cost > 0) {
+                    snprintf(sub, sizeof(sub), "Fuel %d  ·  mending %d  ·  kits %d", fuel_cost(), repair_cost(), (2 - kits_) * kit_price());
+                } else {
+                    snprintf(sub, sizeof(sub), "A full tank, cans and the truck mended");
+                }
+                deco(1, ICON_WRENCH, sub);
             }
             row(2, c.kind == CAMP, c.kind == CAMP ? "parts, paint" : "at camps", "Garage");
             deco(2, ICON_COG, "Parts, paint and other trucks");
@@ -4255,11 +4498,14 @@ private:
             snprintf(note, sizeof(note), "%d left", cans_);
             row(1, cans_ > 0 && fuel_ < tank() - 2, note, "Pour a jerry can (+10 L)");
             deco(1, ICON_CAN, "Camps fill them again");
-            const int c = nearest_base(truck_.p);
-            const int tow = c >= 0 ? int(80 + 0.2f * flat_dist(world_.site(c).p, truck_.p)) : 0;
-            snprintf(note, sizeof(note), "%d Marks", tow);
-            row(2, true, note, "Tow to the nearest camp");
-            deco(2, ICON_TRUCK, "Stuck for good: a tow truck comes");
+            {
+                const TowQuote q = tow_quote(truck_.p, truck_.by.y < 0.4f, deepest_sink());
+                snprintf(note, sizeof(note), "%d Marks", q.cost);
+                row(2, q.camp >= 0, note, "Call for help");
+                char sub[48];
+                snprintf(sub, sizeof(sub), "A tow truck, or wait for someone passing");
+                deco(2, ICON_TRUCK, sub);
+            }
             snprintf(note, sizeof(note), "%d left", anchors_);
             row(3, anchors_ > 0 && !truck_.winch_on, note, "Drive a stake in and winch");
             deco(3, ICON_STAKE, "No tree or rock in reach: a stake ahead");
@@ -4353,6 +4599,49 @@ private:
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
         }
+        case M_TOW: {
+            const TowQuote q = tow_quote(truck_.p, truck_.by.y < 0.4f, deepest_sink());
+            const int room = std::max(0, slate_max() - owed_), short_by = q.cost - marks_;
+            snprintf(menu_.title, sizeof(menu_.title), "Call for help");
+            menu_.title_icon = ICON_TRUCK;
+            char why[56] = "", owe[24] = "";
+            if (q.why[0]) {
+                snprintf(why, sizeof(why), " (%s)", q.why);
+            }
+            if (owed_ > 0) {
+                snprintf(owe, sizeof(owe), ", owing %d", owed_);
+            }
+            snprintf(menu_.body, sizeof(menu_.body), "A tow from %s, %.1f km out%s: %d Marks. You have %d%s.", site_name(world_.site(std::max(q.camp, 0)).name),
+                     double(q.way / 1000), why, q.cost, marks_, owe);
+            snprintf(note, sizeof(note), "%d Marks", q.cost);
+            row(0, q.camp >= 0 && short_by <= 0, note, "Pay the tow truck");
+            deco(0, ICON_COIN, "To the camp, with a little fuel");
+            snprintf(note, sizeof(note), "%d owed", std::max(0, short_by));
+            row(1, q.camp >= 0 && short_by > 0 && short_by <= room, short_by > 0 ? note : "", "Pay what you have, owe the rest");
+            deco(1, ICON_JOB, short_by > room ? "More than the camps will put on the slate" : "Half of all you earn pays it off");
+            const int p = short_by > 0 ? part_for(short_by) : -1;
+            if (p >= 0) {
+                snprintf(note, sizeof(note), "worth %d", part_trade(p));
+                row(2, q.camp >= 0 && marks_ + part_trade(p) + room >= q.cost, note, "Hand over the %s", tier_name(p, tiers_[p]));
+                char sub[48];
+                snprintf(sub, sizeof(sub), "%s back to %s", PARTS[p].name, tier_name(p, tiers_[p] - 1));
+                deco(2, PART_ICON[p], sub);
+            } else {
+                row(2, false, "", "Hand over a part");
+                deco(2, ICON_WRENCH, short_by > 0 ? "Nothing fitted worth taking" : "Only when the Marks don't cover it");
+            }
+            // (help for nothing only when the Marks don't cover the tow: else the tow truck, or the winch and the stakes)
+            if (q.off < NEAR_TRAIL) {
+                row(3, short_by > 0, short_by > 0 ? "free" : "", "Wait for someone passing");
+                deco(3, ICON_MOON, short_by > 0 ? "Hours go by; pulled back onto the trail" : "When the Marks don't cover a tow");
+            } else {
+                snprintf(note, sizeof(note), "-%d rep", SEARCH_REP);
+                row(3, short_by > 0, short_by > 0 ? note : "", "Radio for a search party");
+                deco(3, ICON_MOON, short_by > 0 ? "Most of a day; they bring you to the trail" : "When the Marks don't cover a tow");
+            }
+            snprintf(menu_.close, sizeof(menu_.close), "Back");
+            break;
+        }
         case M_CONFIRM:
             snprintf(menu_.title, sizeof(menu_.title), "A new expedition?");
             snprintf(menu_.body, sizeof(menu_.body), "A new land to cross: new places, trails, crates and cabins, the passes closed again.");
@@ -4378,6 +4667,7 @@ private:
             open_menu(k == M_JOBS || k == M_HUB || k == M_LOG || k == M_TRAVEL ? M_CAMP
                       : k == M_GARAGE || k == M_GARAGE2 || k == M_PAINT || k == M_PAINT2 || k == M_TRUCKS ? M_HUB
                       : k == M_CONFIRM || k == M_LOGR || k == M_ALBUM     ? M_LOG
+                      : k == M_TOW                                         ? M_FIELD
                       : M_NONE);
             return;
         }
@@ -4578,6 +4868,43 @@ private:
             }
             open_menu(M_NONE);
             return;
+        case M_TOW: {
+            const TowQuote q = tow_quote(truck_.p, truck_.by.y < 0.4f, deepest_sink());
+            const int room = std::max(0, slate_max() - owed_), short_by = q.cost - marks_, before = marks_, owed_before = owed_;
+            if (q.camp < 0) {
+                break;
+            }
+            if (c == 3) {
+                if (short_by > 0) {
+                    passer_by(q);
+                    open_menu(M_NONE);
+                    return;
+                }
+                break;
+            }
+            char part[32] = "";
+            if (c == 0 && short_by <= 0) {
+                marks_ -= q.cost;
+            } else if (c == 1 && short_by > 0 && short_by <= room) {
+                marks_ = 0, owed_ += short_by;
+            } else if (c == 2 && short_by > 0) {
+                const int p = part_for(short_by);
+                if (p < 0 || marks_ + part_trade(p) + room < q.cost) {
+                    break;
+                }
+                snprintf(part, sizeof(part), "%s", tier_name(p, tiers_[p]));
+                const int bill = q.cost - std::min(q.cost, part_trade(p)), paid = std::min(marks_, bill);  // (the part first: the Marks kept)
+                marks_ -= paid, owed_ += bill - paid;
+                --tiers_[p];
+                memcpy(stash_[vehicle_], tiers_, NPARTS);
+                apply_parts();
+            } else {
+                break;
+            }
+            towed(q, before - marks_, owed_ - owed_before, part);
+            open_menu(M_NONE);
+            return;
+        }
         case M_FIELD:
             switch (c) {
             case 0:
@@ -4591,28 +4918,9 @@ private:
                     toast("Poured a jerry can: %d L", int(fuel_));
                 }
                 break;
-            case 2: {
-                const int camp = nearest_base(truck_.p);
-                if (camp >= 0) {
-                    const int cost = int(80 + 0.2f * flat_dist(world_.site(camp).p, truck_.p));
-                    spend(cost);
-                    if (job_.kind == J_DELIVER && job_.value > 0.5f) {
-                        job_.value *= 0.5f;  // (the cargo rode on the tow truck: half pay, if it is delivered that way)
-                    }
-                    camp_ = camp;
-                    if (fuel_ < 5) {
-                        fuel_ = 5;
-                    }
-                    if (condition_ < 0.1f) {
-                        condition_ = 0.1f;
-                    }
-                    spawn_at_camp(camp);
-                    toast("Towed to %s: -%d Marks", site_name(world_.site(camp).name), cost);
-                    events_ |= EV_SAVE;
-                }
-                open_menu(M_NONE);
+            case 2:
+                open_menu(M_TOW);
                 return;
-            }
             case 3:  // a stake where the view points, about 12 m out, and the winch to it
                 if (anchors_ > 0 && !truck_.winch_on) {
                     const V3 f = norm(V3{cam_.fwd.x, 0, cam_.fwd.z});
