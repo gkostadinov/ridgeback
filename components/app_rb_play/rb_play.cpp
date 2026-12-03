@@ -10,6 +10,9 @@
 #include <algorithm>
 #include <memory>
 
+#include "bsp/esp_mosaico.h"
+#include "bsp/power.h"
+#include "driver/i2c_master.h"
 #include "driver/temperature_sensor.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -88,6 +91,10 @@ constexpr int64_t SLEEP_US = 180000000;
 // hot, to 15; back up a step once it has cooled a few degrees below. The cores rest between frames and the board
 // settles, instead of climbing on (a long drive took it to 74 C) to where it would have to stop.
 constexpr float WARM_C = 70, HOT_C = 73, EASED_C = 4;  // (eased: how far under its mark a step goes back)
+// The battery counts too: a lithium cell wants to stay under about 45 C, so its marks sit 20 C under the chip's (warm
+// at 50, hot at 53). Past BAT_ALARM_C the title and the pause card say the board itself is too hot (its spot, the sun,
+// a charger: the game alone never takes it there).
+constexpr float BAT_OFFSET_C = 20, BAT_ALARM_C = 55;
 constexpr int64_t HEAT_LOOK_US = 2000000;
 constexpr int64_t HEAT_FRAME_US[3] = {0, 50000, 66667};  // a frame's shortest time: cool, warm, hot
 // the drivers: each a name and a colour, and an expedition of their own
@@ -165,6 +172,9 @@ struct {
     int still_frames = 0;                   // frames drawn since the scene stopped (paused)
     temperature_sensor_handle_t tsens = nullptr;  // the chip's own thermometer
     float chip_c = 0;                       // what it read last (0: not known), plus a test's degrees (debug 90)
+    float bat_c = -100;                     // the battery's own temperature (-100: not known), its charge and current
+    int bat_soc = -1, bat_ma = 0;
+    char hot_note[96] = "";                 // the board too hot (BAT_ALARM_C): said on the title's ribbon and the pause card
     int heat = 0, heat_test = 0;            // 0 cool, 1 warm, 2 hot (HEAT_FRAME_US)
     int64_t heat_at = 0;
     int title_card = TC_NONE;               // a card over the title: the drivers, or the settings
@@ -782,6 +792,9 @@ void badge(rb_overlay_t *o, int cx, int cy, int r, int d)
 const char *ribbon_line()
 {
     const int d = S.prefs.driver, n = S.notes_n[d];
+    if (S.hot_note[0] && S.ribbon % 2 == 0) {  // (the board too hot: every other line)
+        return S.hot_note;
+    }
     if (S.store_len[d] <= 0) {
         return TAGLINE;
     }
@@ -1022,6 +1035,7 @@ void draw_paused(rb_overlay_t *o)
     draw_volume(o, VOL_PAUSE_Y, true);
     rb_text(o, RB_TEXT_13, 60, 404, PW - 120, RB_ALIGN_CENTER, INK2, 255, 1, 2,
             leaving ? "Saved. Going to the title screen..."
+            : S.hot_note[0] ? S.hot_note
             : S.heat ? "The board is warm: the game runs a little slower until it cools."
             : "Tilt levels to how you hold the board on resume.");
 }
@@ -1102,7 +1116,7 @@ bool update_hud(int64_t now)
              unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000,
              int(h.cinematic * 10) + int(h.cargo * 50) * 10000000 + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000 + int(h.night * 4) * 100000 +
              int(h.quiet) * 1000000, h.title,
-             h.subtitle, S.ribbon, cam, S.heat);  // (a bare view: its fade in steps, its words; what is pressed in)
+             h.subtitle, S.ribbon, cam, S.heat + (S.hot_note[0] ? 10 : 0));  // (a bare view: its fade in steps, its words; what is pressed in)
     if (!strcmp(key, S.drawn)) {
         return false;
     }
@@ -1476,6 +1490,42 @@ void update_room(int64_t now, float dt, bool touched)
     }
 }
 
+// The battery, from its gauge: charge (%), current (mA, + charging) and its own temperature. Read only (the gauge's
+// standard commands; nothing is written to it), for the log: charging warms the board as much as the game does.
+bool battery_read(int *soc, int *ma, float *temp_c)
+{
+    static i2c_master_dev_handle_t dev = nullptr;
+    static bool tried = false;
+    if (!dev && !tried) {
+        tried = true;
+        i2c_master_bus_handle_t bus = bsp_i2c_init() == ESP_OK ? bsp_i2c_get_handle() : nullptr;
+        i2c_device_config_t dc = {};
+        dc.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+        dc.device_address = BSP_BATTERY_I2C_ADDR;
+        dc.scl_speed_hz = 100000;
+        if (!bus || i2c_master_bus_add_device(bus, &dc, &dev) != ESP_OK) {
+            dev = nullptr;
+        }
+    }
+    if (!dev) {
+        return false;
+    }
+    auto reg = [](uint8_t r, int16_t *v) {
+        uint8_t b[2];
+        if (i2c_master_transmit_receive(dev, &r, 1, b, 2, 50) != ESP_OK) {
+            return false;
+        }
+        *v = int16_t(b[0] | b[1] << 8);
+        return true;
+    };
+    int16_t t, c, q;
+    if (!reg(0x06, &t) || !reg(0x0C, &c) || !reg(0x2C, &q)) {  // Temperature (0.1 K), Current, StateOfCharge
+        return false;
+    }
+    *temp_c = float(uint16_t(t)) / 10.f - 273.15f, *ma = c, *soc = q;
+    return true;
+}
+
 // The board's heat: the chip read every two seconds, and how far the game eases off for it (see WARM_C).
 void update_heat(int64_t now)
 {
@@ -1488,6 +1538,17 @@ void update_heat(int64_t now)
         return;
     }
     S.chip_c = c += float(S.heat_test);
+    int soc = 0, ma = 0;
+    float bc = 0;
+    if (battery_read(&soc, &ma, &bc)) {
+        S.bat_c = bc + float(S.heat_test), S.bat_soc = soc, S.bat_ma = ma;
+    }
+    if (S.bat_c >= BAT_ALARM_C) {
+        snprintf(S.hot_note, sizeof(S.hot_note), "The board is hot (its battery %.0f C): let it cool, out of the sun and off the charger", double(S.bat_c));
+    } else if (S.bat_c < BAT_ALARM_C - EASED_C) {
+        S.hot_note[0] = 0;
+    }
+    c = std::max(c, S.bat_c + BAT_OFFSET_C);  // (the hotter of the two, by its own marks)
     int h = c >= HOT_C ? 2 : c >= WARM_C ? std::max(S.heat, 1) : S.heat;
     if (h == 2 && c < HOT_C - EASED_C) {
         h = 1;
@@ -1500,6 +1561,71 @@ void update_heat(int64_t now)
                  h ? (h == 2 ? "15 frames a second while it cools" : "20 frames a second while it cools") : "full speed");
         S.heat = h;
     }
+}
+
+// Where the cores' time went since the last call: each core's idle share, then the three busiest tasks (per cent of
+// one core). The board's heat follows it: a core that never idles keeps the chip warm whatever the game draws.
+void cpu_line(char *out, int cap)
+{
+    out[0] = 0;
+#if configGENERATE_RUN_TIME_STATS && configUSE_TRACE_FACILITY
+    constexpr int MAX = 48;
+    struct Was {
+        TaskHandle_t h;
+        configRUN_TIME_COUNTER_TYPE t;
+    };
+    static TaskStatus_t *now_s = nullptr;
+    static Was *was = nullptr;
+    static int n_was = 0;
+    static configRUN_TIME_COUNTER_TYPE total_was = 0;
+    if (!now_s) {
+        now_s = static_cast<TaskStatus_t *>(heap_caps_malloc(sizeof(TaskStatus_t) * MAX, MALLOC_CAP_SPIRAM));
+        was = static_cast<Was *>(heap_caps_malloc(sizeof(Was) * MAX, MALLOC_CAP_SPIRAM));
+        if (!now_s || !was) {
+            return;
+        }
+    }
+    configRUN_TIME_COUNTER_TYPE total = 0;
+    const int n = int(uxTaskGetSystemState(now_s, MAX, &total));
+    const float span = float(total - total_was);
+    if (n_was > 0 && span > 0) {
+        int idle[2] = {-1, -1};
+        int top[3] = {-1, -1, -1};
+        float top_k[3] = {0, 0, 0};
+        for (int i = 0; i < n; ++i) {
+            configRUN_TIME_COUNTER_TYPE before = now_s[i].ulRunTimeCounter;  // (a task new since: all of its time)
+            for (int j = 0; j < n_was; ++j) {
+                if (was[j].h == now_s[i].xHandle) {
+                    before = was[j].t;
+                    break;
+                }
+            }
+            const float k = 100.f * float(now_s[i].ulRunTimeCounter - before) / span;
+            const char *name = now_s[i].pcTaskName;
+            if (strncmp(name, "IDLE", 4) == 0) {
+                idle[name[4] == '1'] = int(lroundf(k));
+                continue;
+            }
+            for (int t = 0; t < 3; ++t) {
+                if (k > top_k[t]) {
+                    for (int u = 2; u > t; --u) {
+                        top[u] = top[u - 1], top_k[u] = top_k[u - 1];
+                    }
+                    top[t] = i, top_k[t] = k;
+                    break;
+                }
+            }
+        }
+        int len = snprintf(out, size_t(cap), "cpu idle %d/%d%%", idle[0], idle[1]);
+        for (int t = 0; t < 3 && top[t] >= 0 && len < cap; ++t) {
+            len += snprintf(out + len, size_t(cap - len), ", %s %.0f%%", now_s[top[t]].pcTaskName, double(top_k[t]));
+        }
+    }
+    n_was = n, total_was = total;
+    for (int i = 0; i < n; ++i) {
+        was[i] = {now_s[i].xHandle, now_s[i].ulRunTimeCounter};
+    }
+#endif
 }
 
 // The panel's brightness: Glimdock's, dimmer in a dim room (the room sensors on), low asleep. A change comes in
@@ -1844,6 +1970,7 @@ void game_task(void *)
             rb_overlay_swap();
         }
         update_brightness(now);  // (before the frame goes: the panel's link is free then)
+        rb_input_rest(S.asleep);  // (asleep: the touch panel and the IMU read less often)
         update_heat(now);
         if (!S.asleep || S.still_frames <= 2 || drew) {
             rb_display_present();
@@ -1864,9 +1991,14 @@ void game_task(void *)
         if (now >= log_at) {
             prof[0] = 0;
             S.game->profile(prof, sizeof(prof));
-            ESP_LOGI(TAG, "game: %.1f fps%s, chip %.0f C%s, light %d, panel %d%%, touch skips %u; %s", frames / 10.0, S.asleep ? " (asleep)" : "", S.chip_c,
-                     S.heat == 2 ? " (hot: eased to 15 fps)" : S.heat ? " (warm: eased to 20 fps)" : "",
-                     int(lroundf(S.light)), S.bright_now, unsigned(rb_input_skipped()), prof);
+            char cpu[112], bat[48] = "battery ?";
+            cpu_line(cpu, sizeof(cpu));
+            if (S.bat_soc >= 0) {
+                snprintf(bat, sizeof(bat), "battery %d%%, %+d mA, %.0f C", S.bat_soc, S.bat_ma, double(S.bat_c));
+            }
+            ESP_LOGI(TAG, "game: %.1f fps%s, chip %.0f C%s, light %d, panel %d%%, touch skips %u; %s; %s; %s", frames / 10.0, S.asleep ? " (asleep)" : "",
+                     S.chip_c, S.heat == 2 ? " (hot: eased to 15 fps)" : S.heat ? " (warm: eased to 20 fps)" : "", int(lroundf(S.light)), S.bright_now,
+                     unsigned(rb_input_skipped()), bat, cpu, prof);
             frames = 0, log_at = now + 10000000;
         }
     }

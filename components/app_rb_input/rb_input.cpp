@@ -25,7 +25,7 @@
 
 namespace {
 const char *TAG = "rb_input";
-constexpr int PERIOD_MS = 10;
+constexpr int PERIOD_MS = 10, REST_MS = 50;  // a read's period: playing, resting (rb_input_rest)
 constexpr int LDR_DARK_CODE = 2196;  // the module's light sensor in the dark, its raw ADC code (as its driver has it)
 
 struct Key {
@@ -53,6 +53,7 @@ struct {
     Key keys[32];
     int count = 0;
     std::atomic<bool> pending{false}, running{false};
+    std::atomic<bool> rest{false};  // the game asleep: read every REST_MS
     int64_t start = 0;
     // the Interaction module (its own task: looking for it takes a while)
     std::atomic<bool> module {
@@ -356,10 +357,15 @@ void reader(void *)
         }
         I.motion = m;
         taskEXIT_CRITICAL(&I.lock);
-        vTaskDelayUntil(&wake, pdMS_TO_TICKS(PERIOD_MS));
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(I.rest ? REST_MS : PERIOD_MS));
     }
 }
 }  // namespace
+
+void rb_input_rest(bool rest)
+{
+    I.rest = rest;
+}
 
 esp_err_t rb_input_start(void)
 {

@@ -21,6 +21,10 @@
 - Fenders are one clean band round the tyre (they showed notches), and the
   dark line round the truck is gone.
 - A parked truck no longer throws dust or mud from the last wheel to move.
+- The board's heat: the game reads the battery's temperature as well as the
+  chip's and eases off when either runs warm. When the board itself is too
+  hot (its battery past 55 C: its spot, the sun, a charger), the title and
+  the pause card say so. Asleep, the touch panel is read less often.
 
 ## 0.2.0
 
