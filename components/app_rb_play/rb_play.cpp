@@ -78,9 +78,9 @@ constexpr int COMPASS_X_FRAME = 120, COMPASS_Y_FRAME = 78;  // and its compass (
 constexpr int TOGGLES = 5;
 const char *TOGGLE_NAMES[TOGGLES] = {"Tilt", "Flip", "Sound", "Pedals", "Room sensors"};
 const char *TOGGLE_WHAT[TOGGLES] = {"Steer and drive by tilting the board", "Tip the other way to drive forward", "The engine, the land and the music",
-                                    "The module's buttons drive and brake", "Dims in the dark, wakes as you come near"
+                                    "The module's buttons drive and brake", "Dims in the dark, wakes as you near"
                                    };
-const char *TOGGLE_ALONE[TOGGLES] = {"", "", "", "With the Interaction module: its buttons drive", "With the Interaction module's sensors"};
+const char *TOGGLE_ALONE[TOGGLES] = {"", "", "", "With the Interaction module's buttons", "With the Interaction module's sensors"};
 // Asleep: the title or the pause card left alone this long goes dark (no game drawn, the panel dim), until a touch, a
 // button or (the room sensors on) someone moving near the board wakes it.
 constexpr int64_t SLEEP_US = 180000000;
@@ -1000,7 +1000,8 @@ void draw_title_card(rb_overlay_t *o)
         const int y = TC_ROW0 + i * TC_ROW_H;
         const bool dim = i >= 3 && !S.module;  // (Pedals and the room sensors: dim without the module)
         rb_text(o, RB_TEXT_16, TC_X + 24, y + 2, 200, RB_ALIGN_LEFT, INK, dim ? 140 : 255, 0, 1, TOGGLE_NAMES[i]);
-        rb_text(o, RB_TEXT_13, TC_X + 24, y + 22, TC_W - 110, RB_ALIGN_LEFT, INK2, dim ? 140 : 255, 0, 1, dim ? TOGGLE_ALONE[i] : TOGGLE_WHAT[i]);
+        rb_text(o, RB_TEXT_13, TC_X + 24, y + 22, TC_W - 110, RB_ALIGN_LEFT, INK2, dim ? 140 : 255, 1, 1,  // (one line, clear of the switch)
+                dim ? TOGGLE_ALONE[i] : TOGGLE_WHAT[i]);
         draw_switch(o, TC_X + TC_W - 72, y + 4, v[i], dim);
         if (i < TOGGLES - 1) {
             rb_fill_round(o, TC_X + 20, y + TC_ROW_H - 4, TC_W - 40, 1, 0, PAPER_E, 255);

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Settings: each switch's line fits beside it (two ran under their switches).
+
 ## 0.2.0
 
 - Tows priced by how far out you are from the nearest camp and how bad the
