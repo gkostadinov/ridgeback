@@ -55,7 +55,11 @@ void Ridgeback::run_begin()
             ghost_pts_[i + 1] = p;
         }
         const size_t l = strlen(line);
-        snprintf(line + l, sizeof(line) - l, ". The pale truck is %s's run", b.leader == driver_ ? "your best" : driver_names_[b.leader]);
+        if (b.leader == driver_) {
+            snprintf(line + l, sizeof(line) - l, ". The pale truck is your best run");
+        } else {
+            snprintf(line + l, sizeof(line) - l, ". The pale truck is %s's run", driver_names_[b.leader]);
+        }
     }
     toast("%s", line);
 }
@@ -188,6 +192,49 @@ void Ridgeback::board_read(const uint8_t *d, int len)
 // ---- achievements --------------------------------------------------------------------------------
 
 // those the progress so far has earned (a clean trail is told as it is run: feats_due_)
+// ---- the trail of the day ---------------------------------------------------------------------------
+
+// One of the trails found (in a region open), picked afresh each day: by the date when the board knows it, else by the
+// game's own days. Run that day, it pays on top of what a run pays.
+int Ridgeback::daily_trail() const
+{
+    int pick[16], n = 0;
+    for (int t = 0; t < world_.challenge_count() && n < 16; ++t) {
+        if ((ch_found_ >> t & 1) && world_.challenge(t).region < world_.open_regions) {
+            pick[n++] = t;
+        }
+    }
+    if (n == 0) {
+        return -1;
+    }
+    uint32_t h = daily_key() * 2654435761u ^ world_.seed();
+    h ^= h >> 16, h *= 0x7feb352du, h ^= h >> 15;
+    return pick[h % uint32_t(n)];
+}
+
+int Ridgeback::daily_pay(int t) const
+{
+    const Challenge &c = world_.challenge(t);
+    return int(80 * float(std::min<int>(c.level, 3)) * REGION_PAY[c.region]) + 50;
+}
+
+void Ridgeback::daily_tell(float dt)
+{
+    if (demo_ || bot_ || ch_ >= 0 || menu_.open || (daily_wait_ -= dt) > 0) {
+        return;
+    }
+    daily_wait_ = 5;
+    const uint32_t key = daily_key();
+    const int t = daily_trail();
+    if (daily_told_ == key || t < 0) {
+        return;
+    }
+    daily_told_ = key;
+    if (daily_done_ != key) {
+        toast("The trail of the day: %s. Run it today for %d Marks more", trail_name(t), daily_pay(t));
+    }
+}
+
 uint32_t Ridgeback::feats_met() const
 {
     int places = 0, explored = 0, regions = 0;
@@ -215,7 +262,7 @@ uint32_t Ridgeback::feats_met() const
         places > 0, regions > 0, explored * 4 >= EXX * EXZ, world_.open_regions >= 2, world_.open_regions >= 3, world_.open_regions >= 4,
         trails > 0, false, n > 0 && trails >= n, popcount(summits_) >= 5, jobs_done_ >= 10, jobs_done_ >= 50, salvaged_ != 0,
         restored_ != 0, popcount(vehicles_) >= NTRUCKS, kitted, popcount(photos_) >= NSPECIES, distance_ >= 100000, distance_ >= 30000 && tows_ == 0,
-        night_m_ >= 5000, hooks_ >= 10, flips_ > 0, meteors_got_ > 0, popcount(crates_) >= 10, lifetime_ >= 20000,
+        night_m_ >= 5000, hooks_ >= 10, flips_ > 0, meteors_got_ > 0, popcount(crates_) >= 10, lifetime_ >= 20000, dailies_ >= 5,
     };
     uint32_t m = 0;
     for (int f = 0; f < NFEATS; ++f) {
@@ -449,7 +496,10 @@ void Ridgeback::passer_by(const TowQuote &q)
     static const char *const WHO[NREGIONS] = {"forester", "shepherd", "prospector", "ranger"};
     const bool near = q.off < NEAR_TRAIL;
     const float hours = near ? 2 + 2 * q.off / NEAR_TRAIL + 2 * rng_.f() : 6 + 4 * rng_.f();
-    tod_ = fmodf(tod_ + hours / 24, 1);
+    tod_ += hours / 24;
+    if (tod_ >= 1) {
+        tod_ = fmodf(tod_, 1.f), ++days_;
+    }
     V3 at;
     off_trails(truck_.p, &at);
     V3 way{0, 0, 1};

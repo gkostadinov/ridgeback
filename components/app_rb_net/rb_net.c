@@ -10,6 +10,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_netif_sntp.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "mbedtls/platform_util.h"
@@ -34,6 +35,11 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         atomic_store(&up, true);
         ESP_LOGI(TAG, "on the network");
+        static bool clock_started;
+        if (!clock_started) {  // the date (the game's trail of the day): from the time servers, kept up from now on
+            const esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+            clock_started = esp_netif_sntp_init(&sntp) == ESP_OK;
+        }
     }
 }
 

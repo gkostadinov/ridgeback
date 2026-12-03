@@ -54,6 +54,7 @@ void Ridgeback::start(bool demo, bool keep_land)
 {
     demo_ = demo, over_ = false, events_ = 0;
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
+    days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
     const bool keep = keep_land && world_.built();
     new_expedition(keep ? world_.seed() : FIRST_LAND, keep ? world_.rough() : 0);
     if (demo) {  // the title screen: a kitted truck exploring at a gentle pace
@@ -163,6 +164,11 @@ bool Ridgeback::load(const uint8_t *d, int size)
     for (int t = 0; version >= 14 && t < NTRUCKS; ++t) {
         custom[t] = r.get<uint32_t>();
     }
+    uint32_t days = 0, daily_done = 0;
+    uint16_t dailies = 0;
+    if (version >= 15) {
+        days = r.get<uint32_t>(), daily_done = r.get<uint32_t>(), dailies = r.get<uint16_t>();
+    }
     if (gen != WORLD_GEN) {  // (laid out by other rules: from its camp, no pin)
         have_spot = false, pin_on_ = false;
     }
@@ -178,6 +184,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
     }
     salvaged_ = salvaged, tow_ = -1, tow_free_ = false;  // (a tow under way when it was kept: the wreck back where it lay)
     feats_ = feats, night_m_ = std::max(0.f, night_m), hooks_ = hooks, flips_ = flips, tows_ = tows, feat_wait_ = 3;
+    days_ = days, daily_done_ = daily_done, dailies_ = dailies, daily_told_ = 0, daily_wait_ = 8;
     if (world_.build(seed, land_rough())) {  // (another land than the one there)
         scenery_.build(world_);
         index_lines();
@@ -332,6 +339,7 @@ void Ridgeback::board(char out[NOTES][NOTE_LEN]) const
         {F_ALBUM, popcount(photos_), NSPECIES, "animals photographed"},
         {F_TRAILS, popcount(ch_done_), world_.challenge_count(), "trails"},
         {F_MAPPER, explored * 100 / (EXX * EXZ), 25, "% of the map"},
+        {F_DAILY, dailies_, 5, "trails of the day"},
     };
     struct Num {  // a count as said: thousands marked off
         char s[16];
@@ -451,6 +459,9 @@ int Ridgeback::save(uint8_t *out, int cap) const
     for (const uint32_t c : custom_) {
         w.put(c);
     }
+    w.put(days_);
+    w.put(daily_done_);
+    w.put(uint16_t(std::min(dailies_, 65535)));
     // (last: what the title shows of it without loading it: its notes, their length, the progress)
     char notes[NOTES][NOTE_LEN];
     board(notes);
@@ -471,6 +482,7 @@ void Ridgeback::step(float dt, const Input &input_in)
     ++steps_;
     camera_ = input_in.camera;  // (whatever else the input is set aside for: a reveal, a swallowed tap)
     level_ = demo_ || bot_ ? 1 : uint8_t(std::min<int>(input_in.level, 2));
+    day_in_ = input_in.day;
     dt_avg_ += (std::min(dt, 0.2f) - dt_avg_) * 0.05f;  // the frames' pace (for the vistas)
     dt = std::min(dt, 0.1f);
     toasts(dt);
@@ -526,7 +538,10 @@ void Ridgeback::step(float dt, const Input &input_in)
     }
     time_ += dt;
     // the clock: a minute an hour, nights as long as days
-    tod_ = fmodf(tod_ + dt / DAY, 1.f);
+    tod_ += dt / DAY;
+    if (tod_ >= 1) {
+        tod_ = fmodf(tod_, 1.f), ++days_;
+    }
     weather_step(dt);
     Input in = input;
     if (demo_ || bot_) {

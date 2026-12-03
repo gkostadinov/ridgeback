@@ -616,6 +616,10 @@ void Ridgeback::map_marks(Hud *out) const
         snprintf(jn, sizeof(jn), "Job · %d m", int(flat_dist(job_spot(), truck_.p)));
         add(job_spot(), job_.kind == J_RECOVER ? ICON_HOOK : job_.kind == J_SCOUT ? ICON_PIN : ICON_CRATE, 2, jn);
     }
+    const int today = daily_done_ != daily_key() ? daily_trail() : -1;  // (the trail of the day, not yet run: marked as a job is)
+    if (today >= 0) {
+        add(world_.challenge(today).flag[0], ICON_FLAG, 2, "Trail of the day");
+    }
     for (int pass = 0; pass < 2; ++pass) {  // (camps first: they matter most when the marks run out)
         for (int s = 0; s < world_.site_count(); ++s) {
             const Site &site = world_.site(s);
@@ -635,7 +639,7 @@ void Ridgeback::map_marks(Hud *out) const
         }
     }
     for (int c = 0; c < world_.challenge_count(); ++c) {
-        if (ch_found_ >> c & 1) {
+        if ((ch_found_ >> c & 1) && c != today) {
             add(world_.challenge(c).flag[0], ICON_FLAG, ch_done_ >> c & 1 ? 1 : 7, near ? trail_name(c) : "");
         }
     }

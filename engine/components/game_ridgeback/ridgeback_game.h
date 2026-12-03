@@ -52,7 +52,7 @@ constexpr int EXX = 46, EXZ = 72;  // the explored map: 20 m cells
 constexpr float EXC = 20;
 constexpr int EXPLORED_BYTES = (EXX * EXZ + 7) / 8;
 constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
-constexpr uint16_t SAVE_VERSION = 14;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed; 10: wrecks salvaged; 11: the next storm; 12: each truck's paint, achievements, progress; 13: notes for the title; 14: each truck's own colour (the camera's)
+constexpr uint16_t SAVE_VERSION = 15;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen; 9: lands crossed; 10: wrecks salvaged; 11: the next storm; 12: each truck's paint, achievements, progress; 13: notes for the title; 14: each truck's own colour (the camera's); 15: the trail of the day
 constexpr uint16_t PROGRESS_TAG = 0x2550;  // "P%": a save's last two bytes, after its progress (per mille)
 constexpr int NOTES = 3, NOTE_LEN = 64;    // the title's message board: what is next, from the save's end
 // How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
@@ -114,7 +114,7 @@ constexpr uint8_t FACTORY_PAINT[5] = {0, 3, 5, 1, 6};  // Ember, Olive, Slate, C
 // Achievements: kept with the driver's progress (a new expedition keeps them), each said once as it is earned.
 enum Feat {
     F_FIRST_FIND, F_LOGBOOK, F_MAPPER, F_PASS2, F_PASS3, F_PASS4, F_TRAIL, F_CLEAN, F_TRAILS, F_SUMMITS, F_JOBS10, F_JOBS50, F_SALVAGE,
-    F_CABIN, F_FLEET, F_KITTED, F_ALBUM, F_FAR, F_SELF, F_NIGHT, F_WINCH, F_RIGHTED, F_STAR, F_CRATES, F_RICH, NFEATS
+    F_CABIN, F_FLEET, F_KITTED, F_ALBUM, F_FAR, F_SELF, F_NIGHT, F_WINCH, F_RIGHTED, F_STAR, F_CRATES, F_RICH, F_DAILY, NFEATS
 };
 struct FeatInfo {
     const char *name, *what;
@@ -146,6 +146,7 @@ constexpr FeatInfo FEATS[NFEATS] = {
     {"Stargazer", "Find a fallen star", ICON_MOON},
     {"Crate digger", "Find 10 crates", ICON_CRATE},
     {"Well off", "Earn 20,000 Marks in all", ICON_COIN},
+    {"Daily driver", "Run the trail of the day on 5 days", ICON_FLAG},
 };
 
 constexpr float WFORCE[4] = {5500, 9000, 13000, 18000};  // the garage's winches' pull, N (a truck's own winch times it)
@@ -330,6 +331,10 @@ private:
     uint32_t feats_ = 0, feats_due_ = 0;
     float night_m_ = 0, feat_wait_ = 0;
     int hooks_ = 0, flips_ = 0, feat_page_ = 0;
+    // the trail of the day: one of the trails found, a new one each day (the date's, else the game's days), paying extra
+    uint32_t day_in_ = 0, days_ = 0, daily_done_ = 0, daily_told_ = 0;  // the date given; the game's days; the day it was run, said
+    int dailies_ = 0;                                                   // days it was run on
+    float daily_wait_ = 8;
     Job job_, offers_[3];
     // the run
     float time_ = 0, tod_ = 0.3f, fuel_ = 40, condition_ = 1;
@@ -672,6 +677,13 @@ private:
     void wildlife(float dt);
 
     void challenges(float dt);
+    uint32_t daily_key() const  // today: the date's day, else the game's (marked apart, so the date coming in starts afresh)
+    {
+        return day_in_ ? day_in_ : 0x80000000u | days_;
+    }
+    int daily_trail() const;      // today's trail (one found, in a region open), or -1
+    int daily_pay(int t) const;   // what it pays on top, run today
+    void daily_tell(float dt);    // said once a session, a while after setting off
 
     const char *trail_name(int t) const  // a challenge trail's name (its own: the regions' crawls keep theirs)
     {

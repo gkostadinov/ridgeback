@@ -1247,6 +1247,7 @@ void Ridgeback::progress(float dt)
     meteorites(dt);
     wildlife(dt);
     check_feats(dt);
+    daily_tell(dt);
     if (!demo_ && !bot_ && jobs_done_ < 3 && lifetime_ < 600 && hint_ < 4) {  // a new driver's tips, a minute or so apart
         static const float AT[4] = {25, 70, 125, 190};
         static const char *const TIP[4] = {
@@ -1666,7 +1667,11 @@ void Ridgeback::challenges(float dt)
         }
         if (ch_ < 0 && d < 7 && sp < 1.5f && !menu_.open && sign_hint_ != t) {  // stopped at its sign: say how to start
             sign_hint_ = t;
-            toast("%s, %d m: %s to start%s", trail_name(t), int(trail_length(c)), act(false), ch_done_ >> t & 1 ? " again" : "");
+            if (t == daily_trail() && daily_done_ != daily_key()) {
+                toast("%s, the trail of the day (+%d Marks), %d m: %s to start", trail_name(t), daily_pay(t), int(trail_length(c)), act(false));
+            } else {
+                toast("%s, %d m: %s to start%s", trail_name(t), int(trail_length(c)), act(false), ch_done_ >> t & 1 ? " again" : "");
+            }
             events_ |= EV_POWER;
         }
     }
@@ -1688,6 +1693,12 @@ void Ridgeback::challenges(float dt)
             feats_due_ |= ch_clean_ ? 1u << F_CLEAN : 0u;
             toast("%s done%s +%d Marks, +%d rep", trail_name(ch_), first && ch_clean_ ? ", clean!" : "!", pay, rep);
             run_end();
+            if (ch_ == daily_trail() && daily_done_ != daily_key()) {
+                const int extra = daily_pay(ch_);
+                earn(extra);
+                daily_done_ = daily_key(), daily_told_ = daily_done_, ++dailies_;
+                toast("The trail of the day: +%d Marks more. Another %s", extra, day_in_ ? "tomorrow" : "with the next day");
+            }
             unlock_trucks();
             events_ |= EV_LEVEL | EV_FANFARE | EV_SAVE;
             ch_ = -1;  // (a pass it opened: said as the next frame finds it open)

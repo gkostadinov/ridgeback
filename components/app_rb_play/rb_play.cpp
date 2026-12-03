@@ -6,6 +6,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include <algorithm>
 #include <memory>
@@ -101,6 +102,13 @@ constexpr int64_t HEAT_FRAME_US[3] = {0, 50000, 66667};  // a frame's shortest t
 const char *const DRIVER_NAMES[RB_DRIVERS] = {"Fox", "Hawk", "Bear", "Elk"};
 constexpr uint32_t DRIVER_COLOURS[RB_DRIVERS] = {RUST, 0x4F7FA8, MOSS, BRASS_D};
 static_assert(RB_BOARD_CAP >= games::RIDGEBACK_BOARD_CAP, "the trail board's room");
+
+// Today as days since 1970 (UTC), once the network has set the clock (the game's trail of the day); 0 before.
+uint32_t today()
+{
+    const time_t now = time(nullptr);
+    return now > 1700000000 ? uint32_t(now / 86400) : 0;
+}
 enum TitleCard { TC_NONE, TC_DRIVERS, TC_SETTINGS, TC_PHOTO };
 // a driver's level (games::Input::level): its name and its pill's colours on the drivers card
 const char *const LEVEL_NAMES[3] = {"Easy", "Normal", "Hard"};
@@ -1883,6 +1891,7 @@ void game_task(void *)
             }
             in.camera = rb_camera_fitted();  // (the paint shop can scan a colour)
             in.level = S.prefs.level[S.prefs.driver];
+            in.day = today();
             if (S.board) {  // (a run on the trail board: kept for all the drivers)
                 const int n = games::ridgeback_board_get(*S.game, S.board, RB_BOARD_CAP, &S.board_seq);
                 if (n > 0) {

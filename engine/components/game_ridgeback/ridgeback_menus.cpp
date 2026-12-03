@@ -533,8 +533,8 @@ void Ridgeback::open_menu(MenuKind k)
     case M_RECORDS: {  // how far along: the achievements, the album, the numbers
         snprintf(menu_.title, sizeof(menu_.title), "Records \xC2\xB7 %d%% done", progress() / 10);
         menu_.title_icon = ICON_BOOK;
-        snprintf(menu_.body, sizeof(menu_.body), "%.1f km driven, %.1f by night  \xC2\xB7  %d jobs  \xC2\xB7  %d Marks earned  \xC2\xB7  %d winched  \xC2\xB7  %d tows",
-                 double(distance_ / 1000), double(night_m_ / 1000), jobs_done_, lifetime_, hooks_, tows_);
+        snprintf(menu_.body, sizeof(menu_.body), "%.1f km driven, %.1f by night  \xC2\xB7  %d jobs  \xC2\xB7  %d Marks earned  \xC2\xB7  %d winched  \xC2\xB7  %d tows  \xC2\xB7  %d trails of the day",
+                 double(distance_ / 1000), double(night_m_ / 1000), jobs_done_, lifetime_, hooks_, tows_, dailies_);
         snprintf(note, sizeof(note), "%d of %d", popcount(feats_), int(NFEATS));
         row(0, true, note, "Achievements");
         deco(0, ICON_FLAG, "Kept with you from land to land");

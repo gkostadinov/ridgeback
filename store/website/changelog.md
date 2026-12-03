@@ -32,6 +32,11 @@
 - Challenge trails keep every driver's best time. The start says the best on
   the board, a pale truck drives the leader's run alongside you, and the
   finish says where your time stands; the clock shows on the way.
+- The trail of the day: each day one of the trails you have found pays extra
+  when run that day (said when you set off, and marked on the map). Five days
+  earn a new achievement, Daily driver. On the network the board learns the
+  date from the internet's time servers (pool.ntp.org); without it the game's
+  own days count.
 
 ## 0.2.0
 
