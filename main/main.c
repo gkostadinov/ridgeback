@@ -34,10 +34,12 @@ static const char *TAG = "ridgeback";
 #define DRIVER_KEY "rb_driver"
 #define ROOM_KEY "rb_room"
 #define CAMERA_KEY "rb_cam"
+#define LEVELS_KEY "rb_levels"  // (each driver's level: a byte each)
+#define BOARD_KEY "rb_board"    // (the trail board the drivers share)
 static const char *const PHOTO_KEYS[RB_DRIVERS] = {"rb_photo1", "rb_photo2", "rb_photo3", "rb_photo4"};
 static const char *const SAVE_KEYS[RB_DRIVERS] = {"save9", "rb_save2", "rb_save3", "rb_save4"};
 enum { SAVE_CAP = RB_SAVE_CAP };
-enum { ASK_HEALTHY = 1 << 0, ASK_BACK = 1 << 1, ASK_SAVE = 1 << 2, ASK_PREFS = 1 << 3, ASK_PHOTO = 1 << 4 };
+enum { ASK_HEALTHY = 1 << 0, ASK_BACK = 1 << 1, ASK_SAVE = 1 << 2, ASK_PREFS = 1 << 3, ASK_PHOTO = 1 << 4, ASK_BOARD = 1 << 5 };
 
 static struct {
     TaskHandle_t main_task;
@@ -50,6 +52,8 @@ static struct {
     uint16_t *photo[RB_DRIVERS];  // the badge photos read at start (PSRAM), and the one to write next (or remove)
     bool has_photo[RB_DRIVERS];
     uint16_t *photo_new;
+    uint8_t *board, *board_new, *board_out;  // the trail board read at start, the one to write next and its copy (PSRAM)
+    int board_len, board_new_len;
     int photo_driver;
     bool photo_gone;
 } M = {.lock = portMUX_INITIALIZER_UNLOCKED};
@@ -57,6 +61,9 @@ static struct {
 static void load_saved(rb_prefs_t *prefs)
 {
     prefs->tilt = true, prefs->flip = false, prefs->sound = true, prefs->pedals = true, prefs->room = true, prefs->camera = 0xFF, prefs->driver = 0, prefs->best = 0;  // (the volume: set before)
+    for (int d = 0; d < RB_DRIVERS; ++d) {
+        prefs->level[d] = 1;  // (Normal)
+    }
     nvs_handle_t h;
     if (nvs_open(GAMES_NS, NVS_READONLY, &h) != ESP_OK) {
         return;
@@ -87,6 +94,13 @@ static void load_saved(rb_prefs_t *prefs)
         prefs->driver = v < RB_DRIVERS ? v : 0;
     }
     uint32_t best;
+    uint8_t levels[RB_DRIVERS];
+    size_t levels_len = sizeof(levels);
+    if (nvs_get_blob(h, LEVELS_KEY, levels, &levels_len) == ESP_OK && levels_len == sizeof(levels)) {
+        for (int d = 0; d < RB_DRIVERS; ++d) {
+            prefs->level[d] = levels[d] < 3 ? levels[d] : 1;
+        }
+    }
     if (nvs_get_u32(h, BEST_KEY, &best) == ESP_OK) {
         prefs->best = best;
     }
@@ -132,6 +146,31 @@ static void want_photo(int driver, const uint16_t *photo)
     M.photo_driver = driver, M.photo_gone = !photo;
     taskEXIT_CRITICAL(&M.lock);
     xTaskNotify(M.main_task, ASK_PHOTO, eSetBits);
+}
+static void want_board(const uint8_t *data, int len)
+{
+    if (len <= 0 || len > RB_BOARD_CAP || !M.board_new) {
+        return;
+    }
+    taskENTER_CRITICAL(&M.lock);
+    memcpy(M.board_new, data, (size_t)len);
+    M.board_new_len = len;
+    taskEXIT_CRITICAL(&M.lock);
+    xTaskNotify(M.main_task, ASK_BOARD, eSetBits);
+}
+static void write_board(void)
+{
+    taskENTER_CRITICAL(&M.lock);
+    const int len = M.board_new_len;
+    memcpy(M.board_out, M.board_new, (size_t)len);
+    taskEXIT_CRITICAL(&M.lock);
+    nvs_handle_t h;
+    if (len > 0 && nvs_open(GAMES_NS, NVS_READWRITE, &h) == ESP_OK) {
+        if (nvs_set_blob(h, BOARD_KEY, M.board_out, (size_t)len) != ESP_OK || nvs_commit(h) != ESP_OK) {
+            ESP_LOGW(TAG, "the trail board wasn't written");
+        }
+        nvs_close(h);
+    }
 }
 static void want_back(void)
 {
@@ -186,6 +225,7 @@ static void write_prefs(void)
         nvs_set_u8(h, VOLUME_KEY, p.volume);
         nvs_set_u8(h, DRIVER_KEY, p.driver);
         nvs_set_u32(h, BEST_KEY, p.best);
+        nvs_set_blob(h, LEVELS_KEY, p.level, sizeof(p.level));
         nvs_commit(h);
         nvs_close(h);
     }
@@ -243,6 +283,9 @@ void app_main(void)
         M.photo[d] = heap_caps_malloc(RB_PHOTO_BYTES, MALLOC_CAP_SPIRAM);
     }
     M.photo_new = heap_caps_malloc(RB_PHOTO_BYTES, MALLOC_CAP_SPIRAM);
+    M.board = heap_caps_malloc(RB_BOARD_CAP, MALLOC_CAP_SPIRAM);
+    M.board_new = heap_caps_malloc(RB_BOARD_CAP, MALLOC_CAP_SPIRAM);
+    M.board_out = heap_caps_malloc(RB_BOARD_CAP, MALLOC_CAP_SPIRAM);
     rb_play_config_t play = {0};
     play.prefs.volume = (uint8_t)volume;
     load_saved(&play.prefs);
@@ -256,6 +299,17 @@ void app_main(void)
     play.want_prefs = want_prefs;
     play.want_back = want_back;
     play.want_photo = want_photo;
+    play.want_board = want_board;
+    {
+        nvs_handle_t h;
+        size_t len = RB_BOARD_CAP;
+        if (M.board && nvs_open(GAMES_NS, NVS_READONLY, &h) == ESP_OK) {
+            M.board_len = nvs_get_blob(h, BOARD_KEY, M.board, &len) == ESP_OK ? (int)len : 0;
+            nvs_close(h);
+        }
+        play.board = M.board_len > 0 ? M.board : NULL;
+        play.board_len = M.board_len;
+    }
     nvs_stats_t stats = {0};
     nvs_get_stats(NULL, &stats);
     ESP_LOGI(TAG, "saved games: %d, %d, %d, %d bytes; photos %d%d%d%d; driver %d; NVS %u of %u entries used", M.loaded_len[0], M.loaded_len[1],
@@ -285,6 +339,9 @@ void app_main(void)
         }
         if (asks & ASK_PHOTO) {
             write_photo();
+        }
+        if (asks & ASK_BOARD) {
+            write_board();
         }
         if (asks & ASK_BACK) {
             ESP_LOGI(TAG, "back: to Vibe Mode");

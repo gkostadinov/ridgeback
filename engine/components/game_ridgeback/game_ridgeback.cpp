@@ -470,6 +470,7 @@ void Ridgeback::step(float dt, const Input &input_in)
 {
     ++steps_;
     camera_ = input_in.camera;  // (whatever else the input is set aside for: a reveal, a swallowed tap)
+    level_ = demo_ || bot_ ? 1 : uint8_t(std::min<int>(input_in.level, 2));
     dt_avg_ += (std::min(dt, 0.2f) - dt_avg_) * 0.05f;  // the frames' pace (for the vistas)
     dt = std::min(dt, 0.1f);
     toasts(dt);
@@ -633,6 +634,7 @@ void Ridgeback::render(uint16_t *fb)
     v.beacon_at = pin_on_ ? pin_ : job_spot();
     v.stranded_on = job_.kind == J_RECOVER || stranded_leave_ > 0, v.stranded = stranded_, v.stranded_yaw = stranded_yaw_;
     v.trail = ch_, v.trail_next = ch_next_, v.trails_done = ch_done_;
+    v.ghost_on = ghost_at(&v.ghost, &v.ghost_yaw);
     v.meteors = meteors_;
     v.crates_found = crates_;
     v.summits_done = summits_;
@@ -1291,6 +1293,16 @@ int Ridgeback::nearest_base(V3 p) const
 std::unique_ptr<Game> make_ridgeback()
 {
     return std::make_unique<rb::Ridgeback>();
+}
+
+uint32_t ridgeback_board_set(Game &g, const uint8_t *board, int len, int driver, const char *const names[4])
+{
+    return static_cast<rb::Ridgeback &>(g).set_board(board, len, driver, names);
+}
+
+int ridgeback_board_get(Game &g, uint8_t *out, int cap, uint32_t *seq)
+{
+    return static_cast<rb::Ridgeback &>(g).get_board(out, cap, seq);
 }
 
 int ridgeback_progress(const uint8_t *save, int len)

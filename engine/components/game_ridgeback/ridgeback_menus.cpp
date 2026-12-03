@@ -76,7 +76,7 @@ void Ridgeback::action()
             truck_.step(STEP, world_);
         }
         truck_.v = truck_.w = V3{0, 0, 0};
-        condition_ = std::max(0.f, condition_ - 0.05f * armour());
+        wear(0.05f * armour());
         rolled_ = false;
         ch_clean_ = false;
         toast("Back on its wheels: %d jack%s left", jacks_, jacks_ == 1 ? "" : "s");
@@ -107,6 +107,7 @@ void Ridgeback::action()
                 ch_found_ = uint16_t(ch_found_ | 1 << t);
                 ch_ = t, ch_next_ = 1, ch_clean_ = true;
                 toast("%s: %d flags. No righting, no going back: a clean run pays half again", trail_name(t), ch.n - 1);
+                run_begin();
                 events_ |= EV_POWER;
                 return;
             }
@@ -136,7 +137,7 @@ void Ridgeback::button(int b)
     }
     switch (b) {
     case 0:
-        low_ = !low_;
+        low_ = !low_, auto_low_ = false;  // (the driver's own choice: kept)
         toast(low_ ? "Low range: slow and strong" : "High range");
         break;
     case 1:
@@ -1337,7 +1338,9 @@ void Ridgeback::refresh_hud_line()
 {
     if (ch_ >= 0) {
         const Challenge &c = world_.challenge(ch_);
-        snprintf(line_, sizeof(line_), "%s · flag %d of %d · %d m", trail_name(ch_), ch_next_, c.n - 1, int(flat_dist(c.flag[ch_next_], truck_.p)));
+        const int s = int(ch_time_);
+        snprintf(line_, sizeof(line_), "%s · flag %d of %d · %d m · %d:%02d", trail_name(ch_), ch_next_, c.n - 1, int(flat_dist(c.flag[ch_next_], truck_.p)), s / 60,
+                 s % 60);
         return;
     }
     if (tow_ >= 0) {

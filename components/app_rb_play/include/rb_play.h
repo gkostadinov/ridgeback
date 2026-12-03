@@ -17,6 +17,7 @@ extern "C" {
 // Drivers: each their own expedition (saved apart), for more than one person playing on the board.
 #define RB_DRIVERS 4
 #define RB_SAVE_CAP 2048
+#define RB_BOARD_CAP 6144  // the trail board (games::RIDGEBACK_BOARD_CAP, rounded up)
 // A driver's photo for their badge (taken with the camera module): RB_PHOTO_SIDE square, RGB565 in native byte order.
 #define RB_PHOTO_SIDE 40
 #define RB_PHOTO_BYTES (RB_PHOTO_SIDE * RB_PHOTO_SIDE * 2)
@@ -29,6 +30,7 @@ typedef struct {
     uint8_t driver;          // the driver playing, 0..RB_DRIVERS-1: whose expedition Play goes on with
     uint8_t camera;          // how the camera's view is turned (rb_camera.h: quarter turns | mirrors); 0xFF: as its sensor sits
     uint32_t best;           // the best score kept
+    uint8_t level[RB_DRIVERS];  // each driver's level: 0 Easy, 1 Normal, 2 Hard (games::Input::level)
 } rb_prefs_t;
 
 typedef struct {
@@ -37,11 +39,14 @@ typedef struct {
     const uint16_t *photo[RB_DRIVERS];  // each driver's badge photo (RB_PHOTO_BYTES), or NULL
     rb_prefs_t prefs;
     int volume;           // the volume the speaker started at, 0..100 (as prefs.volume)
+    const uint8_t *board;  // the trail board the drivers share (their best times, the leader's ghost), or NULL
+    int board_len;
     // Called from the game task; copy what you need and return at once.
     void (*want_save)(int driver, const uint8_t *data, int len);
     void (*want_prefs)(const rb_prefs_t *prefs);
     void (*want_photo)(int driver, const uint16_t *photo);  // a new badge photo (RB_PHOTO_BYTES), or NULL: removed
     void (*want_back)(void);  // the player asked to leave (to Vibe Mode)
+    void (*want_board)(const uint8_t *data, int len);  // the trail board changed (at most RB_BOARD_CAP)
 } rb_play_config_t;
 
 esp_err_t rb_play_start(const rb_play_config_t *config);

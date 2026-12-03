@@ -12,4 +12,10 @@ std::unique_ptr<Game> make_ridgeback();
 int ridgeback_progress(const uint8_t *save, int len);
 // And its notes for the title's message board (what is next), up to max lines of 64; how many (0: a save without them).
 int ridgeback_notes(const uint8_t *save, int len, char lines[][64], int max);
+// The trail board the drivers share (each one's best time on each trail of a land, the leader's run as a ghost): the
+// app's copy given, with whose runs are driven now (0..3) and the four drivers' names; returns its seq.
+uint32_t ridgeback_board_set(Game &g, const uint8_t *board, int len, int driver, const char *const names[4]);
+// The board when it changed since *seq (its length, *seq brought up to date), else 0. At most RIDGEBACK_BOARD_CAP.
+int ridgeback_board_get(Game &g, uint8_t *out, int cap, uint32_t *seq);
+constexpr int RIDGEBACK_BOARD_CAP = 4 + 12 * (19 + 2 * 240);
 }

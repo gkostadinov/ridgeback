@@ -100,7 +100,12 @@ constexpr int64_t HEAT_FRAME_US[3] = {0, 50000, 66667};  // a frame's shortest t
 // the drivers: each a name and a colour, and an expedition of their own
 const char *const DRIVER_NAMES[RB_DRIVERS] = {"Fox", "Hawk", "Bear", "Elk"};
 constexpr uint32_t DRIVER_COLOURS[RB_DRIVERS] = {RUST, 0x4F7FA8, MOSS, BRASS_D};
+static_assert(RB_BOARD_CAP >= games::RIDGEBACK_BOARD_CAP, "the trail board's room");
 enum TitleCard { TC_NONE, TC_DRIVERS, TC_SETTINGS, TC_PHOTO };
+// a driver's level (games::Input::level): its name and its pill's colours on the drivers card
+const char *const LEVEL_NAMES[3] = {"Easy", "Normal", "Hard"};
+constexpr uint32_t LEVEL_FILL[3] = {MOSS, PAPER_D, RUST}, LEVEL_EDGE[3] = {MOSS_D, PAPER_E, RUST_D};
+constexpr int LEVEL_W = 66;
 enum Busy { BUSY_NONE, BUSY_TITLE, BUSY_PLAY };  // a slow change asked for: the title (its land made), an expedition (made, loaded)
 // The camera's cards (a driver's photo, the paint shop's scan): its view in a disc, the buttons under it, and the scan's
 // colour in a disc of its own (panel pixels).
@@ -175,6 +180,9 @@ struct {
     float bat_c = -100;                     // the battery's own temperature (-100: not known), its charge and current
     int bat_soc = -1, bat_ma = 0;
     char hot_note[96] = "";                 // the board too hot (BAT_ALARM_C): said on the title's ribbon and the pause card
+    uint8_t *board = nullptr;               // the trail board the drivers share (PSRAM), its length, and the game's seq of it
+    int board_len = 0;
+    uint32_t board_seq = 0;
     int heat = 0, heat_test = 0;            // 0 cool, 1 warm, 2 hot (HEAT_FRAME_US)
     int64_t heat_at = 0;
     int title_card = TC_NONE;               // a card over the title: the drivers, or the settings
@@ -993,9 +1001,17 @@ void draw_title_card(rb_overlay_t *o)
             done_words(how, sizeof(how), d);
             const bool cam = rb_camera_fitted() || S.has_photo[d];  // (a photo for the badge: the camera's button)
             rb_text(o, RB_TEXT_16, TC_X + 16 + 60, y + 6, TC_W - 32 - 150, RB_ALIGN_LEFT, INK, 255, 0, 1, DRIVER_NAMES[d]);
-            rb_text(o, RB_TEXT_13, TC_X + 16 + 60, y + 27, TC_W - 32 - (cam ? 120 : 70), RB_ALIGN_LEFT, INK2, 255, 0, 1, how);
+            rb_text(o, RB_TEXT_13, TC_X + 16 + 60, y + 27, TC_W - 32 - (cam ? 214 : 164), RB_ALIGN_LEFT, INK2, 255, 0, 1, how);
             if (on) {
                 rb_text(o, RB_TEXT_13, TC_X + TC_W - (cam ? 150 : 110), y + 6, 80, RB_ALIGN_RIGHT, MOSS_D, 255, 0, 1, "driving");
+            }
+            {
+                // their level: a pill, tapped round Easy, Normal, Hard
+                const int lv = std::min<int>(S.prefs.level[d], 2), px = TC_X + TC_W - (cam ? 150 : 110) + 6, py = y + 25;
+                const uint32_t fill = LEVEL_FILL[lv], edge = LEVEL_EDGE[lv];
+                rb_fill_round(o, px, py + 2, LEVEL_W, 22, 11, edge, 255);
+                rb_fill_round(o, px, py, LEVEL_W, 22, 11, fill, 255);
+                rb_text(o, RB_TEXT_13, px, py + (22 - rb_text_height(RB_TEXT_13)) / 2, LEVEL_W, RB_ALIGN_CENTER, lv == 1 ? INK : CREAM, 255, 0, 1, LEVEL_NAMES[lv]);
             }
             if (cam) {
                 const int cx = TC_X + TC_W - 46, cy = y + (TC_DRV_H - 4) / 2;
@@ -1004,8 +1020,8 @@ void draw_title_card(rb_overlay_t *o)
                 icon(o, games::ICON_CAMERA, cx - 12, cy - 12, INK, INK3, 255);
             }
         }
-        rb_text(o, RB_TEXT_13, TC_X + 30, TC_ROW0 + RB_DRIVERS * (TC_DRV_H + 6) + 12, TC_W - 60, RB_ALIGN_CENTER, INK2, 255, 1, 2,
-                rb_camera_fitted() ? "Tap a driver to drive. The camera takes a photo for their badge." : "Tap a driver to drive: each has an expedition of their own.");
+        rb_text(o, RB_TEXT_13, TC_X + 30, TC_ROW0 + RB_DRIVERS * (TC_DRV_H + 6) + 10, TC_W - 60, RB_ALIGN_CENTER, INK2, 255, 1, 3,
+                "Tap a driver to drive, their level to change it. Easy: cheap tows, no damage. Hard: dear fuel, a short slate.");
         return;
     }
     const bool v[TOGGLES] = {S.prefs.tilt, S.prefs.flip, S.prefs.sound, S.prefs.pedals, S.prefs.room};
@@ -1116,7 +1132,7 @@ bool update_hud(int64_t now)
              unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000,
              int(h.cinematic * 10) + int(h.cargo * 50) * 10000000 + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000 + int(h.night * 4) * 100000 +
              int(h.quiet) * 1000000, h.title,
-             h.subtitle, S.ribbon, cam, S.heat + (S.hot_note[0] ? 10 : 0));  // (a bare view: its fade in steps, its words; what is pressed in)
+             h.subtitle, S.ribbon, cam, S.heat + (S.hot_note[0] ? 10 : 0) + 100 * (S.prefs.level[0] + 3 * S.prefs.level[1] + 9 * S.prefs.level[2] + 27 * S.prefs.level[3]));  // (a bare view: its fade in steps, its words; what is pressed in)
     if (!strcmp(key, S.drawn)) {
         return false;
     }
@@ -1323,6 +1339,7 @@ void start_play(bool fresh)
         } else {
             S.game->reset(seed, false);
         }
+        S.board_seq = games::ridgeback_board_set(*S.game, S.board, S.board_len, d, DRIVER_NAMES);  // (whose runs: theirs)
         S.title_card = TC_NONE;
         S.game->take_events();
     }
@@ -1422,7 +1439,18 @@ void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
         if (S.title_card == TC_DRIVERS) {
             for (int d = 0; d < RB_DRIVERS; ++d) {
                 const int y = TC_ROW0 + d * (TC_DRV_H + 6);
-                if ((rb_camera_fitted() || S.has_photo[d]) && in_box(tx, ty, TC_X + TC_W - 80, y - 3, 70, TC_DRV_H + 6)) {
+                const bool cam = rb_camera_fitted() || S.has_photo[d];
+                if (in_box(tx, ty, TC_X + TC_W - (cam ? 150 : 110) - 4, y + 16, LEVEL_W + 10, 40)) {  // (their level: round it goes)
+                    S.prefs.level[d] = uint8_t((std::min<int>(S.prefs.level[d], 2) + 1) % 3);
+                    if (S.cfg.want_prefs) {
+                        S.cfg.want_prefs(&S.prefs);
+                    }
+                    if (S.prefs.sound) {
+                        rb_audio_effect(RB_SOUND_PICKUP);
+                    }
+                    return;
+                }
+                if (cam && in_box(tx, ty, TC_X + TC_W - 80, y - 3, 70, TC_DRV_H + 6)) {
                     S.photo_driver = d, S.title_card = TC_PHOTO;  // (the camera's button: their photo)
                     return;
                 }
@@ -1854,6 +1882,16 @@ void game_task(void *)
                 }
             }
             in.camera = rb_camera_fitted();  // (the paint shop can scan a colour)
+            in.level = S.prefs.level[S.prefs.driver];
+            if (S.board) {  // (a run on the trail board: kept for all the drivers)
+                const int n = games::ridgeback_board_get(*S.game, S.board, RB_BOARD_CAP, &S.board_seq);
+                if (n > 0) {
+                    S.board_len = n;
+                    if (S.cfg.want_board) {
+                        S.cfg.want_board(S.board, n);
+                    }
+                }
+            }
             S.game->step(dt, in);
             if (in.button >= 0 || in.choice != -1) {  // a switch or a card's row: a tick under the finger
                 rb_input_haptic_play(RB_HAPTIC_TAP);
@@ -2011,6 +2049,11 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
     S.prefs = config->prefs;
     S.prefs.driver = std::min<uint8_t>(S.prefs.driver, RB_DRIVERS - 1);
     S.cam = static_cast<uint16_t *>(heap_caps_malloc(size_t(RB_CAMERA_SIDE) * RB_CAMERA_SIDE * 2, MALLOC_CAP_SPIRAM));
+    S.board = static_cast<uint8_t *>(heap_caps_malloc(RB_BOARD_CAP, MALLOC_CAP_SPIRAM));
+    if (S.board && config->board && config->board_len > 0) {
+        S.board_len = std::min(config->board_len, int(RB_BOARD_CAP));
+        memcpy(S.board, config->board, size_t(S.board_len));
+    }
     for (int d = 0; d < RB_DRIVERS; ++d) {  // each driver's expedition, copied: the game saves into it as it goes
         S.photo[d] = static_cast<uint16_t *>(heap_caps_malloc(RB_PHOTO_BYTES, MALLOC_CAP_SPIRAM));  // (and their photo)
         S.has_photo[d] = S.photo[d] && config->photo[d];

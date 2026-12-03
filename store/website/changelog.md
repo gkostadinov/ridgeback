@@ -25,6 +25,13 @@
   chip's and eases off when either runs warm. When the board itself is too
   hot (its battery past 55 C: its spot, the sun, a charger), the title and
   the pause card say so. Asleep, the touch panel is read less often.
+- A level for each driver, Easy, Normal or Hard (tap it on the drivers
+  card). Easy: tows at half price, no damage, and a stuck truck goes into low
+  range by itself. Hard: dearer fuel and repairs, a shorter slate, and knocks
+  cost more.
+- Challenge trails keep every driver's best time. The start says the best on
+  the board, a pale truck drives the leader's run alongside you, and the
+  finish says where your time stands; the clock shows on the way.
 
 ## 0.2.0
 

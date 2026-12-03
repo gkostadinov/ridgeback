@@ -638,6 +638,9 @@ struct View {
     bool tow_strap = false;  // on the strap: a line from the truck's hitch to it
     bool beacon_on = false;  // where the job leads: a beam of light over it
     V3 beacon_at{0, 0, 0};
+    bool ghost_on = false;  // the trail board's leader, where they were this far into their run
+    V3 ghost{0, 0, 0};
+    float ghost_yaw = 0;
     bool stranded_on = false;  // a truck stuck in the mud (a recovery job)
     V3 stranded{0, 0, 0};
     float stranded_yaw = 0;
@@ -751,6 +754,7 @@ private:
     void draw_gate(uint16_t *fb, const Camera &cam, World &w, const View &v, int k);
     void draw_beacon(uint16_t *fb, const Camera &cam, World &w, const View &v, V3 at);
     void draw_stranded(uint16_t *fb, const Camera &cam, World &w, const View &v);
+    void draw_ghost(uint16_t *fb, const Camera &cam, World &w, const View &v);
     void draw_flag(uint16_t *fb, const Camera &cam, World &w, const View &v, int trail, int flag, float dist);
     void draw_meteor(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
     void draw_crate(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);

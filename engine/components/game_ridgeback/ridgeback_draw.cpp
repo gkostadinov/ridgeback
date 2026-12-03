@@ -14,7 +14,7 @@ namespace games {
 namespace rb {
 
 namespace {
-enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED, K_SUMMIT, K_ANIMAL, K_POST, K_TOW, K_BRIDGE };
+enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED, K_SUMMIT, K_ANIMAL, K_POST, K_TOW, K_BRIDGE, K_GHOST };
 int stat_slot(int kind)  // DrawStats::us: fans count as big cells, flags, meteorites and crates as sites
 {
     return kind == K_FAN ? K_BIG : kind >= K_FLAG ? K_SITE : kind;
@@ -1451,6 +1451,44 @@ void Scenery::draw_stranded(uint16_t *fb, const Camera &cam, World &w, const Vie
     draw_model(fb, cam, v.light, stranded_, xf, frame_, sh, o, nullptr, nullptr, nullptr);
 }
 
+// The trail board's leader: a pale truck you can see through (a body and a cab, the faces towards the view tinted
+// over what lies behind), where the leader was this far into their run.
+void Scenery::draw_ghost(uint16_t *fb, const Camera &cam, World &w, const View &v)
+{
+    const V3 c = v.ghost;
+    const V3 at{c.x, w.hf.ground(c.x, c.z).h, c.z};
+    const V3 f{sinf(v.ghost_yaw), 0, cosf(v.ghost_yaw)}, r{f.z, 0, -f.x}, up{0, 1, 0};
+    struct Box {
+        float z0, z1, hw, y0, y1;
+    };
+    static const Box BOXES[2] = {{-2.f, 2.05f, 0.88f, 0.5f, 1.08f}, {-0.75f, 0.8f, 0.78f, 1.08f, 1.78f}};  // the body, the cab
+    static const int FACE[5][4] = {{0, 1, 3, 2}, {4, 6, 7, 5}, {0, 2, 6, 4}, {1, 5, 7, 3}, {2, 3, 7, 6}};
+    const bool night = v.dusk > 0.5f;
+    const uint16_t col = night ? rgb(150, 190, 255) : rgb(236, 246, 255), tyre = night ? rgb(40, 60, 110) : rgb(70, 86, 110);
+    for (const Box &b : BOXES) {
+        V3 p[8];
+        for (int k = 0; k < 8; ++k) {
+            p[k] = at + r * ((k & 1) ? b.hw : -b.hw) + up * ((k & 2) ? b.y1 : b.y0) + f * ((k & 4) ? b.z1 : b.z0);
+        }
+        const V3 normal[5] = {f * -1.f, f, r * -1.f, r, up};
+        for (int s = 0; s < 5; ++s) {
+            const V3 q[4] = {p[FACE[s][0]], p[FACE[s][1]], p[FACE[s][2]], p[FACE[s][3]]};
+            if (dot(normal[s], cam.pos - (q[0] + q[2]) * 0.5f) > 0) {
+                cam.tint_world(fb, q, 4, col, s == 4 ? 14 : 10);
+            }
+        }
+    }
+    for (int k = 0; k < 4; ++k) {  // the wheels: a darker square each, on the side towards the view
+        const float sx = (k & 1) ? 1.f : -1.f, wz = (k & 2) ? -1.3f : 1.35f;
+        if (dot(r * sx, cam.pos - (at + r * sx)) <= 0) {
+            continue;
+        }
+        const V3 o = at + r * (sx * 0.92f) + f * wz;
+        const V3 q[4] = {o + up * 0.02f - f * 0.38f, o + up * 0.02f + f * 0.38f, o + up * 0.78f + f * 0.38f, o + up * 0.78f - f * 0.38f};
+        cam.tint_world(fb, q, 4, tyre, 14);
+    }
+}
+
 // ---- the frame -----------------------------------------------------------------------------------
 // The far land: the 8 m grid's cells between r0 and r1 in view, far first, each a quad lit by its slope and
 // fogged by its distance (the near land draws over its inner edge). Costs a quad a cell: about 150 in view.
@@ -2083,6 +2121,12 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             scene_.add(d, K_STRANDED, 0);
         }
     }
+    if (v.ghost_on) {
+        float d;
+        if (in_view(cam, v.ghost + V3{0, 1, 0}, 3, reach, &d)) {
+            scene_.add(d - 2.5f, K_GHOST, 0);  // (its near end's depth: over the ground it stands on, as a rock is)
+        }
+    }
     if (v.meteors) {  // meteorites: near ones in the scene (far ones: their pillars, above)
         for (int i = 0; i < MAX_METEORS; ++i) {
             const Meteorite &m = v.meteors[i];
@@ -2259,6 +2303,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             break;
         case K_BEACON:
             draw_beacon(fb, cam, w, v, v.beacon_at);
+            break;
+        case K_GHOST:
+            draw_ghost(fb, cam, w, v);
             break;
         case K_STRANDED:
             draw_stranded(fb, cam, w, v);

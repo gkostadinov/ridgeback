@@ -469,7 +469,7 @@ void Ridgeback::drivetrain(float dt, float v)
     const float bind = lock_ ? truck_.bind : 0;
     bind_t_ = bind > 0.5f ? bind_t_ + dt : std::max(0.f, bind_t_ - dt * 2);
     if (bind > 0.35f) {
-        condition_ = std::max(0.f, condition_ - dt * 0.0035f * bind);
+        wear(dt * 0.0035f * bind);
         if (bind_t_ > 2.6f) {  // (wound up hard a while: it lets go with a clunk; the Lock switch says "Bind!" meanwhile)
             bind_t_ = 0;
             events_ |= EV_CLUNK;
@@ -486,7 +486,7 @@ void Ridgeback::drivetrain(float dt, float v)
     const float over = clampf((fabsf(v) - (m == STONE || g.rock ? 4.f : 6.5f)) / 2.5f, 0, 1);
     heat_t_ = aired_ && hard && over > 0 ? heat_t_ + dt : std::max(0.f, heat_t_ - dt * 0.5f);
     if (heat_t_ > 3) {
-        condition_ = std::max(0.f, condition_ - dt * 0.0011f * (0.3f + 0.7f * over));
+        wear(dt * 0.0011f * (0.3f + 0.7f * over));
         if (!heat_tip_ && !demo_ && !bot_ && wear_tip_t_ <= 0) {
             heat_tip_ = true, wear_tip_t_ = 20;
             toast("Soft tyres heat up fast on hard ground: pump them up on the trail");
@@ -1000,21 +1000,21 @@ void Ridgeback::progress(float dt)
             events_ |= EV_THUD;
             rattle_t_[k] = 0.3f;
             knock_cargo(0.003f);  // (a load rattled about: a little worse each time)
-            if (wh.rock && rattle_tip_ < 3 && rattle_wait_ <= 0) {  // (the words only for rock: any jolt thuds)
+            if (wh.rock && rattle_tip_ < 3 && rattle_wait_ <= 0 && level_ > 0) {  // (the words only for rock: any jolt thuds; Easy never breaks)
                 toast("Easy: the rocks are rattling the truck. Slower, or it breaks");
                 ++rattle_tip_, rattle_wait_ = 60;
             }
         }
         if (wh.contact && closing > strike && strike_wait_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {  // (moving: not set down)
             const float dmg = std::min(0.06f, (closing - strike) * 0.012f * (wh.rock ? (aired_ ? 2.1f : 1.6f) : 1.f) * armour());  // (a soft tyre's rim nearer the rock)
-            condition_ = std::max(0.f, condition_ - dmg);
+            wear(dmg);
             strike_wait_[k] = 0.3f;
             events_ |= EV_HIT;  // (every knock that costs: heard and felt)
             knock_cargo(0.012f + dmg);
             if (dmg > 0.03f && wear_.n_spots < VehicleFx::MAX_SPOTS) {  // a scrape low on that side
                 wear_.spots[wear_.n_spots++] = {uint8_t(k & 1), fx_.rng.range(-1.6f, 1.4f), fx_.rng.range(0.2f, 0.35f), 0.05f + dmg * 0.6f, fx_.rng.range(0, TAU), 0x4A4642};
             }
-            if (dmg > 0.025f && hit_tip_ < 2 && knock_wait_ <= 0) {
+            if (dmg > 0.025f && hit_tip_ < 2 && knock_wait_ <= 0 && level_ > 0) {
                 toast(condition_ < 0.5f ? "That hurt: the truck is at %d%%. Slower over rock, or a repair kit" : "Hit hard: %d%%", int(condition_ * 100 + 0.5f));
                 ++hit_tip_, knock_wait_ = 20;
             }
@@ -1024,7 +1024,7 @@ void Ridgeback::progress(float dt)
     if (truck_.impact > 3.2f && !in_hit_ && length(truck_.v) > 2.2f) {  // a knock (the body against the ground, moving): charged once, as it lands
         in_hit_ = true;
         const float dmg = std::min(0.15f, (truck_.impact - 3.2f) * 0.032f * armour());
-        condition_ = std::max(0.f, condition_ - dmg);
+        wear(dmg);
         events_ |= EV_HIT;
         if (dmg > 0.03f && wear_.n_spots < VehicleFx::MAX_SPOTS) {  // a scrape on the paint
             const int side = fx_.rng.below(3);
@@ -1047,6 +1047,18 @@ void Ridgeback::progress(float dt)
     off_pedal_t_ = pressing ? 0.f : off_pedal_t_ + dt;
     stuck_t_ = pressing && (fabsf(truck_.speed()) < 0.3f || (fabsf(truck_.speed()) < 0.7f && spinning > 0.8f)) ? stuck_t_ + dt
                : off_pedal_t_ > 1.2f || fabsf(truck_.speed()) > 1.5f ? 0.f : std::max(0.f, stuck_t_ - dt * 0.5f);
+    if (level_ == 0 && !demo_ && !bot_) {  // Easy: low range goes in by itself when stuck, and out once rolling freely
+        if (!low_ && stuck_t_ > 1.2f) {
+            low_ = auto_low_ = true, auto_low_t_ = 0;
+            toast("Low range, by itself: slow and strong");
+        } else if (low_ && auto_low_) {
+            auto_low_t_ = fabsf(truck_.speed()) > 0.85f * truck_.spec.top_speed * truck_.spec.low_speed ? auto_low_t_ + dt : 0.f;
+            if (auto_low_t_ > 3) {
+                low_ = auto_low_ = false;
+                toast("High range again");
+            }
+        }
+    }
     if (stuck_t_ > 2.5f && stuck_t_ - dt <= 2.5f) {  // stuck: what would help, the likeliest first
         float free = 0;
         for (const VehicleWheel &wh : truck_.wheel) {
@@ -1097,7 +1109,7 @@ void Ridgeback::progress(float dt)
     }
     if (upside && !rolled_) {
         rolled_ = true;
-        condition_ = std::max(0.f, condition_ - 0.06f * armour());
+        wear(0.06f * armour());
         events_ |= EV_HIT;
         knock_cargo(0.35f);  // (over on its roof: the load went everywhere)
     }
@@ -1119,7 +1131,7 @@ void Ridgeback::progress(float dt)
     if (world_.water(truck_.p.x, truck_.p.z, &level)) {
         const float depth = level - world_.ground(truck_.p.x, truck_.p.z);
         if (depth > wade()) {
-            condition_ = std::max(0.f, condition_ - dt * 0.05f);
+            wear(dt * 0.05f);
             if (deep_wait_ <= 0) {
                 toast("Too deep! Water in the engine");
                 deep_wait_ = 5;
@@ -1661,6 +1673,7 @@ void Ridgeback::challenges(float dt)
     if (ch_ < 0) {
         return;
     }
+    run_sample(dt);
     const Challenge &c = world_.challenge(ch_);
     const float d = flat_dist(c.flag[ch_next_], truck_.p);
     // (the last flag, at a place: a wider ring; a crawl's in its rock: a narrow one, the rock driven, not gone round)
@@ -1674,6 +1687,7 @@ void Ridgeback::challenges(float dt)
             ch_done_ = uint16_t(ch_done_ | 1 << ch_);
             feats_due_ |= ch_clean_ ? 1u << F_CLEAN : 0u;
             toast("%s done%s +%d Marks, +%d rep", trail_name(ch_), first && ch_clean_ ? ", clean!" : "!", pay, rep);
+            run_end();
             unlock_trucks();
             events_ |= EV_LEVEL | EV_FANFARE | EV_SAVE;
             ch_ = -1;  // (a pass it opened: said as the next frame finds it open)

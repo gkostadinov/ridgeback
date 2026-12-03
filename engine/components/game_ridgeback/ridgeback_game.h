@@ -228,6 +228,24 @@ public:
 
     // A new run: played, on the first land; the title's, on the land there (the one last driven: no new one made
     // to go to the title), or the first.
+    // The trail board (the app's copy, whose runs these are, the drivers' names): given; and taken back when changed.
+    uint32_t set_board(const uint8_t *board, int len, int driver, const char *const *names)
+    {
+        board_read(board, len);
+        driver_ = std::clamp(driver, 0, BOARD_DRIVERS - 1);
+        for (int d = 0; d < BOARD_DRIVERS && names; ++d) {
+            snprintf(driver_names_[d], sizeof(driver_names_[d]), "%s", names[d] ? names[d] : "");
+        }
+        return board_seq_;
+    }
+    int get_board(uint8_t *out, int cap, uint32_t *seq) const
+    {
+        if (board_seq_ == *seq) {
+            return 0;
+        }
+        *seq = board_seq_;
+        return board_write(out, cap);
+    }
     void reset(uint32_t seed, bool demo) override
     {
         (void)seed;
@@ -315,6 +333,17 @@ private:
     Job job_, offers_[3];
     // the run
     float time_ = 0, tod_ = 0.3f, fuel_ = 40, condition_ = 1;
+    // The driver's level (the app keeps it, one for each driver; never in the save): 0 Easy (tows at half price, no
+    // damage, low range by itself when stuck), 1 Normal, 2 Hard (fuel dearer, half the slate, mending dearer, and
+    // knocks cost more).
+    uint8_t level_ = 1;
+    bool auto_low_ = false;  // low range put in by itself (Easy): taken out again by itself
+    float auto_low_t_ = 0;
+    void wear(float d)  // the truck worn by d of its condition, as the level has it
+    {
+        static const float K[3] = {0, 1, 1.3f};
+        condition_ = std::max(0.f, condition_ - d * K[level_]);
+    }
     bool low_ = false, lock_ = false, aired_ = false, map_open_ = false;
     bool air_down_ = false;   // the tyres being let down (true) or pumped up: aired_ follows when tyre_air_ crosses half way
     float tyre_air_ = 0;      // 0 pumped up .. 1 aired down (down in ~3 s, up in ~7 s with the compressor; slower on the move)
@@ -391,6 +420,33 @@ private:
     uint16_t ch_found_ = 0, ch_done_ = 0, crates_ = 0;
     int ch_ = -1, ch_next_ = 0;
     bool ch_clean_ = true;  // no righting, no going back to a flag, no tow on this run
+    // ---- the trail board: every driver's best time on each trail of a land, and the leader's ghost (the run that set
+    // the best of all, a sample a second). The app keeps it (one for all the drivers) and gives it back at the start.
+    static constexpr int BOARD_ENTRIES = 12, GHOST_MAX = 240, BOARD_DRIVERS = 4;
+    struct BoardEntry {
+        uint32_t seed = 0, used = 0;  // the land; when it was last run (the least used goes, for a new one)
+        uint8_t trail = 0, leader = 0xFF, ghost_n = 0;
+        uint16_t best[BOARD_DRIVERS] = {};  // tenths of a second (0: none yet)
+        int8_t start[2] = {};               // where the leader's run began, off the trailhead (0.5 m)
+        int8_t ghost[GHOST_MAX][2] = {};    // and each second's way from the last (0.5 m)
+    };
+    BoardEntry board_[BOARD_ENTRIES];
+    uint32_t board_seq_ = 0;  // changed (the app saves it)
+    int driver_ = 0;          // the app's driver: whose runs these are
+    char driver_names_[BOARD_DRIVERS][12] = {"Fox", "Hawk", "Bear", "Elk"};
+    float ch_time_ = 0, run_sample_t_ = 0;  // this run's clock; to its next sample
+    int8_t run_[GHOST_MAX][2] = {}, run_start_[2] = {};
+    int run_n_ = 0;
+    V3 run_last_{0, 0, 0};
+    int ghost_e_ = -1;           // the entry raced: its ghost shown on this run
+    V3 ghost_pts_[GHOST_MAX + 1];  // its run as points (the trailhead's ground under them)
+    int board_find(uint32_t seed, int trail) const;
+    void run_begin();
+    void run_sample(float dt);
+    void run_end();
+    bool ghost_at(V3 *p, float *yaw) const;
+    int board_write(uint8_t *out, int cap) const;
+    void board_read(const uint8_t *d, int len);
     int sign_hint_ = -1;    // the trail sign last told about
     int jacks_ = 2;         // rights after a roll left on this trip (the camps refill them)
     bool pedals_used_ = false;  // the module's pedals drive: the tilt no longer does
@@ -671,13 +727,13 @@ private:
     float fuel_price() const
     {
         static const float PRICE[NREGIONS] = {1.5f, 2.f, 2.6f, 3.2f};
-        return PRICE[std::clamp<int>(world_.site(camp_).region, 0, NREGIONS - 1)];
+        return PRICE[std::clamp<int>(world_.site(camp_).region, 0, NREGIONS - 1)] * (level_ == 2 ? 1.4f : 1.f);
     }
     int truck_worth() const;
     // Mending it from nothing to as new: a twentieth of its worth (a stock pickup 300, a kitted crawler over 3,000).
     float repair_rate() const
     {
-        return 0.05f * float(truck_worth());
+        return 0.05f * float(truck_worth()) * (level_ == 2 ? 1.25f : 1.f);
     }
     int repair_cost() const
     {
@@ -698,7 +754,7 @@ private:
     // The most the camps put on the slate: more as the passes open (the tows out there cost more).
     int slate_max() const
     {
-        return DEBT_MAX + 400 * (opened_ - 1);
+        return (DEBT_MAX + 400 * (opened_ - 1)) / (level_ == 2 ? 2 : 1);
     }
 
     // A tow to the nearest base from p: a call-out and the way out there (the trails' winding, then crawling off them),
