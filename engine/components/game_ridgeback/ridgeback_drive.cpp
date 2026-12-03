@@ -748,8 +748,11 @@ void Ridgeback::chase(float dt, const Input &in)
     const V3 vd{sinf(yaw), 0, cosf(yaw)}, side{vd.z, 0, -vd.x};
     const float c = smoothstep(0, 1, crest_) * (1 - v);  // (a crest: back and up, looking out; not in a view)
     tow_cam_ += ((tow_ >= 0 && tow_free_ ? 1.f : 0.f) - tow_cam_) * std::min(1.f, dt * 1.2f);  // (towing: back and up, the haul in view)
-    const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 3.f * v + 3.5f * c + 8.f * tow_cam_,
-          up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + (5.f + 7.f * view_tower_) * v + 2.4f * c + 4.5f * tow_cam_;  // (from a tower: up at its cab)
+    // (speed pulls it back and a little up, and widens the view; eased, so a bump doesn't shake it)
+    cam_speed_k_ += (smoothstep(5, 17, fabsf(truck_.speed())) * (1 - v) - cam_speed_k_) * std::min(1.f, dt * 1.2f);
+    cam_.focal = 150 - 14 * cam_speed_k_;
+    const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 3.f * v + 3.5f * c + 8.f * tow_cam_ + 1.1f * cam_speed_k_,
+          up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + (5.f + 7.f * view_tower_) * v + 2.4f * c + 4.5f * tow_cam_ + 0.3f * cam_speed_k_;  // (from a tower: up at its cab)
     V3 want = truck_.p + vd * (view_rim_ * v) - vd * back + side * (6.f * v) + V3{0, std::max(0.9f, up), 0};
     {
         // (a building between the truck and the camera, or round it: the camera comes in to stand before it, higher)
@@ -764,10 +767,12 @@ void Ridgeback::chase(float dt, const Input &in)
     }
     eye_ = eye_ + (want - eye_) * std::min(1.f, dt * (in.look ? 9.f : 5.f));
     eye_.y = std::max(eye_.y, world_.ground(eye_.x, eye_.z) + 1.2f);
+    cam_kick_ = std::max(0.f, cam_kick_ - dt * (cam_kick_ * 6 + 0.05f));
     const V3 near = truck_.p + vd * (2.4f + 0.8f * crawl_ - 1.6f * std::max(0.f, look_pitch_)) + V3{0, 0.8f - 0.4f * crawl_, 0};
     const float aim = yaw - 0.22f * v;  // (a little toward the truck: it sits in the frame's left third)
     const V3 far = eye_ + V3{sinf(aim), 0, cosf(aim)} * 80 + V3{0, -80 * 0.23f, 0};  // (the view: out over the fall, 13 degrees down)
-    cam_.look_at(eye_, near + (far - near) * std::max(v, 0.35f * c));
+    const V3 eye_now{eye_.x, std::max(eye_.y - cam_kick_, world_.ground(eye_.x, eye_.z) + 1.1f), eye_.z};  // (a landing: a dip, springing back)
+    cam_.look_at(eye_now, near + (far - near) * std::max(v, 0.35f * c));
 }
 
 // Where along a to b (0..1, flat) the line first meets a building's footprint (a camp's, a cabin's, a wreck, an
@@ -1035,6 +1040,7 @@ void Ridgeback::progress(float dt)
     if ((!aired && air_t_ > 0.35f) || (truck_.impact > 1.6f && !in_hit_ && !in_thud_)) {  // a landing: a thud
         events_ |= EV_THUD;
         in_thud_ = true;
+        cam_kick_ = std::max(cam_kick_, clampf(air_t_ * 0.45f + truck_.impact * 0.06f, 0.08f, 0.45f));  // (the camera dips with it)
     } else if (truck_.impact < 1.f) {
         in_thud_ = false;
     }

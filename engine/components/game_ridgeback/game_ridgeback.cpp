@@ -587,7 +587,7 @@ void Ridgeback::step(float dt, const Input &input_in)
         }
     }
     prof_step_.mark(2);
-    air_.step(dt, cam_.pos, mote_ == MOTE_RAIN ? 9.f : mote_ == MOTE_SNOW ? 1.1f : 0.5f, wind * (mote_ == MOTE_RAIN ? 0.4f : 1.f), time_, motes_);
+    air_.step(dt, cam_.pos, mote_ == MOTE_RAIN ? 9.f : mote_ == MOTE_SNOW ? 1.1f : 0.5f, wind * (mote_ == MOTE_RAIN ? 0.6f : 1.f), time_, motes_);
     prof_step_.mark(3);
     if (!demo_) {
         progress(dt);

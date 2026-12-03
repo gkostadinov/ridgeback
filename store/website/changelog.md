@@ -3,6 +3,16 @@
 ## Unreleased
 
 - Settings: each switch's line fits beside it (two ran under their switches).
+- Trucks: the Ox has a proper raised bonnet with a slatted grille, and each
+  truck has its own face (slots, bars, a low intake, round or square lamps).
+- Weather leaves marks: puddles in the ruts after rain, snow and sand that
+  settle over the ground and fill the tracks, fallen leaves in autumn.
+- Clouds cast drifting shadows over the land; storms throw visible lightning
+  bolts, and rain slants with the wind.
+- The sun casts shadows from the truck, rocks and animals, longer as it sets.
+- The camera pulls back a little with speed and dips on hard landings.
+- Dust, spray and snow puffs dim at night instead of glowing; they and the
+  wheels cost less to draw, which pays for the new effects.
 
 ## 0.2.0
 

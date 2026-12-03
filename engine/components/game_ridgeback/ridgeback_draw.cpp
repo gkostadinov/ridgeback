@@ -782,7 +782,21 @@ void Scenery::draw_tow(uint16_t *fb, const Camera &cam, World &w, const View &v)
 }
 
 // An animal: a box of a body, a head, legs that swing as it runs (lines), ears, a tail, antlers or horns.
-void Scenery::draw_animal(uint16_t *fb, const Camera &cam, const View &v, const Animal &a, float dist)
+void Scenery::blob_shadow(uint16_t *fb, const Camera &cam, World &w, const Light &l, V3 base, float rr, float height)
+{
+    static constexpr float C8[8] = {1, 0.7071f, 0, -0.7071f, -1, -0.7071f, 0, 0.7071f}, S8[8] = {0, 0.7071f, 1, 0.7071f, 0, -0.7071f, -1, -0.7071f};
+    const V3 sf = norm(V3{l.sun.x, 0, l.sun.z} + V3{1e-4f, 0, 0});
+    const V3 away = sf * -std::min(2.5f, height * 0.5f / std::max(0.25f, l.sun.y));
+    V3 q[8];
+    for (int k = 0; k < 8; ++k) {  // (the half turned from the sun carried out along it: a round end at each side)
+        const V3 d{C8[k], 0, S8[k]};
+        const V3 p = base + d * rr + (dot(d, sf) < -0.01f ? away : V3{0, 0, 0});
+        q[k] = {p.x, w.hf.ground(p.x, p.z).h + 0.05f, p.z};
+    }
+    cam.tint_world(fb, q, 8, 0, int(9 * l.sun_k + 2));
+}
+
+void Scenery::draw_animal(uint16_t *fb, const Camera &cam, World &w, const View &v, const Animal &a, float dist)
 {
     struct Shape {
         float len, tall, wide, hip, head;  // body half sizes, the body's middle above the ground, the head's half size
@@ -799,6 +813,9 @@ void Scenery::draw_animal(uint16_t *fb, const Camera &cam, const View &v, const 
         {0.17f, 0.10f, 0.08f, 0.16f, 0.07f, 0xF2F4F6, 0xFFFFFF, 2, 1, 0},   // snow hare
     };
     const Shape &sh = SHAPES[a.kind % NSPECIES];
+    if (dist < 30) {  // its shadow (it would float without)
+        blob_shadow(fb, cam, w, v.light, a.p, (sh.len + sh.wide) * 0.55f, sh.hip + sh.tall);
+    }
     const V3 f{sinf(a.yaw), 0, cosf(a.yaw)}, r{f.z, 0, -f.x}, up{0, 1, 0};
     const float hop = (a.kind == JACKRABBIT || a.kind == HARE) && a.speed > 1 ? fabsf(sinf(a.phase)) * 0.25f : 0;
     const V3 c = a.p + up * (sh.hip + hop);
@@ -857,7 +874,59 @@ void Scenery::draw_animal(uint16_t *fb, const Camera &cam, const View &v, const 
     }
 }
 
+// A lightning bolt in the strike's first instant: from the cloud base down behind the land (drawn before the land,
+// which hides its foot), jagged, a fork off it, a white core in a violet glow.
+void Scenery::draw_bolt(uint16_t *fb, const Camera &cam, const View &v)
+{
+    const V3 fwd = norm(V3{cam.fwd.x, 0, cam.fwd.z} + V3{1e-4f, 0, 0}), right{fwd.z, 0, -fwd.x};
+    const uint32_t sd = bolt_seed_;
+    const V3 foot = cam.pos + fwd * 420 + right * ((hash2(int(sd), 1, 61) - 0.5f) * 520) + V3{0, -12, 0};
+    P2 bottom, top;
+    if (!cam.screen(foot, &bottom) || !cam.screen(foot + V3{0, 150, 0}, &top)) {
+        return;
+    }
+    top.y = std::max(2.f, top.y);
+    const uint16_t core = to565(C3{250, 250, 255}), glow = to565(mixc(C3{190, 175, 255}, c3(v.light.haze), 0.3f));
+    auto stroke = [&](float x0, float y0, float x1, float y1) {
+        line(fb, x0 + 1, y0, x1 + 1, y1, glow, cam.transposed);
+        line(fb, x0 - 1, y0, x1 - 1, y1, glow, cam.transposed);
+        line(fb, x0, y0, x1, y1, core, cam.transposed);
+    };
+    constexpr int SEGS = 9;
+    float x = top.x, y = top.y, fork_x = 0, fork_y = 0;
+    const float dy = (bottom.y - top.y) / float(SEGS);
+    for (int k = 0; k < SEGS; ++k) {
+        const float nx = x + (hash2(int(sd), k, 62) - 0.5f) * 16, ny = y + dy * (0.8f + 0.4f * hash2(int(sd), k, 63));
+        stroke(x, y, nx, k == SEGS - 1 ? bottom.y : ny);
+        if (k == 3) {
+            fork_x = nx, fork_y = ny;
+        }
+        x = nx, y = ny;
+    }
+    const float side = hash2(int(sd), 9, 64) < 0.5f ? -1.f : 1.f;  // the fork: shorter, off to one side
+    for (int k = 0; k < 4; ++k) {
+        const float nx = fork_x + side * (5 + 6 * hash2(int(sd), k, 65)), ny = fork_y + dy * 0.7f;
+        line(fb, fork_x, fork_y, nx, ny, k < 2 ? core : glow, cam.transposed);
+        fork_x = nx, fork_y = ny;
+    }
+}
+
 // ---- the land ------------------------------------------------------------------------------------
+float Scenery::cloud_shadow(float x, float z) const
+{
+    if (cs_k_ <= 0) {
+        return 0;
+    }
+    // value noise, ~46 m across, moving with the drift (its own floor: the library's is slow on the board)
+    const float u = (x + cs_ox_) * (1 / 46.f), t = (z + cs_oz_) * (1 / 46.f);
+    int iu = int(u), it = int(t);
+    iu -= int(u < float(iu)), it -= int(t < float(it));
+    float fu = u - float(iu), ft = t - float(it);
+    fu = fu * fu * (3 - 2 * fu), ft = ft * ft * (3 - 2 * ft);
+    const float n = mixf(mixf(hash2(iu, it, 131), hash2(iu + 1, it, 131), fu), mixf(hash2(iu, it + 1, 131), hash2(iu + 1, it + 1, 131), fu), ft);
+    return cs_k_ * smoothstep(cs_thr_, cs_thr_ + 0.14f, n);
+}
+
 const uint16_t *Scenery::lit_cell(World &w, const View &v, const Camera &cam, int i, int j)
 {
     const CellInfo &c = w.cell(i, j);
@@ -869,7 +938,12 @@ const uint16_t *Scenery::lit_cell(World &w, const View &v, const Camera &cam, in
         const V3 p00 = w.hf.vertex(i, j), p11 = w.hf.vertex(i + 1, j + 1);
         const V3 mids[2] = {(p00 + w.hf.vertex(i + 1, j) + p11) * (1.f / 3), (p00 + p11 + w.hf.vertex(i, j + 1)) * (1.f / 3)};
         for (int k = 0; k < 2; ++k) {
-            const uint32_t col = wet_ground > 0 ? mixhex(c.col[k], 0x2A2420, wet_ground) : c.col[k];
+            uint32_t col = wet_ground > 0 ? mixhex(c.col[k], 0x2A2420, wet_ground) : c.col[k];
+            // (a snowfall whitens the ground, the trails and all, till it settles; a sandstorm drifts sand over it)
+            const float cover = reg == SNOW || reg == DESERT ? w.condition(c.mat[k], reg) : 0.f;
+            if (cover > 0.02f) {
+                col = mixhex(col, reg == SNOW ? 0xF2F5FA : 0xDDAE70, cover * (reg == SNOW ? 0.7f : 0.6f));
+            }
             c.lit[k] = to565(l.lit(col, c.n[k], mids[k], cam.pos, gloss + wet_ground * 0.5f));
         }
         c.lit_for = light_v_;
@@ -888,8 +962,10 @@ void Scenery::draw_cell(uint16_t *fb, const Camera &cam, World &w, const View &v
     lit_cell(w, v, cam, i, j);
     const uint16_t haze = to565(c3(l.haze));
     const int fog = int(l.fog(dist) * 32 + 0.5f);
-    auto tri = [&](int k) {  // (the truck's lamps on it, then the haze)
-        const uint16_t lc = l.lamps_on() ? l.lamp565(c.lit[k], (tris[k][0] + tris[k][1] + tris[k][2]) * (1.f / 3)) : c.lit[k];
+    const float cloud = cloud_shadow(x0 + CELL / 2, z0 + CELL / 2);
+    auto tri = [&](int k) {  // (a cloud's shadow on it; the truck's lamps; then the haze)
+        const uint16_t sc = shaded(c.lit[k], cloud);
+        const uint16_t lc = l.lamps_on() ? l.lamp565(sc, (tris[k][0] + tris[k][1] + tris[k][2]) * (1.f / 3)) : sc;
         cam.poly_world(fb, tris[k], 3, fog > 0 ? mix565(lc, haze, fog) : lc);
     };
     if (!c.wet) {
@@ -937,8 +1013,24 @@ void Scenery::draw_cell(uint16_t *fb, const Camera &cam, World &w, const View &v
             }
         }
     }
-    // ruts worn into the trail
-    if (c.trail < 2.6f && !c.wet && dist < 24) {
+    // ruts worn into the trail (fresh snow and drifted sand fill them); after rain, puddles in them that hold the sky
+    const float filled = reg == SNOW || reg == DESERT ? w.condition(GROUND, reg) : 0.f;
+    if (c.trail < 2.6f && !c.wet && dist < 26 && reg != SNOW && reg != DESERT && w.wet > 0.25f && hash2(i, j, 77) < (w.wet - 0.2f) * 0.9f) {
+        const V3 way{c.tdx, 0, c.tdz}, across{c.tdz, 0, -c.tdx};
+        const float s = hash2(i, j, 78) < 0.5f ? -1.f : 1.f, len = 0.45f + 0.5f * hash2(i, j, 79) * w.wet, wid = 0.2f + 0.12f * w.wet;
+        const V3 o = V3{x0 + CELL / 2, 0, z0 + CELL / 2} + across * (s * 0.97f - c.toff) + way * (hash2(i, j, 80) - 0.5f);
+        V3 pd[8];
+        for (int k = 0; k < 8; ++k) {  // a long, uneven oval along the rut, just over the ground
+            const float a = float(k) * TAU / 8;
+            const V3 q = o + way * (cosf(a) * len) + across * (sinf(a) * wid * (0.8f + 0.4f * hash2(i + k, j, 81)));
+            pd[k] = {q.x, w.hf.ground(q.x, q.z).h + 0.03f, q.z};
+        }
+        // the sky in it, muddied (darker by night, as the sky is), a little of the haze far off; a bright far edge
+        const C3 sky = mixc(mixc(mixc(v.sky.zenith, v.sky.haze, 0.35f), c3(0x2A2420), 0.3f), c3(l.haze), l.fog(dist));
+        cam.tint_world(fb, pd, 8, to565(sky), 17);
+        cam.edge_world(fb, pd[2], pd[3], to565(mixc(mixc(v.sky.haze, C3{255, 255, 255}, 0.3f), c3(l.haze), l.fog(dist))));
+    }
+    if (c.trail < 2.6f && !c.wet && dist < 24 && filled < 0.9f) {
         const V3 way{c.tdx, 0, c.tdz}, across{c.tdz, 0, -c.tdx};
         const V3 mid{x0 + CELL / 2, 0, z0 + CELL / 2};
         const uint16_t tc = to565(c3(palette(reg).track));
@@ -955,7 +1047,7 @@ void Scenery::draw_cell(uint16_t *fb, const Camera &cam, World &w, const View &v
                 r4[k] = {q.x, w.hf.ground(q.x, q.z).h + 0.025f, q.z};
             }
             if (inside) {
-                cam.tint_world(fb, r4, 4, tc, 6);
+                cam.tint_world(fb, r4, 4, tc, std::max(1, int(6 * (1 - filled) + 0.5f)));
             }
         }
     }
@@ -980,7 +1072,7 @@ void Scenery::draw_cell(uint16_t *fb, const Camera &cam, World &w, const View &v
             }
             const float x = x0 + CELL * hash2(i, j * 3 + k, 81), z = z0 + CELL * hash2(i, j * 3 + k, 82);
             const float gh = w.hf.ground(x, z).h;
-            if (reg == AUTUMN && k == 1) {  // fallen leaves
+            if (reg == AUTUMN && hash2(i, j, 85 + k) < 0.5f) {  // fallen leaves (half the tufts' places)
                 for (int e = 0; e < 3; ++e) {
                     const V3 p{x + 0.3f * float(e) - 0.3f, gh + 0.02f, z + 0.2f * float(e % 2)};
                     const V3 q[4] = {p, p + V3{0.12f, 0, 0.03f}, p + V3{0.1f, 0, 0.12f}, p + V3{-0.02f, 0, 0.09f}};
@@ -1020,6 +1112,7 @@ void Scenery::draw_big(uint16_t *fb, const Camera &cam, World &w, const View &v,
     auto shade = [&](uint16_t c) {
         return fog > 0 ? mix565(c, haze, fog) : c;
     };
+    const float cloud = cloud_shadow(float(i + 1) * CELL, float(j + 1) * CELL);
     if (fan) {  // beside full-detail cells: triangles round its middle, with the middle corner of each side that faces them
         static const uint8_t RIM[8] = {0, 1, 2, 5, 8, 7, 6, 3};  // corners and middles round the edge (lattice 3 x 3)
         int rim[8], n = 0;
@@ -1035,7 +1128,7 @@ void Scenery::draw_big(uint16_t *fb, const Camera &cam, World &w, const View &v,
             const float cx = float(a % 3 + b % 3 + 1) / 3, cz = float(a / 3 + b / 3 + 1) / 3;  // where it lies, in lattice steps
             const int ci = std::min(1, int(cx)), cj = std::min(1, int(cz));
             const uint16_t *lit = lit_cell(w, v, cam, i + ci, j + cj);
-            const uint16_t lc = lit[(cx - float(ci)) > (cz - float(cj)) ? 0 : 1];
+            const uint16_t lc = shaded(lit[(cx - float(ci)) > (cz - float(cj)) ? 0 : 1], cloud);
             cam.poly_world(fb, t, 3, shade(l.lamps_on() ? l.lamp565(lc, (t[0] + t[1] + t[2]) * (1.f / 3)) : lc));
         }
     } else {
@@ -1050,7 +1143,7 @@ void Scenery::draw_big(uint16_t *fb, const Camera &cam, World &w, const View &v,
             const int bl = ((a & 31) + (b & 31) + (c & 31) + (d & 31) + 2) >> 2;
             return uint16_t(r << 11 | g << 5 | bl);
         };
-        uint16_t ca = avg4(c00[0], c10[0], c10[1], c11[0]), cb = avg4(c00[1], c01[0], c01[1], c11[1]);
+        uint16_t ca = shaded(avg4(c00[0], c10[0], c10[1], c11[0]), cloud), cb = shaded(avg4(c00[1], c01[0], c01[1], c11[1]), cloud);
         if (l.lamps_on()) {  // (the truck's lamps on it, and any glow)
             ca = l.lamp565(ca, (p00 + p10 + p11) * (1.f / 3)), cb = l.lamp565(cb, (p00 + p11 + p01) * (1.f / 3));
         }
@@ -1461,7 +1554,8 @@ void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v,
             const V3 q[4] = {{x0, h00, z0}, {x0 + S, h10, z0}, {x0 + S, h11, z0 + S}, {x0, h01, z0 + S}};
             const V3 nrm = norm(V3{(h00 + h01 - h10 - h11) * 0.5f, S, (h00 + h10 - h01 - h11) * 0.5f});
             const uint32_t base = w.outer_colour(x0 + S / 2, z0 + S / 2, (h00 + h10 + h01 + h11) * 0.25f, uint32_t(hash2(i, j, 91) * 255));
-            cam.poly_world(fb, q, 4, to565(mixc(modulate(c3(base), l.light_at(nrm)), haze, l.fog(far_[k].d))));
+            cam.poly_world(fb, q, 4, shaded(to565(mixc(modulate(c3(base), l.light_at(nrm)), haze, l.fog(far_[k].d))),
+                                            cloud_shadow(x0 + S / 2, z0 + S / 2) * (1 - l.fog(far_[k].d))));
             continue;
         }
         const int size = far_[k].j & 0x4000 ? 2 : 1, i = far_[k].i, j = far_[k].j & 0x3FFF;
@@ -1496,7 +1590,7 @@ void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v,
             }
         }
         const V3 q[4] = {{x0, h00, z0}, {x0 + S, h10, z0}, {x0 + S, h11, z0 + S}, {x0, h01, z0 + S}};
-        cam.poly_world(fb, q, 4, to565(col));
+        cam.poly_world(fb, q, 4, shaded(to565(col), cloud_shadow(x0 + S / 2, z0 + S / 2) * (1 - l.fog(far_[k].d))));
     }
 }
 
@@ -1535,7 +1629,7 @@ void Scenery::draw_outer(uint16_t *fb, const Camera &cam, const World &w, const 
         const V3 nrm = norm(V3{(h00 + h01 - h10 - h11) * 0.5f, S, (h00 + h10 - h01 - h11) * 0.5f});
         const uint32_t base = w.outer_block_colour(i, j);  // (woods, water, snow)
         const C3 lit = modulate(c3(base), l.light_at(nrm));
-        cam.poly_world(fb, q, 4, to565(mixc(lit, haze, l.fog(far_[k].d))));
+        cam.poly_world(fb, q, 4, shaded(to565(mixc(lit, haze, l.fog(far_[k].d))), cloud_shadow(x0 + S / 2, z0 + S / 2) * (1 - l.fog(far_[k].d))));
     }
 }
 
@@ -1682,12 +1776,22 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         // a new light version when the light has moved on enough to show
         const float dc = fabsf(l.sun_col.r - lit_sun_col_.r) + fabsf(l.sun_col.g - lit_sun_col_.g) + fabsf(l.amb_col.r - lit_amb_col_.r) +
                          fabsf(l.amb_col.b - lit_amb_col_.b);
-        const float wet_now = std::max(v.weather.rain, w.wet);
-        if (dot(l.sun, lit_sun_) < 0.9995f || dc > 4 || fabsf(l.sun_k + l.amb_k - lit_k_) > 0.01f || fabsf(wet_now - lit_wet_) > 0.05f) {
-            lit_sun_ = l.sun, lit_sun_col_ = l.sun_col, lit_amb_col_ = l.amb_col, lit_k_ = l.sun_k + l.amb_k, lit_wet_ = wet_now;
+        const float wet_now = std::max(v.weather.rain, w.wet), cover_now = std::max(w.drift, w.fresh);
+        if (dot(l.sun, lit_sun_) < 0.9995f || dc > 4 || fabsf(l.sun_k + l.amb_k - lit_k_) > 0.01f || fabsf(wet_now - lit_wet_) > 0.05f ||
+                fabsf(cover_now - lit_cover_) > 0.04f) {
+            lit_sun_ = l.sun, lit_sun_col_ = l.sun_col, lit_amb_col_ = l.amb_col, lit_k_ = l.sun_k + l.amb_k, lit_wet_ = wet_now, lit_cover_ = cover_now;
             light_v_ = uint16_t(light_v_ % 65535 + 1);
         }
         sky_light_ = l, sky_light_.lamp_k = 0, sky_light_.n_glows = 0;
+    }
+    {
+        // the clouds' shadows: by day (none under an overcast, where the sun is weak, or at night), more of them as
+        // the sky fills; drifting downwind
+        const float dt = cs_t_ < 0 ? 0.f : clampf(v.time - cs_t_, 0, 0.5f);
+        cs_t_ = v.time;
+        cs_ox_ -= v.wind.x * dt * 3, cs_oz_ -= v.wind.z * dt * 3;
+        cs_k_ = 0.3f * smoothstep(0.26f, 0.5f, l.sun_k) * smoothstep(0.08f, 0.3f, l.sun.y);
+        cs_thr_ = 0.66f - 0.26f * v.weather.cloud;
     }
     DrawStats stats;
     const bool timing = clock_us && v.timing;
@@ -1716,6 +1820,13 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         }
     }
     sky_.draw(fb, cam, l, v.sky, v.time);
+    if (v.weather.flash > flash_was_ + 0.3f) {  // a new strike: a new bolt
+        bolt_seed_ = uint32_t(v.time * 977.f) ^ 0x5BD1E995u;
+    }
+    flash_was_ = v.weather.flash;
+    if (v.weather.flash > 0.6f) {
+        draw_bolt(fb, cam, v);
+    }
     if (timing) {
         const int64_t t = clock_us();
         stats.us[10] += t - t_mark;
@@ -2125,9 +2236,14 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         }
         ++stats.big;
         break;
-        case K_ROCK:
-            draw_rock(fb, cam, l, w.cell(it.a, it.b).rk, it.depth);
+        case K_ROCK: {
+            const Rock &rk = w.cell(it.a, it.b).rk;
+            if (it.depth < 26) {  // its shadow: a rock sits on the ground, not over it
+                blob_shadow(fb, cam, w, l, rk.c, rk.r * 1.05f, rk.ry * 1.4f);
+            }
+            draw_rock(fb, cam, l, rk, it.depth);
             break;
+        }
         case K_TREE: {
             const Tree *t = w.tree(it.a, it.b);
             if (t) {
@@ -2163,7 +2279,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             draw_tow(fb, cam, w, v);
             break;
         case K_ANIMAL:
-            draw_animal(fb, cam, v, v.animals[it.a], it.depth);
+            draw_animal(fb, cam, w, v, v.animals[it.a], it.depth);
             break;
         case K_METEOR:
             draw_meteor(fb, cam, w, v, it.a, it.depth);

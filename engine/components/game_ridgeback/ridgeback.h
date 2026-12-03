@@ -707,7 +707,18 @@ private:
     Light sky_light_;
     V3 lit_sun_{0, 0, 0};
     C3 lit_sun_col_{0, 0, 0}, lit_amb_col_{0, 0, 0};
-    float lit_k_ = 0, lit_wet_ = -1;
+    float lit_k_ = 0, lit_wet_ = -1, lit_cover_ = -1;  // (lit_cover_: the drifted sand and fresh snow the land was lit with)
+    // The clouds' shadows: soft shade drifting over the land on the wind, by day under a broken sky (draw() sets them
+    // for the frame): how dark at most, where the shade begins, the drift so far, the time it was set at.
+    float cs_k_ = 0, cs_thr_ = 1, cs_ox_ = 0, cs_oz_ = 0, cs_t_ = -1;
+    float flash_was_ = 0;     // the lightning's flash last frame (a new strike: it jumps)
+    uint32_t bolt_seed_ = 0;  // this strike's bolt (its shape held for the flash)
+    void draw_bolt(uint16_t *fb, const Camera &cam, const View &v);
+    float cloud_shadow(float x, float z) const;  // how much shade lies on the land here (0 .. cs_k_)
+    static uint16_t shaded(uint16_t c, float k)  // a colour in that shade
+    {
+        return k > 0.02f ? mix565(c, 0x10C5, int(k * 32 + 0.5f)) : c;
+    }
     Model props_[NKINDS];
     Model gate_open_, gate_shut_;
     ModelFrame frame_;  // the props' scratch
@@ -732,6 +743,9 @@ private:
     void draw_big(uint16_t *fb, const Camera &cam, World &w, const View &v, int bi, int bj, float dist, int fan);
     const uint16_t *lit_cell(World &w, const View &v, const Camera &cam, int i, int j);  // its two triangles lit (cached)
     void draw_rock(uint16_t *fb, const Camera &cam, const Light &l, const Rock &r, float dist);
+    // A soft shadow on the ground under something standing at base: round (rr), stretched away from the sun by its
+    // height, as dark as a tree's at most.
+    void blob_shadow(uint16_t *fb, const Camera &cam, World &w, const Light &l, V3 base, float rr, float height);
     void draw_tree(uint16_t *fb, const Camera &cam, World &w, const View &v, const Tree &t, float dist);
     void draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v, int s);
     void draw_gate(uint16_t *fb, const Camera &cam, World &w, const View &v, int k);
@@ -745,7 +759,7 @@ private:
     void draw_post(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);    // a trail's marker
     void draw_bridge(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);  // a trail's rails over a ravine
     void draw_tow(uint16_t *fb, const Camera &cam, World &w, const View &v);                       // a wreck being salvaged
-    void draw_animal(uint16_t *fb, const Camera &cam, const View &v, const Animal &a, float dist);
+    void draw_animal(uint16_t *fb, const Camera &cam, World &w, const View &v, const Animal &a, float dist);
     // The far land from r0 to r1 (m), far first, over the sky and under the near land.
     void draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v, float r0, float r1);
     // Past the far land, out to r1: 32 m blocks from the coarse heights, coloured by the region's ground (the
