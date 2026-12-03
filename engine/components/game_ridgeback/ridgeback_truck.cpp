@@ -24,6 +24,8 @@ constexpr uint32_t TAIL = 0xD03529, BAR_LAMP = 0xF4E8B1, REVERSE = 0xF4F0E9;
 constexpr uint32_t ROOF = 0xEEEAE0, TRIM = 0x46443F, BEVEL = 0x6E6B63, RACK = 0x7A7872, DARK = 0x242321, ACCENT = 0xB8332A, GLASS = 0x22303C,
                    GLASS_HI = 0x5A7286, LAMP = 0xFFF4D6, AMBER = 0xF0A030, LINER = 0x34322E, TREAD = 0x45433F, GROOVE = 0x33322F, TYRE = 0x242321;
 constexpr float ZF = 1.88f, ZB = -1.92f;
+constexpr float OX_HOOD_Y = 0.8f, OX_NOSE_Y = 0.68f;  // the Ox's bonnet: its top at the windscreen's foot, at its nose
+constexpr float OX_LAMP_X = 0.49f, OX_LAMP_Y = 0.425f;  // its headlamps, high in the front with the grille between
 constexpr float TW = 0.4f;
 
 bool is_glass(uint32_t c)
@@ -259,10 +261,10 @@ void TruckModel::build(const Kit &kit)
     const float K = kit.body == BURRO ? 0.6f : 1.f, KNEE = -0.6f;
     const bool jackal = kit.body == JACKAL, ox = kit.body == OX;
     // the cab by body: its foot at the waist (z from, to), its top at the roof (height; z from, to; half width): the
-    // Jackal's low and raked, the Ox's tall and upright with a flat screen
+    // Jackal's low and raked, the Ox's tallest, its screen raked less and its roof drawn in (a truck's, not a tractor's)
     const float CZ0 = jackal ? -0.5f : ox ? -0.34f : -0.56f, CZ1 = jackal ? 1.06f : ox ? 0.86f : 1.04f;
-    const float RY = jackal ? 1.18f : ox ? 1.5f : 1.32f, TZ0 = jackal ? -0.34f : ox ? -0.3f : -0.5f, TZ1 = jackal ? 0.3f : ox ? 0.74f : 0.48f;
-    const float TX = jackal ? 0.63f : ox ? 0.72f : 0.66f;
+    const float RY = jackal ? 1.18f : ox ? 1.42f : 1.32f, TZ0 = jackal ? -0.34f : ox ? -0.3f : -0.5f, TZ1 = jackal ? 0.3f : ox ? 0.58f : 0.48f;
+    const float TX = jackal ? 0.63f : ox ? 0.66f : 0.66f;
     const float DY = RY - 1.32f;  // (what stands on the roof stands this much higher)
     auto Zr = [&](float z) {
         return z < KNEE ? KNEE + (z - KNEE) * K : z;
@@ -334,14 +336,18 @@ void TruckModel::build(const Kit &kit)
         {
             // the front: a grey grille with dark slots, big round lamps
             const int f = M.face_by_normal(tub, {0, 0, 1});
-            if (ox) {  // (the Ox: its grille is up on the bonnet; down here a dark panel between the lamps, a towing eye)
-                Q(-0.34f, 0.34f, 0.22f, 0.5f, ZF, q);
-                M.decal(f, q, 4, 0x34322E, 0.2f);
-                for (int k = 0; k < 8; ++k) {
-                    const float a = float(k) * TAU / 8;
-                    q[k] = {0.055f * cosf(a), 0.3f + 0.055f * sinf(a), ZF};
+            if (ox) {  // (the Ox: lamps and grille in one band up under the bonnet's nose, a dark valance down to the bumper)
+                Q(-0.6f, 0.6f, 0.2f, 0.315f, ZF, q);
+                M.decal(f, q, 4, 0x2A2926, 0.2f);
+                Q(-0.34f, 0.34f, 0.335f, 0.515f, ZF, q);
+                M.decal(f, q, 4, 0x2A2926, 0.3f);
+                Q(-0.325f, 0.325f, 0.35f, 0.5f, ZF, q);
+                M.decal(f, q, 4, 0x9A968C, 0.5f);
+                for (int k = -3; k <= 3; ++k) {
+                    const float x = 0.08f * float(k);
+                    Q(x - 0.02f, x + 0.02f, 0.365f, 0.485f, ZF, q);
+                    M.decal(f, q, 4, 0x1A1918);
                 }
-                M.decal(f, q, 8, 0x8A867C, 0.6f);
             } else if (kit.body == BURRO) {  // (the Burro: seven tall narrow slots, the old way)
                 for (int k = -3; k <= 3; ++k) {
                     const float x = 0.085f * float(k);
@@ -393,11 +399,12 @@ void TruckModel::build(const Kit &kit)
                     M.decal(f, q, 4, LAMP, 0.9f, 1);
                     continue;
                 }
+                const float lx = ox ? OX_LAMP_X * float(s) : x, ly = ox ? OX_LAMP_Y : 0.375f, lr = ox ? 0.088f : 0.125f;
                 for (int ring = 0; ring < 2; ++ring) {
-                    const float r = ring == 0 ? 0.125f : 0.092f;
+                    const float r = ring == 0 ? lr : lr * 0.74f;
                     for (int k = 0; k < 10; ++k) {
                         const float a = float(k) * TAU / 10;
-                        q[k] = {x + r * cosf(a), 0.375f + r * sinf(a), ZF};
+                        q[k] = {lx + r * cosf(a), ly + r * sinf(a), ZF};
                     }
                     M.decal(f, q, 10, ring == 0 ? 0x2A2926 : LAMP, ring == 0 ? 0.4f : 0.9f, ring == 0 ? 0 : 1);
                 }
@@ -437,37 +444,22 @@ void TruckModel::build(const Kit &kit)
         }
     }
     if (ox) {
-        // the Ox's bonnet: tall and square, up to under its windscreen, its sides sloped in a little to catch the
-        // light; the bright slatted grille on its front, louvres down its sides
-        constexpr float HZ0 = 0.84f, HZ1 = 1.8f, HY = 0.82f, HB = 0.5f, HT = 0.45f;
+        // the Ox's bonnet: raised clear of its wings, from the windscreen's foot sloping down a little to a short nose
+        // (from the front its top shows, not a wall); the maker's badge on the nose
+        constexpr float HZ0 = 0.84f, HZ1 = 1.8f, HB = 0.48f, HT = 0.43f;
         const V3 pts[8] = {{-HB, 0.54f, HZ0}, {HB, 0.54f, HZ0}, {HB, 0.54f, HZ1}, {-HB, 0.54f, HZ1},
-            {-HT, HY, HZ0}, {HT, HY, HZ0}, {HT, HY, HZ1 - 0.03f}, {-HT, HY, HZ1 - 0.03f}
+            {-HT, OX_HOOD_Y, HZ0}, {HT, OX_HOOD_Y, HZ0}, {HT, OX_NOSE_Y, HZ1 - 0.02f}, {-HT, OX_NOSE_Y, HZ1 - 0.02f}
         };
         const int hood = M.hull(pts, 8, paint_color, nullptr);
         const int f = M.face_by_normal(hood, {0, 0, 1});
-        auto at = [&](float x, float y) {  // on the front (it leans back 3 cm over its height)
-            const float k = (y - 0.54f) / (HY - 0.54f);
-            return V3{x, y, HZ1 - 0.03f * k};
-        };
-        q[0] = at(-0.36f, 0.57f), q[1] = at(0.36f, 0.57f), q[2] = at(0.33f, 0.79f), q[3] = at(-0.33f, 0.79f);
-        M.decal(f, q, 4, 0x9A968C, 0.5f);
-        for (int k = -4; k <= 4; ++k) {
-            const float x = 0.07f * float(k);
-            q[0] = at(x - 0.016f, 0.59f), q[1] = at(x + 0.016f, 0.59f), q[2] = at(x + 0.016f, 0.77f), q[3] = at(x - 0.016f, 0.77f);
-            M.decal(f, q, 4, 0x1A1918);
-        }
-        for (int s = -1; s <= 1; s += 2) {  // louvres: three dark slots down each side, at the back
-            const V3 n = norm(V3{float(s) * (HY - 0.54f), HB - HT, 0});
-            const int sf = M.face_by_normal(hood, n);
-            for (int k = 0; k < 3; ++k) {
-                const float z0 = 1.02f + 0.1f * float(k), y0 = 0.62f, y1 = 0.76f;
-                auto side = [&](float z, float y) {
-                    const float kk = (y - 0.54f) / (HY - 0.54f);
-                    return V3{float(s) * (HB + (HT - HB) * kk), y, z};
-                };
-                q[0] = side(z0, y0), q[1] = side(z0 + 0.05f, y0), q[2] = side(z0 + 0.05f, y1), q[3] = side(z0, y1);
-                M.decal(sf, q, 4, 0x24221F, 0.2f);
+        for (int ring = 0; ring < 2; ++ring) {  // the badge: a bright ring, a dark middle
+            const float r = ring == 0 ? 0.034f : 0.021f;
+            for (int k = 0; k < 8; ++k) {
+                const float a = float(k) * TAU / 8 + TAU / 16;
+                const float y = 0.61f + r * sinf(a);
+                q[k] = {r * cosf(a), y, HZ1 - 0.02f * (y - 0.54f) / (OX_NOSE_Y - 0.54f)};
             }
+            M.decal(f, q, 8, ring == 0 ? 0xC8C4BA : 0x2A2926, ring == 0 ? 0.7f : 0.3f);
         }
     } else {
         // the hood's raised middle, its sides sloped to catch the light
@@ -478,17 +470,6 @@ void TruckModel::build(const Kit &kit)
         if (jackal) {  // (a dark stripe up the Jackal's hood)
             q[0] = {-0.07f, 0.605f, 1.17f}, q[1] = {0.07f, 0.605f, 1.17f}, q[2] = {0.07f, 0.605f, 1.57f}, q[3] = {-0.07f, 0.605f, 1.57f};
             M.decal(M.face_by_normal(hood, {0, 1, 0}), q, 4, 0x24221F, 0.4f);
-        }
-    }
-    if (ox) {  // the Ox's round lamps up on its fenders, on short pods beside the bonnet
-        for (int s = -1; s <= 1; s += 2) {
-            const float x = 0.63f * float(s);
-            const int l = M.box({x - 0.09f, 0.54f, 1.6f}, {x + 0.09f, 0.7f, 1.74f}, TRIM, 0.4f, BEVEL);
-            for (int k = 0; k < 8; ++k) {
-                const float a = float(k) * TAU / 8;
-                q[k] = {x + 0.065f * cosf(a), 0.62f + 0.065f * sinf(a), 1.74f};
-            }
-            M.decal(M.face(l, 5), q, 8, LAMP, 0.9f, 1);
         }
     }
     // ---- the cab: flush with the body below, its windscreen raked (the Ox's upright) ----
@@ -536,9 +517,10 @@ void TruckModel::build(const Kit &kit)
             auto P = [&](float u, float v) {
                 return lerp3(lerp3(b0, t0, v), lerp3(b1, t1, v), u);
             };
-            if (ox) {  // (two flat panes either side of a post)
-                glass_quad(screen_face_, P(0.08f, 0.3f), P(0.47f, 0.3f), P(0.47f, 0.86f), P(0.08f, 0.86f), true);
-                glass_quad(screen_face_, P(0.53f, 0.3f), P(0.92f, 0.3f), P(0.92f, 0.86f), P(0.53f, 0.86f), true);
+            if (ox) {  // (two flat panes either side of a post, above the bonnet)
+                const float v0 = (OX_HOOD_Y + 0.03f - 0.54f) / (RY - 0.54f);
+                glass_quad(screen_face_, P(0.08f, v0), P(0.47f, v0), P(0.47f, 0.86f), P(0.08f, 0.86f), true);
+                glass_quad(screen_face_, P(0.53f, v0), P(0.92f, v0), P(0.92f, 0.86f), P(0.53f, 0.86f), true);
             } else {
                 glass_quad(screen_face_, P(0.08f, 0.25f), P(0.92f, 0.25f), P(0.93f, 0.86f), P(0.07f, 0.86f), true);
             }
@@ -655,8 +637,6 @@ void TruckModel::build(const Kit &kit)
             M.box({-0.7f, y, ZB}, {0.7f, y + 0.12f, ZB + 0.06f}, PLANK, 0.1f, PLANK_HI);
         }
         M.box({-0.74f, 0.54f, -0.66f}, {0.74f, 0.84f, CZ0 - 0.02f}, TRIM, 0.3f, BEVEL);  // a toolbox between the cab and the bed
-        M.box({0.6f, 0.54f, -0.64f}, {0.67f, 1.84f, -0.57f}, 0x3A3936, 0.4f);           // the exhaust stack, up behind the cab
-        M.box({0.58f, 1.84f, -0.66f}, {0.69f, 1.88f, -0.55f}, 0x2A2926, 0.3f);
     } else if (jackal) {
         for (int s = -1; s <= 1; s += 2) {
             M.box({s < 0 ? -0.76f : 0.68f, 0.54f, ZB}, {s < 0 ? -0.68f : 0.76f, 0.64f, -0.64f}, PAINT, 0.55f, PAINT_HI);
@@ -848,17 +828,17 @@ void TruckModel::build(const Kit &kit)
         const float lo = acosf(clampf((ZF + 0.12f - 1.32f) / r1, -1, 1)), hi = PI - acosf(clampf((zc - back_z_ + 0.1f) / r1, -1, 1));
         const float e0 = std::max(15 * PI / 180, k < 2 ? lo : 0.f), e1 = std::min(165 * PI / 180, k < 2 ? PI : hi);
         const float ang[4] = {e0, e0 + 0.27f * (e1 - e0), e1 - 0.27f * (e1 - e0), e1};
+        const float rm = (r0 + r1) * 0.5f, hr = (r1 - r0) * 0.5f * 0.72f;  // (the outer face: the band's middle, narrower)
         for (int j = 0; j < 3; ++j) {
             const float a0 = ang[j], a1 = ang[j + 1];
             const V3 in[4] = {{xi, yc + r0 * sinf(a0), zc + r0 * cosf(a0)}, {xi, yc + r1 * sinf(a0), zc + r1 * cosf(a0)},
                 {xi, yc + r1 * sinf(a1), zc + r1 * cosf(a1)}, {xi, yc + r0 * sinf(a1), zc + r0 * cosf(a1)}
             };
-            const V3 c = (in[0] + in[1] + in[2] + in[3]) * 0.25f;
-            V3 out[4];
-            for (int i = 0; i < 4; ++i) {
-                out[i] = c + (in[i] - c) * 0.72f;
-                out[i].x = xo;
-            }
+            // (the pieces meet flush; only the band's two ends are drawn in, so no notch shows between them)
+            const float b0 = j == 0 ? a0 + 0.08f : a0, b1 = j == 2 ? a1 - 0.08f : a1;
+            const V3 out[4] = {{xo, yc + (rm - hr) * sinf(b0), zc + (rm - hr) * cosf(b0)}, {xo, yc + (rm + hr) * sinf(b0), zc + (rm + hr) * cosf(b0)},
+                {xo, yc + (rm + hr) * sinf(b1), zc + (rm + hr) * cosf(b1)}, {xo, yc + (rm - hr) * sinf(b1), zc + (rm - hr) * cosf(b1)}
+            };
             const int f = M.loft(in, out, 4, TRIM, 0.15f, TRIM, TRIM);
             M.set_color(M.face(f, 3), BEVEL);
         }
@@ -900,9 +880,9 @@ void TruckModel::build(const Kit &kit)
         M.decal(M.face(h, 5), q, 4, 0x1A1918);
     }
     if (kit.engine >= 1) {  // the bigger engines breathe through a scoop on the hood, taller with each
-        const float t = 0.635f + 0.03f * float(kit.engine);
-        const int sc = M.box({-0.15f, 0.6f, 1.24f}, {0.15f, t, 1.52f}, PAINT, 0.55f, PAINT_HI);
-        Q(-0.12f, 0.12f, 0.62f, t - 0.015f, 1.52f, q);
+        const float b = ox ? OX_NOSE_Y + 0.02f : 0.6f, t = (ox ? 0.755f : b + 0.035f) + 0.03f * float(kit.engine);  // (up on the Ox's bonnet)
+        const int sc = M.box({-0.15f, b, 1.24f}, {0.15f, t, 1.52f}, PAINT, 0.55f, PAINT_HI);
+        Q(-0.12f, 0.12f, b + 0.02f, t - 0.015f, 1.52f, q);
         M.decal(M.face(sc, 5), q, 4, 0x1A1918);
     }
     M.special({-0.9f, 0.8f, antenna_z_ - 0.24f}, {-0.55f, 1.85f, antenna_z_ + 0.16f}, 1);  // the antenna
@@ -1148,6 +1128,7 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
     sh.spec_at = v.p + V3{0, 1, 0};
     sh.prepare(cam);
     ModelDrawOpts o;
+    o.outline = 0;  // (no dark line round it: it read as a black border, and darkened the gaps under the flares to holes)
     if (look.cut_y > -1e8f) {
         o.cut_y = look.cut_y;
         o.cut_hide = look.cut_snow;
@@ -1161,7 +1142,7 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
     const bool back_seen = dot(v.bz, cam.pos - v.at({0, 0.4f, -1.95f})) < 0;
     if (look.dusk > 0.3f && front_seen) {
         for (int s = -1; s <= 1; s += 2) {
-            cam.glow_at(fb, v.at({0.505f * float(s), 0.375f, 1.92f}), 0.34f, rgb(150, 140, 110), 0.25f, 18);
+            cam.glow_at(fb, v.at({(kit_.body == OX ? OX_LAMP_X : 0.505f) * float(s), kit_.body == OX ? OX_LAMP_Y : 0.375f, 1.92f}), 0.34f, rgb(150, 140, 110), 0.25f, 18);
         }
         if (kit_.lights > 0) {
             const bool wide = kit_.lights >= 2;

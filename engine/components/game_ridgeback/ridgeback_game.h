@@ -319,6 +319,8 @@ private:
     bool air_down_ = false;   // the tyres being let down (true) or pumped up: aired_ follows when tyre_air_ crosses half way
     float tyre_air_ = 0;      // 0 pumped up .. 1 aired down (down in ~3 s, up in ~7 s with the compressor; slower on the move)
     float bind_t_ = 0, heat_t_ = 0, wear_tip_t_ = 0;  // locked axles fighting a turn, tyres aired down at speed: how long; a tip's clock
+    float engine_heat_ = 0.35f;                       // the engine: 0 stone cold, 1 at its working heat, past 1.12 boiling over
+    bool boil_told_ = false;
     bool bind_tip_ = false, heat_tip_ = false;
     float map_zoom_ = 2, map_cx_ = 0, map_cz_ = 0, map_drag_x_ = 0, map_drag_z_ = 0;  // the map's view; where a drag began
     bool map_dragging_ = false, map_neutral_ = false;
@@ -588,6 +590,8 @@ private:
     void drive(float dt, const Input &in);
 
     void drivetrain(float dt, float v);
+    void engine_heat(float dt);
+    float air_temp() const;
 
     void collide();
 

@@ -13,6 +13,14 @@
 - The camera pulls back a little with speed and dips on hard landings.
 - Dust, spray and snow puffs dim at night instead of glowing; they and the
   wheels cost less to draw, which pays for the new effects.
+- The engine breathes: white vapour from a cold engine or in cold air, the
+  Ox's diesel puffing soot as you put your foot down, and steam from the
+  grille when an engine boils over (labouring slowly in the desert heat).
+- The Ox looks like a truck, not a tractor: a sloped bonnet, its lamps up
+  either side of the grille, a lower cab with a raked screen, no stack.
+- Fenders are one clean band round the tyre (they showed notches), and the
+  dark line round the truck is gone.
+- A parked truck no longer throws dust or mud from the last wheel to move.
 
 ## 0.2.0
 

@@ -1227,6 +1227,7 @@ void Ridgeback::spawn_at_camp(int c)
     }
     truck_.v = truck_.w = {0, 0, 0};
     wear_.clear();
+    engine_heat_ = 0.35f;  // (a cold start)
     fx_.clear();
     tracks_.clear();
     splats_.clear();

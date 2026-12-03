@@ -414,8 +414,51 @@ void Ridgeback::drive(float dt, const Input &in)
     fuel_ = std::max(0.f, fuel_ - dt * (0.004f + 0.05f * fabsf(c.throttle) * (low_ ? 1.15f : 1) * (aired_ ? 1.25f : 1) *
                                         (lock_ ? 1.15f + 0.35f * truck_.bind : 1) * (tow_ >= 0 && tow_free_ ? 1.4f : 1) * sqrtf(truck_.spec.power / 26000)));
     drivetrain(dt, v);
+    engine_heat(dt);
     distance_ += fabsf(v) * dt;
     night_m_ += dusk() > 0.6f ? fabsf(v) * dt : 0.f;
+}
+
+// The air where the truck is, in degrees: by the region, warmer by day, cooler in rain, snow or a storm.
+float Ridgeback::air_temp() const
+{
+    static constexpr float BASE[NREGIONS] = {12, 9, 30, -6};  // the pines, the autumn woods, the desert, the snow
+    return BASE[region_] + 9 * sun_elevation() - 5 * weather_.rain - 4 * weather_.snow - 3 * weather_.storm;
+}
+
+// The engine's heat, and what it breathes out (VehicleFx::breath). It warms as it runs, faster under load (a minute or
+// two from cold); its radiator holds it at its working heat while air goes through, but labouring slowly in hot air
+// (stuck spinning in a dune at noon, a crawl in low range with something on the strap) it climbs past and boils over,
+// till it is eased off or moving again. Stopped (out of fuel, broken down) it cools to the air; wading cools it.
+void Ridgeback::engine_heat(float dt)
+{
+    const float air = air_temp();
+    const bool running = fuel_ > 0 && condition_ > 0;
+    const float pedal = fabsf(truck_.ctl.throttle), flow = clampf(fabsf(truck_.speed()) / 12, 0, 1);
+    const float hot = clampf((air - 22) / 16, 0, 1);  // (past 22 degrees the radiator starts to struggle; at 38 it barely copes)
+    const float load = pedal * (low_ ? 1.25f : 1.f) * (tow_ >= 0 && tow_free_ ? 1.3f : 1.f);
+    const float rest = clampf((air + 15) / 120, 0, 0.45f);  // (a stopped engine in this air)
+    float goal = running ? 1 + 0.28f * hot * load * (1 - flow) : rest;
+    if (wear_.tide > 0.15f) {
+        goal = std::min(goal, 0.95f);  // (wading: the water round it)
+    }
+    if (engine_heat_ < goal) {
+        engine_heat_ = std::min(goal, engine_heat_ + dt * (engine_heat_ < 1 ? 0.012f * (0.6f + load) : 0.012f));
+    } else {
+        engine_heat_ = std::max(goal, engine_heat_ - dt * (wear_.tide > 0.15f ? 0.15f : engine_heat_ > 1 ? 0.03f * (0.4f + flow) : 0.004f));
+    }
+    if (engine_heat_ > 1.12f && !boil_told_ && !demo_ && !bot_) {
+        boil_told_ = true;
+        toast("The engine's boiling over: ease off, or get moving to cool it");
+    } else if (engine_heat_ < 1.02f) {
+        boil_told_ = false;
+    }
+    VehicleFx::Breath &b = wear_.breath;
+    b.running = running;
+    b.diesel = TRUCKS[vehicle_].body == OX;
+    b.turbo = tiers_[P_ENGINE] >= 3 || TRUCKS[vehicle_].body == JACKAL;
+    b.heat = engine_heat_;
+    b.cold = smoothstep(9, -3, air);
 }
 
 // What the lockers and soft tyres cost beyond fuel. Locked axles bound up in a turn on ground that grips wind up and
