@@ -37,6 +37,8 @@
   earn a new achievement, Daily driver. On the network the board learns the
   date from the internet's time servers (pool.ntp.org); without it the game's
   own days count.
+- The winch says what it is on: a strap round a pine or a birch (drawn
+  round the trunk, in yellow), a chain round a boulder.
 
 ## 0.2.0
 

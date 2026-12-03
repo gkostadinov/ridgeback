@@ -537,6 +537,8 @@ private:
     bool looking_ = false;
     float winch_aim_wait_ = 0;
     bool aim_ok_ = false;
+    int anchor_what_ = 0;    // what the cable is on (find_anchor's what), and a tree's trunk there
+    float anchor_trunk_ = 0;
     V3 aim_{0, 0, 0}, stake_{0, -1000, 0};
     // the pilot
     int pilot_i_ = -1, pilot_dir_ = 1;
@@ -828,7 +830,9 @@ private:
 
     void button(int b);
 
-    bool find_anchor(V3 *out) const;
+    // What the winch would hook: its point; what it is (a tree's kind + 1, or -1 a rock, 0 anything else) and, for a
+    // tree, its trunk's radius there (for the strap round it).
+    bool find_anchor(V3 *out, int *what = nullptr, float *trunk = nullptr) const;
 
     void hook_to(V3 anchor);
 

@@ -162,12 +162,14 @@ void Ridgeback::button(int b)
 
 // The winch's anchor: the tree or big rock within reach nearest the middle
 // of the view (look round to pick another), not under the truck.
-bool Ridgeback::find_anchor(V3 *out) const
+bool Ridgeback::find_anchor(V3 *out, int *what, float *trunk) const
 {
     const V3 hook = truck_.p;
     const float reach = winch_reach();
     float best = 1e9f;
-    auto consider = [&](V3 p, float closest = 3) {
+    int best_what = 0;
+    float best_trunk = 0;
+    auto consider = [&](V3 p, float closest = 3, int kind = 0, float r = 0) {
         const V3 d = p - hook;
         const float l = length(d);
         if (l < closest || l > reach) {
@@ -180,7 +182,7 @@ bool Ridgeback::find_anchor(V3 *out) const
         }
         const float score = off * 40 + l * 0.05f;
         if (score < best) {
-            best = score, *out = p;
+            best = score, *out = p, best_what = kind, best_trunk = r;
         }
     };
     if (job_.kind == J_RECOVER) {  // the stuck truck in view wins
@@ -213,8 +215,9 @@ bool Ridgeback::find_anchor(V3 *out) const
     for (int j = bj - R; j <= bj + R; ++j) {
         for (int i = bi - R; i <= bi + R; ++i) {
             const Tree *t = const_cast<World &>(world_).tree(i, j);
-            if (t && t->kind != 3) {
-                consider(t->base + V3{0, 0.8f, 0});
+            if (t && t->kind != 3) {  // (a trunk's radius as drawn, 0.8 m up)
+                const float r = t->kind == 2 ? 0.2f : t->kind == 1 ? 0.09f * std::max(1.f, t->h / 6.5f) * 0.95f : 0.13f * std::max(1.f, t->h / 6.f) * 0.95f;
+                consider(t->base + V3{0, 0.8f, 0}, 3, t->kind + 1, r);
             }
         }
     }
@@ -224,9 +227,15 @@ bool Ridgeback::find_anchor(V3 *out) const
         for (int i = ci - RC; i <= ci + RC; i += 1) {
             const CellInfo &c = const_cast<World &>(world_).cell(i, j);
             if (c.rock && c.rk.r > 0.6f) {
-                consider(c.rk.c + V3{0, c.rk.ry * 0.8f, 0});
+                consider(c.rk.c + V3{0, c.rk.ry * 0.8f, 0}, 3, -1);
             }
         }
+    }
+    if (what) {
+        *what = best_what;
+    }
+    if (trunk) {
+        *trunk = best_trunk;
     }
     return best < 1e8f;
 }
@@ -234,6 +243,7 @@ bool Ridgeback::find_anchor(V3 *out) const
 // The cable on: the front winch, or the rear hook for an anchor behind; reeling in.
 void Ridgeback::hook_to(V3 anchor)
 {
+    anchor_what_ = 0, anchor_trunk_ = 0;  // (a tree's strap: set by the caller that hooked one)
     truck_.winch_mount = dot(anchor - truck_.p, truck_.bz) < -0.5f ? V3{0, 0.25f, -2.2f} : V3{0, 0.2f, 2.15f};
     truck_.anchor = anchor;
     truck_.cable = length(anchor - truck_.at(truck_.winch_mount));
@@ -265,11 +275,14 @@ void Ridgeback::winch()
         toast("Too close to drag it: back off to 7 m or more, then hook it");
         return;
     }
-    if (!find_anchor(&anchor)) {
+    int what = 0;
+    float trunk = 0;
+    if (!find_anchor(&anchor, &what, &trunk)) {
         toast("Nothing to winch to within %d m: look round, or drive a stake in", int(reach));
         return;
     }
     hook_to(anchor);
+    anchor_what_ = what, anchor_trunk_ = trunk;
     hooks_ = std::min(hooks_ + 1, 9999);
     hooked_ = -1;
     stranded_hooked_ = job_.kind == J_RECOVER && length(anchor - (stranded_ + V3{0, 0.9f, 0})) < 0.5f;
@@ -289,7 +302,16 @@ void Ridgeback::winch()
             return;
         }
     }
-    toast("%s", hooked_ >= 0 ? "Hooked the meteorite: hold still while it winches out" : "Winching: drive gently with it");
+    static const char *const TREE[5] = {"pine", "birch", "cactus", "bush", "pine"};
+    if (hooked_ >= 0) {
+        toast("Hooked the meteorite: hold still while it winches out");
+    } else if (what > 0) {
+        toast("A strap round the %s, the cable on it: drive gently with it", TREE[(what - 1) % 5]);
+    } else if (what < 0) {
+        toast("A chain round the boulder, the cable on it: drive gently with it");
+    } else {
+        toast("Winching: drive gently with it");
+    }
 }
 
 // ---- menus -------------------------------------------------------------------------------------

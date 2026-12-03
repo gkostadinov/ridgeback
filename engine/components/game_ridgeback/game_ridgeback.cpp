@@ -678,6 +678,21 @@ void Ridgeback::render(uint16_t *fb)
         const uint16_t c = to565(mixc(col, c3(v.light.haze), v.light.fog(length(hook - cam_.pos))));
         cam_.edge_world(fb, hook, truck_.anchor, c);
         cam_.edge_world(fb, hook + V3{0, 0.02f, 0}, truck_.anchor + V3{0, 0.02f, 0}, c);
+        if (anchor_what_ > 0 && anchor_trunk_ > 0) {  // a tree: a yellow strap round its trunk, the side facing the camera
+            const V3 a = truck_.anchor;
+            const uint16_t strap = to565(mixc(C3{226, 172, 40}, c3(v.light.haze), v.light.fog(length(a - cam_.pos))));
+            const float r = anchor_trunk_ + 0.025f;
+            for (int k = 0; k < 12; ++k) {
+                const float a0 = float(k) * TAU / 12, a1 = float(k + 1) * TAU / 12, am = (a0 + a1) / 2;
+                const V3 n{cosf(am), 0, sinf(am)};
+                if (dot(n, cam_.pos - a) <= 0) {
+                    continue;
+                }
+                for (float dy = -0.04f; dy <= 0.041f; dy += 0.02f) {
+                    cam_.edge_world(fb, a + V3{r * cosf(a0), dy, r * sinf(a0)}, a + V3{r * cosf(a1), dy, r * sinf(a1)}, strap);
+                }
+            }
+        }
         if (length(truck_.anchor - stake_) < 0.1f) {
             const V3 g{stake_.x, stake_.y - 0.35f, stake_.z};
             for (float dx = -0.03f; dx <= 0.031f; dx += 0.03f) {
