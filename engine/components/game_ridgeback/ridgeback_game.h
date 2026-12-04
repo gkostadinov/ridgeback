@@ -158,7 +158,7 @@ struct Job {
     int pay = 0, rep = 0;
     float par = 0, time = 0, value = 1;  // trial: par and the clock; deliver: what the cargo is still worth
 };
-enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM, M_DONE, M_TOW, M_RECORDS, M_FEATS, M_PAINT3 };
+enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM, M_DONE, M_TOW, M_RECORDS, M_FEATS, M_PAINT3, M_CALL };
 
 inline float sq(float x)
 {
@@ -335,6 +335,10 @@ private:
     uint32_t day_in_ = 0, days_ = 0, daily_done_ = 0, daily_told_ = 0;  // the date given; the game's days; the day it was run, said
     int dailies_ = 0;                                                   // days it was run on
     float daily_wait_ = 8;
+    // a call on the radio now and then: another driver stuck near by, a recovery job (paid what a tow would cost them)
+    float call_wait_ = 360;
+    Job call_;
+    int call_dist_ = 0, call_way_ = 0;
     Job job_, offers_[3];
     // the run
     float time_ = 0, tod_ = 0.3f, fuel_ = 40, condition_ = 1;
@@ -686,6 +690,7 @@ private:
     int daily_trail() const;      // today's trail (one found, in a region open), or -1
     int daily_pay(int t) const;   // what it pays on top, run today
     void daily_tell(float dt);    // said once a session, a while after setting off
+    void radio_call(float dt);    // the next call, when the truck is free to answer it
 
     const char *trail_name(int t) const  // a challenge trail's name (its own: the regions' crawls keep theirs)
     {

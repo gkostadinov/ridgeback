@@ -494,6 +494,20 @@ void Ridgeback::open_menu(MenuKind k)
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;
     }
+    case M_CALL: {  // a call on the radio: a driver stuck near by
+        static const char *const WAY[8] = {"north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"};
+        static const char *const SOFT[NREGIONS] = {"mud", "mud", "sand", "snow"};
+        const Site &near = world_.site(call_.to);
+        snprintf(menu_.title, sizeof(menu_.title), "A call on the radio");
+        menu_.title_icon = ICON_HOOK;
+        snprintf(menu_.body, sizeof(menu_.body), "A driver stuck in the %s near %s, %d m %s of you: pull them free, and they pay what a tow would cost.",
+                 SOFT[std::clamp<int>(near.region, 0, NREGIONS - 1)], site_name(near.name), call_dist_, WAY[call_way_ & 7]);
+        snprintf(note, sizeof(note), "+%d", call_.pay);
+        row(0, true, note, "Go and help");
+        deco(0, ICON_HOOK, "The compass leads there; winch them out");
+        snprintf(menu_.close, sizeof(menu_.close), "Not now");
+        break;
+    }
     case M_PAINT3: {  // a colour of your own: held up to the camera module, the truck painted it
         snprintf(menu_.title, sizeof(menu_.title), "Paint shop  ·  %d Marks", marks_);
         snprintf(menu_.body, sizeof(menu_.body), "%s",
@@ -984,6 +998,12 @@ void Ridgeback::choose(int c)
             }
         }
         open_menu(k);
+        return;
+    case M_CALL:
+        open_menu(M_NONE);
+        if (c == 0) {
+            take_job(call_);
+        }
         return;
     case M_PAINT3:
         if (c == 5) {

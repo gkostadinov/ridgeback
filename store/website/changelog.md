@@ -42,6 +42,9 @@
 - Damage shows: as the truck takes knocks its sides dent and scrape, a
   headlamp cracks (and stays dark at night), and at worst the front bumper's
   end hangs loose. A repair puts it all right.
+- Calls on the radio: now and then, while you drive free of jobs and trails,
+  another driver stuck in the mud, sand or snow a few hundred metres off asks
+  for a pull. Go and winch them out and they pay what a tow would have cost.
 
 ## 0.2.0
 

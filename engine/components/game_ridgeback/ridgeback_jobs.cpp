@@ -695,6 +695,44 @@ void Ridgeback::describe(const Job &j, char *out, int cap, char *note, int ncap)
     snprintf(note, size_t(ncap), "+%d · %d m", j.pay, int(d));
 }
 
+// A call on the radio: every 6-12 minutes of driving with no job, no trail and nothing wrong, a driver stuck near a
+// place 250-900 m off (in an open region) asks for a pull; they pay what a tow out to them would cost.
+void Ridgeback::radio_call(float dt)
+{
+    if (demo_ || bot_ || job_.kind != J_NONE || ch_ >= 0 || menu_.open || map_open_ || tow_ >= 0 || stranded_leave_ > 0 || stuck_t_ > 0.5f ||
+            fuel_ < 8 || condition_ < 0.3f || (call_wait_ -= dt) > 0) {
+        return;
+    }
+    call_wait_ = 360 + 360 * rng_.f();
+    const int open = open_regions();
+    int pick = -1, seen = 0;
+    for (int s = 0; s < world_.site_count(); ++s) {  // (one of the places in range, at random)
+        const Site &site = world_.site(s);
+        const float d = flat_dist(site.p, truck_.p);
+        if (site.kind != CAMP && site.region < open && d > 250 && d < 900 && rng_.below(++seen) == 0) {
+            pick = s;
+        }
+    }
+    const int from = nearest_base(truck_.p);
+    if (pick < 0 || from < 0) {
+        return;
+    }
+    Job j;
+    j.kind = J_RECOVER, j.from = uint8_t(from), j.to = uint8_t(pick);
+    job_ = j;  // (where its truck is: worked out as the job will)
+    place_stranded();
+    job_ = Job{};
+    TowQuote q = tow_quote(stranded_, false, 0.35f);
+    j.pay = std::max(150, level_ == 0 ? q.cost * 2 : q.cost);  // (what it would cost them: Easy's tows are half price only for you)
+    j.rep = int(10 + flat_dist(stranded_, truck_.p) / 40);
+    call_ = j;
+    const V3 dir = norm(V3{stranded_.x - truck_.p.x, 0, stranded_.z - truck_.p.z});
+    call_dist_ = int(flat_dist(stranded_, truck_.p) / 10) * 10;
+    call_way_ = int(fmodf(atan2f(dir.x, dir.z) / TAU * 8 + 8.5f, 8));
+    events_ |= EV_POWER;
+    open_menu(M_CALL);
+}
+
 void Ridgeback::take_job(const Job &j)
 {
     job_ = j;

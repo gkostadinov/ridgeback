@@ -1248,6 +1248,7 @@ void Ridgeback::progress(float dt)
     wildlife(dt);
     check_feats(dt);
     daily_tell(dt);
+    radio_call(dt);
     if (!demo_ && !bot_ && jobs_done_ < 3 && lifetime_ < 600 && hint_ < 4) {  // a new driver's tips, a minute or so apart
         static const float AT[4] = {25, 70, 125, 190};
         static const char *const TIP[4] = {
