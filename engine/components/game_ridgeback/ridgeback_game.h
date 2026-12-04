@@ -648,6 +648,7 @@ private:
         return region_ == DESERT ? "sandstorm" : region_ == SNOW ? "blizzard" : region_ == AUTUMN ? "gale" : "thunderstorm";
     }
     void storm_step(float dt);
+    void forecast(char *out, int n) const;  // the camps' weather report: the storm now, the next one's when, or fair
 
     void weather_step(float dt);
 

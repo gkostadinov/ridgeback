@@ -45,6 +45,9 @@
 - Calls on the radio: now and then, while you drive free of jobs and trails,
   another driver stuck in the mud, sand or snow a few hundred metres off asks
   for a pull. Go and winch them out and they pay what a tow would have cost.
+- A weather report at camps, under Rest: a storm blowing now and how long it
+  has left, when the next is due ("a blizzard this afternoon, in 3 h"), or
+  fair. Resting through a storm that was due lets it blow through.
 
 ## 0.2.0
 

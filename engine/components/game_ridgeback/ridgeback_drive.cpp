@@ -7,6 +7,26 @@ namespace rb {
 
 // ---- light, weather ------------------------------------------------------------------------------
 
+// The weather report a camp gives: a storm blowing now and how long it has left, else when the next comes (the time of
+// day it is due, today or tomorrow, and the hours to it: an hour a game minute), else fair.
+void Ridgeback::forecast(char *out, int n) const
+{
+    const float hour = DAY / 24;
+    if (storm_t_ >= 0) {
+        snprintf(out, size_t(n), "A %s now: over in about %d h", storm_name(), std::max(1, int((storm_len_ - storm_t_) / hour + 0.5f)));
+        return;
+    }
+    if (storm_wait_ > DAY) {
+        snprintf(out, size_t(n), "%s", tod_ + storm_wait_ / DAY < 2 ? "Fair: no storm till tomorrow" : "Fair: no storm for a day or more");
+        return;
+    }
+    const float at = tod_ + storm_wait_ / DAY, part = fmodf(at, 1);  // (from the start of today)
+    const bool late = (at >= 0.9f && at < 1.25f) || (at < 0.25f);
+    const char *when = late ? "tonight" : at < 1 ? (part < 0.5f ? "this morning" : part < 0.75f ? "this afternoon" : "this evening")
+                       : part < 0.5f ? "tomorrow morning" : part < 0.75f ? "tomorrow afternoon" : part < 0.9f ? "tomorrow evening" : "tomorrow night";
+    snprintf(out, size_t(n), "A %s %s (in %d h)", storm_name(), when, std::max(1, int(storm_wait_ / hour + 0.5f)));
+}
+
 void Ridgeback::storm_step(float dt)
 {
     if (storm_t_ < 0) {

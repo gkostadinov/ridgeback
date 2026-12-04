@@ -398,7 +398,9 @@ void Ridgeback::open_menu(MenuKind k)
         {
             const bool night = dusk() > 0.3f || tod_ > 0.62f;
             row(4, true, night ? "till dawn" : "till dusk", "%s", night ? "Rest until morning" : "Rest until evening");
-            deco(4, ICON_MOON, night ? "Sleep through the dark" : "Wait for the lamps and stars");
+            char report[48];  // (the weather report: rest out a storm, or set off ahead of one)
+            forecast(report, sizeof(report));
+            deco(4, ICON_MOON, report);
         }
         int have = 0, all = 0;
         for (int s = 0; s < world_.site_count(); ++s) {
@@ -938,13 +940,24 @@ void Ridgeback::choose(int c)
             return;
         case 4: {
             const bool night = dusk() > 0.3f || tod_ > 0.62f;
+            const float from = tod_;
             tod_ = night ? 0.27f : 0.73f;
+            days_ += tod_ < from ? 1u : 0u;  // (through midnight: the next day)
+            const float rested = fmodf(tod_ - from + 1, 1) * DAY;
             weather_wait_ = 0;  // the weather may have turned
             if (storm_t_ >= 0) {  // (sat out at the camp: the storm has blown over)
                 storm_t_ = -1, storm_wait_ = rng_.range(1.f, 3.f) * DAY, weather_.storm = 0, weather_goal_ = Weather{};
                 toast("You wait out the %s at the camp: it has blown over", storm_name());
                 break;
             }
+            if (storm_wait_ < rested) {  // (one came and went while resting, as the report said)
+                storm_wait_ = rng_.range(1.f, 3.f) * DAY - (rested - storm_wait_);
+                storm_wait_ = std::max(storm_wait_, 0.5f * DAY);
+                toast("A %s blew through while you rested", storm_name());
+                (region_ == DESERT ? world_.drift : region_ == SNOW ? world_.fresh : world_.wet) = 1;  // (what it left: said as the ground is)
+                break;
+            }
+            storm_wait_ -= rested;
             toast("%s", night ? "You rest until morning" : "You rest until evening: the night sky falls with stars");
             break;
         }
