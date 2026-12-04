@@ -39,6 +39,9 @@
   own days count.
 - The winch says what it is on: a strap round a pine or a birch (drawn
   round the trunk, in yellow), a chain round a boulder.
+- Damage shows: as the truck takes knocks its sides dent and scrape, a
+  headlamp cracks (and stays dark at night), and at worst the front bumper's
+  end hangs loose. A repair puts it all right.
 
 ## 0.2.0
 

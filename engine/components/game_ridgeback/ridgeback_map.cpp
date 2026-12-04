@@ -18,6 +18,7 @@ void Ridgeback::fill_look()
     l.cargo = job_.kind == J_DELIVER ? job_.crates : demo_ ? 2 : 0;
     l.ant_x = wear_.ant_x, l.ant_z = wear_.ant_z;
     l.time = time_;
+    l.wear = demo_ ? 0 : 1 - condition_;
     l.n_spots = wear_.n_spots;
     for (int i = 0; i < wear_.n_spots; ++i) {
         l.spots[i] = wear_.spots[i];

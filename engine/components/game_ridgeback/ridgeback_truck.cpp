@@ -19,7 +19,7 @@ const Livery LIVERIES[NLIVERIES] = {
 };
 
 // Marker colours: faces this colour take the livery's (or the lamps') shades.
-constexpr uint32_t PAINT = 0xEE9A30, PAINT_HI = 0xEE9A31, PAINT_WET = 0xEE9A32;
+constexpr uint32_t PAINT = 0xEE9A30, PAINT_HI = 0xEE9A31, PAINT_WET = 0xEE9A32, PAINT_DENT = 0xEE9A33;
 constexpr uint32_t TAIL = 0xD03529, BAR_LAMP = 0xF4E8B1, REVERSE = 0xF4F0E9;
 constexpr uint32_t ROOF = 0xEEEAE0, TRIM = 0x46443F, BEVEL = 0x6E6B63, RACK = 0x7A7872, DARK = 0x242321, ACCENT = 0xB8332A, GLASS = 0x22303C,
                    GLASS_HI = 0x5A7286, LAMP = 0xFFF4D6, AMBER = 0xF0A030, LINER = 0x34322E, TREAD = 0x45433F, GROOVE = 0x33322F, TYRE = 0x242321;
@@ -126,11 +126,13 @@ public:
         const C3 lc = last_lc_;  // the light on this face, for every colour on it
         const float I = lum(lc);
         C3 c;
-        if (base == PAINT || base == PAINT_HI || base == PAINT_WET) {
+        if (base == PAINT || base == PAINT_HI || base == PAINT_WET || base == PAINT_DENT) {
             c = base == PAINT_HI ? mixc(c3(liv->mid), c3(liv->light), 0.85f) : ramp3(I, liv->shadow, liv->mid, liv->light, 0.55f);
             c = l.tint(c) + l.shine_h(in.n, h, gloss * (1 - dirt));
             if (base == PAINT_WET) {
                 c = c * 0.78f;
+            } else if (base == PAINT_DENT) {  // (pushed in: in its own shadow)
+                c = c * 0.55f;
             }
             if (dirt > 0) {
                 c = mixc(c, modulate(t->dirt_col, lc), dirt);
@@ -965,6 +967,52 @@ void bar(uint16_t *fb, const Camera &cam, const Light &l, V3 a, V3 b, float w, u
 }
 }  // namespace
 
+// A battered truck: the front bumper's right end torn loose and hanging, turned down about where it still holds; the
+// dark gap behind where it was.
+void TruckModel::hanging_bumper(uint16_t *fb, const Camera &cam, const Light &light, const Vehicle &v, bool front_seen) const
+{
+    const bool side_seen = dot(v.bx, cam.pos - v.at({0.84f, 0.16f, 1.96f})) > 0;
+    if (!front_seen && !side_seen) {
+        return;
+    }
+    constexpr float X0 = 0.5f, YP = 0.26f, TH = 0.4f;
+    const float cs = cosf(TH), sn = sinf(TH);
+    auto P = [&](float x, float y, float z) {
+        const float dx = x - X0, dy = y - YP;
+        return v.at({X0 + dx * cs + dy * sn, YP - dx * sn + dy * cs, z});
+    };
+    auto N = [&](float x, float y, float z) {
+        return v.bx * (x * cs + y * sn) + v.by * (-x * sn + y * cs) + v.bz * z;
+    };
+    if (front_seen) {
+        const V3 gap[4] = {v.at({X0, 0.06f, 2.052f}), v.at({0.84f, 0.06f, 2.052f}), v.at({0.84f, 0.26f, 2.052f}), v.at({X0, 0.26f, 2.052f})};
+        cam.tint_world(fb, gap, 4, rgb(18, 17, 16), 22);
+    }
+    if (side_seen) {
+        const V3 gap[4] = {v.at({0.842f, 0.06f, ZF}), v.at({0.842f, 0.06f, 2.05f}), v.at({0.842f, 0.26f, 2.05f}), v.at({0.842f, 0.26f, ZF})};
+        cam.tint_world(fb, gap, 4, rgb(18, 17, 16), 22);
+    }
+    struct Face {
+        V3 q[4], n;
+        uint32_t col;
+    };
+    const Face faces[3] = {
+        {{P(X0, 0.06f, 2.06f), P(0.84f, 0.06f, 2.06f), P(0.84f, 0.26f, 2.06f), P(X0, 0.26f, 2.06f)}, N(0, 0, 1), TRIM},
+        {{P(X0, 0.26f, ZF), P(X0, 0.26f, 2.06f), P(0.84f, 0.26f, 2.06f), P(0.84f, 0.26f, ZF)}, N(0, 1, 0), BEVEL},
+        {{P(0.84f, 0.06f, ZF), P(0.84f, 0.06f, 2.06f), P(0.84f, 0.26f, 2.06f), P(0.84f, 0.26f, ZF)}, N(1, 0, 0), TRIM},
+    };
+    for (const Face &f : faces) {
+        const V3 c = (f.q[0] + f.q[2]) * 0.5f;
+        if (dot(f.n, cam.pos - c) > 0) {
+            cam.poly_world(fb, f.q, 4, light.px(f.col == TRIM ? 0x4A463F : f.col, f.n, c, cam.pos, 0.25f));
+        }
+    }
+    if (dot(faces[0].n, cam.pos - faces[0].q[0]) > 0) {  // its signal lamp, still on it
+        const V3 q[4] = {P(0.62f, 0.135f, 2.062f), P(0.78f, 0.135f, 2.062f), P(0.78f, 0.2f, 2.062f), P(0.62f, 0.2f, 2.062f)};
+        cam.poly_world(fb, q, 4, light.px(AMBER, faces[0].n, q[0], cam.pos, 0.6f, 0.3f));
+    }
+}
+
 void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const Vehicle &v, const TruckLook &look, World &world, uint16_t *mask)
 {
     const Xf xf{v.at({0, 0, 0}), v.bx, v.by, v.bz};
@@ -1097,6 +1145,28 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
             }
         }
     }
+    if (look.wear > 0.25f) {  // knocks it has taken: dents between the wheels (dark, light caught on the lip below), a scrape
+        const int n = look.wear > 0.65f ? 3 : look.wear > 0.45f ? 2 : 1;
+        const float u_lo = rear_z_ + 0.62f, u_hi = std::min(1.58f, v.spec.mounts[0].z - 0.62f);
+        for (int s = 0; s < 2; ++s) {
+            for (int k = 0; k < n; ++k) {
+                const float h1 = hash2(s, k, 71), h2 = hash2(s, k, 72), h3 = hash2(s, k, 73);
+                const float u = u_lo + (u_hi - u_lo) * (float(k) + 0.2f + 0.6f * h1) / float(n), y = 0.27f + 0.13f * h2;
+                const float ru = 0.13f + 0.07f * h3, ry = 0.075f + 0.03f * h3;
+                P2 d[6];
+                for (int j = 0; j < 6; ++j) {
+                    const float a = float(j) * TAU / 6 + h1 * 3, rr = 0.75f + 0.25f * hash2(s * 8 + k, j, 74);
+                    d[j] = {u + ru * rr * cosf(a), y + ry * rr * sinf(a)};
+                }
+                side_extra(s, d, 6, PAINT_DENT, 0);
+                const P2 lip[4] = {{u - ru * 0.75f, y - ry * 1.0f}, {u + ru * 0.75f, y - ry * 1.0f}, {u + ru * 0.6f, y - ry * 0.72f}, {u - ru * 0.6f, y - ry * 0.72f}};
+                side_extra(s, lip, 4, PAINT_HI, 0.4f);
+            }
+            const float u0 = u_lo + (u_hi - u_lo) * 0.3f * hash2(s, 9, 75), len = 0.5f + 0.6f * look.wear, y0 = 0.37f + 0.03f * hash2(s, 9, 76);
+            const P2 sc[4] = {{u0, y0}, {std::min(1.58f, u0 + len), y0 - 0.04f}, {std::min(1.58f, u0 + len), y0 - 0.022f}, {u0, y0 + 0.022f}};
+            side_extra(s, sc, 4, 0xB0ACA2, 0.5f);  // (bare metal)
+        }
+    }
     {
         const float film = std::max(look.dirt * 0.6f, look.dust * 0.8f);
         if (film > 0.25f) {  // a film of mud or dust on the screen, two clean arcs where the wipers swept
@@ -1140,8 +1210,31 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
     // lamps glowing at dusk, brake lamps when braking: a lamp glows only to the side it faces
     const bool front_seen = dot(v.bz, cam.pos - v.at({0, 0.4f, 1.9f})) > 0;
     const bool back_seen = dot(v.bz, cam.pos - v.at({0, 0.4f, -1.95f})) < 0;
+    const bool cracked = look.wear > 0.5f, spots = kit_.lights >= 3;  // (a cracked lamp: the left; the spot lamp in front of it, fitted)
+    if (look.wear > 0.7f) {
+        hanging_bumper(fb, cam, light, v, front_seen);
+    }
+    if (cracked && front_seen) {  // a cracked lamp: dimmed, a star of cracks across its glass
+        const V3 c = spots ? v.at({-0.46f, 0.39f, 2.085f}) : v.at({-(kit_.body == OX ? OX_LAMP_X : 0.505f), kit_.body == OX ? OX_LAMP_Y : kit_.body == JACKAL ? 0.44f : 0.375f, ZF + 0.01f});
+        const float r = spots ? 0.065f : kit_.body == OX ? 0.07f : 0.09f;
+        V3 disc[8];
+        for (int k = 0; k < 8; ++k) {
+            const float a = float(k) * TAU / 8;
+            disc[k] = c + v.bx * (r * cosf(a)) + v.by * (r * sinf(a) * (kit_.body == JACKAL ? 0.5f : 1.f));
+        }
+        cam.tint_world(fb, disc, 8, rgb(24, 22, 20), 15);
+        const uint16_t crack = to565(mixc(C3{228, 226, 214}, c3(light.haze), light.fog(length(c - cam.pos))));
+        const V3 hub = c + v.bx * (r * 0.2f) + v.by * (r * 0.15f);
+        for (int j = 0; j < 4; ++j) {
+            const float a = 0.5f + float(j) * 1.65f;
+            cam.edge_world(fb, hub, c + (v.bx * cosf(a) + v.by * (sinf(a) * (kit_.body == JACKAL ? 0.5f : 1.f))) * (r * 0.95f), crack);
+        }
+    }
     if (look.dusk > 0.3f && front_seen) {
         for (int s = -1; s <= 1; s += 2) {
+            if (cracked && !spots && s < 0) {
+                continue;
+            }
             cam.glow_at(fb, v.at({(kit_.body == OX ? OX_LAMP_X : 0.505f) * float(s), kit_.body == OX ? OX_LAMP_Y : 0.375f, 1.92f}), 0.34f, rgb(150, 140, 110), 0.25f, 18);
         }
         if (kit_.lights > 0) {
@@ -1151,7 +1244,7 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
             }
         }
         if (kit_.lights >= 3) {
-            for (int s = -1; s <= 1; s += 2) {
+            for (int s = cracked ? 1 : -1; s <= 1; s += 2) {
                 cam.glow_at(fb, v.at({0.46f * float(s), 0.39f, 2.1f}), 0.22f, rgb(150, 140, 110), 0.3f, 14);
             }
         }

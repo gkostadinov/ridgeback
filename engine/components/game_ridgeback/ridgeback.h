@@ -536,6 +536,7 @@ struct TruckLook {
     int n_spots = 0;
     float cut_y = -1e9f;  // wading (or sunk in snow): the surface's height, world
     bool cut_snow = false;
+    float wear = 0;  // the knocks it has taken (1 - its condition): dents from 0.25, a cracked lamp from 0.5, the bumper hanging from 0.7
 };
 
 class TruckModel {
@@ -556,6 +557,7 @@ public:
     }
     // The truck: its shadow, lamp pool, suspension, body and wheels, glows.
     void draw(uint16_t *fb, const Camera &cam, const Light &light, const Vehicle &v, const TruckLook &look, World &world, uint16_t *mask);
+    void hanging_bumper(uint16_t *fb, const Camera &cam, const Light &light, const Vehicle &v, bool front_seen) const;
     Model model;
     int64_t us[3] = {};  // with a clock: shadow and pool, suspension, this frame's parts (added up)
 
