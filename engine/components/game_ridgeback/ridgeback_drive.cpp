@@ -1031,7 +1031,7 @@ void Ridgeback::progress(float dt)
             rattle_t_[k] = 0.3f;
             knock_cargo(0.003f);  // (a load rattled about: a little worse each time)
             if (wh.rock && rattle_tip_ < 3 && rattle_wait_ <= 0 && level_ > 0) {  // (the words only for rock: any jolt thuds; Easy never breaks)
-                toast("Easy: the rocks are rattling the truck. Slower, or it breaks");
+                toast("Gently: the rocks are rattling the truck. Slower, or it breaks");
                 ++rattle_tip_, rattle_wait_ = 60;
             }
         }
