@@ -53,6 +53,7 @@ bool Ridgeback::resume(uint32_t seed, const uint8_t *d, int size)
 void Ridgeback::start(bool demo, bool keep_land)
 {
     demo_ = demo, over_ = false, events_ = 0;
+    reveal_t_ = 0;  // (a part's reveal ends with its run: not on into the title or the next driver's)
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
     days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;

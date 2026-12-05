@@ -222,6 +222,39 @@ void records()
     check(loaded && na == n && nb == n && !memcmp(plain, skipped, size_t(n)), "a save's records: one from a later build is skipped, the rest kept");
 }
 
+// A part just fitted is shown on the truck for a moment (the HUD quiet), then the garage again: back to the title
+// at once, or on to the next driver's run, it ends there (no garage over the title's drive or the next run).
+void reveal()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    static uint8_t blob[2048];
+    const int n = g->save(blob, sizeof(blob));
+    const int32_t marks = 1000;
+    memcpy(blob + 12, &marks, 4);  // (the save's Marks: after its land)
+    const bool loaded = g->load(blob, n);
+    g->debug(7, 3);  // the garage (M_GARAGE)
+    Input pick;
+    pick.choice = 0;  // its engine's next tier, 400 Marks
+    g->step(DT, pick);
+    Hud h;
+    g->hud(&h);
+    check(loaded && h.quiet && h.score == 600, "a part fitted: the truck shown with it, the HUD quiet");
+    bool clear[2] = {true, true};
+    for (int run = 0; run < 2; ++run) {
+        g->reset(1, run == 0);  // the title's drive, then a new driver's run
+        for (int i = 0; i < 30 * 4; ++i) {
+            g->step(DT, {});
+            g->take_events();
+            h = Hud{};
+            g->hud(&h);
+            const games::Menu *m = g->menu();
+            clear[run] = clear[run] && !h.quiet && !(m && m->open && !strncmp(m->title, "Garage", 6));
+        }
+    }
+    check(clear[0] && clear[1], "a part's reveal ends with its run: not on the title or the next driver's run");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -230,6 +263,7 @@ int main()
     scanned();
     lands();
     records();
+    reveal();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
