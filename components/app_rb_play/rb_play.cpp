@@ -1920,9 +1920,11 @@ void game_task(void *)
             break;
         }
         // Paused, the scene stands still: drawn twice (both frames), then left as it is, so a board left paused runs cool.
+        // So under the game's cards and its map, while nothing behind them moves (the game says).
         // Asleep, both frames go black.
         // A camera's card: the frame is its view (the scene behind it isn't drawn).
-        S.still_frames = S.mode == Mode::Paused || S.asleep ? S.still_frames + 1 : 0;
+        const bool held = S.mode == Mode::Paused || (S.mode == Mode::Play && !S.scanning && S.game->still());
+        S.still_frames = held || S.asleep ? S.still_frames + 1 : 0;
         const bool camera_card = S.scanning || (S.mode == Mode::Title && S.title_card == TC_PHOTO);
         if (S.asleep) {
             if (S.still_frames <= 2) {

@@ -222,6 +222,71 @@ void records()
     check(loaded && na == n && nb == n && !memcmp(plain, skipped, size_t(n)), "a save's records: one from a later build is skipped, the rest kept");
 }
 
+// Under a card or the map, nothing behind it moving, the frame is kept (the game says so; the app draws it no more, so
+// a board left on a card runs cool): drawn again it is the same, for every card. A choice, a drag on the map or the
+// card closed draws it anew.
+void held()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    static uint16_t a[games::W * games::H], b[games::W * games::H];
+    auto step = [&](Input in) {
+        in.absolute = true;
+        g->step(DT, in);
+        g->take_events();
+    };
+    for (int i = 0; i < 30; ++i) {
+        step({});
+        g->render(a);
+    }
+    const bool driving = !g->still();
+    Input tap;
+    tap.action = true;
+    step(tap);
+    const bool fresh = !g->still();
+    g->render(a);
+    step({});
+    const bool kept = g->still();
+    g->render(b);
+    check(driving && fresh && kept && !memcmp(a, b, sizeof(a)), "under a card the frame is kept, the same drawn again");
+    Input pick;
+    pick.choice = 0;  // (the job board)
+    step(pick);
+    const bool chose = !g->still();
+    g->render(a);
+    Input close;
+    close.choice = -2;
+    step(close);
+    check(chose && !g->still(), "a card's choice, and the card closed, draw it anew");
+    int cards = 0, same = 0;
+    for (int k = 1; g->debug(7, k); ++k) {
+        step({});
+        g->render(a);
+        step({});
+        const bool still = g->still();
+        g->render(b);
+        ++cards, same += still && !memcmp(a, b, sizeof(a));
+    }
+    printf("    %d of %d cards kept, the same drawn again\n", same, cards);
+    check(cards > 15 && same == cards, "every card keeps the frame behind it");
+    for (int i = 0; i < 4 && g->menu()->open; ++i) {
+        step(close);  // (a card's page goes back to the one it came from)
+    }
+    Input mini;
+    mini.tap_x = 31, mini.tap_y = 179;  // (the minimap)
+    step(mini);
+    Hud h;
+    g->hud(&h);
+    g->render(a);
+    step({});
+    const bool map_kept = h.map && g->still();
+    g->render(b);
+    Input drag;
+    drag.look = true, drag.look_x = 0.2f;
+    step(drag);
+    check(map_kept && !memcmp(a, b, sizeof(a)) && !g->still(), "the map is kept until it is dragged");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -230,6 +295,7 @@ int main()
     scanned();
     lands();
     records();
+    held();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

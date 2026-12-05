@@ -52,6 +52,7 @@ bool Ridgeback::resume(uint32_t seed, const uint8_t *d, int size)
 
 void Ridgeback::start(bool demo, bool keep_land)
 {
+    ++scene_seq_;
     demo_ = demo, over_ = false, events_ = 0;
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
     days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
@@ -77,6 +78,7 @@ void Ridgeback::start(bool demo, bool keep_land)
 
 bool Ridgeback::load(const uint8_t *d, int size)
 {
+    ++scene_seq_;
     last_top_ = -1;  // (a load: no summit just topped, no crest under way)
     crest_wait_ = crest_t_ = crest_ = 0;
     if (demo_ || !d || size < 12) {
@@ -323,6 +325,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
 // The camera's colour for the paint shop's scan (or -1: put away): the truck painted it, its own from now.
 void Ridgeback::scanned(int32_t rgb)
 {
+    ++scene_seq_;
     if (!scan_) {
         return;
     }
@@ -578,10 +581,13 @@ void Ridgeback::reset_records()
 void Ridgeback::step(float dt, const Input &input_in)
 {
     ++steps_;
+    const uint32_t card = menu_.seq;  // (the card's words as the step begins)
     camera_ = input_in.camera;  // (whatever else the input is set aside for: a reveal, a swallowed tap)
     level_ = demo_ || bot_ ? 1 : uint8_t(std::min<int>(input_in.level, 2));
     day_in_ = input_in.day;
-    dt_avg_ += (std::min(dt, 0.2f) - dt_avg_) * 0.05f;  // the frames' pace (for the vistas)
+    if (!menu_.open && !map_open_) {  // the frames' pace (for the vistas; not a card's, whose frames may be kept, not drawn)
+        dt_avg_ += (std::min(dt, 0.2f) - dt_avg_) * 0.05f;
+    }
     dt = std::min(dt, 0.1f);
     toasts(dt);
     // a part just fitted: the card set aside, the view swung round to the truck's front to see it on, then the
@@ -628,12 +634,17 @@ void Ridgeback::step(float dt, const Input &input_in)
         }
     }
     if (map_open_ && !menu_.open) {
+        const float was[3] = {map_zoom_, map_cx_, map_cz_};
         map_move(dt, input);
+        scene_seq_ += was[0] != map_zoom_ || was[1] != map_cx_ || was[2] != map_cz_;
     }
+    // (a finger or a button, or a card's new words: the picture may change; the world moving changes it)
+    scene_seq_ += input_in.action || input_in.tap_x >= 0 || input_in.button >= 0 || input_in.choice != -1 || input_in.look || menu_.seq != card;
     if (menu_.open || map_open_) {  // the world waits while a card or the map is up
         refresh_hud_line();
         return;
     }
+    ++scene_seq_;
     time_ += dt;
     // the clock: a minute an hour, nights as long as days
     tod_ += dt / DAY;
@@ -720,6 +731,7 @@ void Ridgeback::render(uint16_t *fb)
 {
     prof_.start();
     const int64_t render_t0 = clock_us ? clock_us() : 0;
+    drawn_seq_ = scene_seq_;
     View v;
     set_light(&v);
     v.far = far_;
@@ -914,6 +926,11 @@ void Ridgeback::render(uint16_t *fb)
     }
 }
 
+bool Ridgeback::still() const
+{
+    return (menu_.open || map_open_) && drawn_seq_ == scene_seq_;
+}
+
 void Ridgeback::hud(Hud *out) const
 {
     out->score = marks_;
@@ -1011,6 +1028,7 @@ void Ridgeback::hud(Hud *out) const
 
 bool Ridgeback::debug(int op, int arg)
 {
+    ++scene_seq_;
     if (op == 2) {  // what the view waits on, as a message
         show_toast("");
         snprintf(toast_, sizeof(toast_), "v%.2f r%.1f s%.2f y%.2f h%.0f in %.2f %.2f %d off%d w%d st%.1f", double(vista_cam_), double(rest_t_), double(truck_.speed()),

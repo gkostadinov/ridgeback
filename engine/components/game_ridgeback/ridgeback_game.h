@@ -307,6 +307,8 @@ public:
 
     void render(uint16_t *fb) override;
 
+    bool still() const override;
+
     void hud(Hud *out) const override;
 
     const Menu *menu() const override
@@ -350,6 +352,9 @@ private:
     int64_t detail_[11] = {};
     int detail_frames_ = 0, sky_frames_ = 0;
     uint32_t frame_ = 0;
+    // counts what may change the picture (the world moving; while it waits, a tap, a choice, a card's words, the
+    // map's view), now and as last drawn: the same under a card or the map, the app keeps the frame
+    uint32_t scene_seq_ = 0, drawn_seq_ = ~0u;
     static constexpr bool prof_detail = true;
     // progress
     int marks_ = 0, lifetime_ = 0, rep_ = 0, livery_ = 0, owned_ = 1, cans_ = 1, camp_ = 0, jobs_done_ = 0;
