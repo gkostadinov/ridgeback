@@ -519,11 +519,15 @@ void Ridgeback::passer_by(const TowQuote &q)
     eye_set_ = false;
     last_top_ = -1, crest_wait_ = crest_t_ = crest_ = 0;
     fuel_ = std::max(fuel_, 3.f);
+    const bool wrecked = condition_ < 0.1f;
+    condition_ = std::max(condition_, 0.1f);  // (as the tow truck leaves it: enough to limp to a camp)
     const int h = std::max(1, int(hours + 0.5f));
     if (near) {
-        toast("A %s comes by after %d hour%s and pulls you back onto the trail", WHO[std::clamp(region_at(at.z), 0, NREGIONS - 1)], h, h == 1 ? "" : "s");
+        toast(wrecked ? "A %s comes by after %d hour%s: back on the trail, patched up to limp home" : "A %s comes by after %d hour%s and pulls you back onto the trail",
+              WHO[std::clamp(region_at(at.z), 0, NREGIONS - 1)], h, h == 1 ? "" : "s");
     } else {
-        toast("The search party finds you after %d hours and brings you to the trail (-%d rep)", h, SEARCH_REP);
+        toast(wrecked ? "The search party finds you after %d hours, patches it up, back to the trail (-%d rep)"
+                      : "The search party finds you after %d hours and brings you to the trail (-%d rep)", h, SEARCH_REP);
     }
     events_ |= EV_CLUNK | EV_SAVE;
 }
