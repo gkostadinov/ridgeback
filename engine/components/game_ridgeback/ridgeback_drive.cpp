@@ -374,10 +374,17 @@ void Ridgeback::drive(float dt, const Input &in)
         } else {
             thr = y, drive_dir_ = -1;  // reverse
         }
-    } else if (fabsf(v) < 1.5f) {
-        brk = std::max(brk, fabsf(v) < 0.6f ? 1.f : 0.6f);  // holds it on a slope (stopped: the full brake, past 35 degrees)
-    } else {  // off the pedal: the engine holds it back, hard in low range (a crawl down a slope)
-        brk = std::max(brk, low_ ? clampf((fabsf(v) - 1.2f) * 0.8f, 0, 1) : clampf((fabsf(v) - 5.f) * 0.2f, 0, 0.5f));
+    }
+    // off the pedal: held on a slope (stopped: the full brake, past 35 degrees), and the full brake too while it rolls
+    // back against the way it was driven (a climb lost: held, not let run away down the hill); else the engine holds
+    // it back, hard in low range (a crawl down a slope)
+    auto let_go = [&]() {
+        const bool back = v * float(drive_dir_) < -0.3f;
+        return fabsf(v) < 1.5f || back ? 1.f
+               : low_ ? clampf((fabsf(v) - 1.2f) * 0.8f, 0, 1) : clampf((fabsf(v) - 5.f) * 0.2f, 0, 0.5f);
+    };
+    if (fabsf(y) <= 0.05f) {
+        brk = std::max(brk, let_go());
     }
     if (pulling() && fabsf(thr) < 0.1f) {
         brk = 1;  // something on the winch to drag out: dig in while it pulls
@@ -391,6 +398,9 @@ void Ridgeback::drive(float dt, const Input &in)
         }
     }
     if (stalled) {
+        if (thr != 0) {
+            brk = std::max(brk, let_go());  // a dead engine: the pedal that would drive it does nothing, so it holds as if let go
+        }
         thr = 0;
     }
     // the cargo's weight (70 kg a crate); a battered truck: less power below 60%, half the top speed below 30%
@@ -1166,7 +1176,8 @@ void Ridgeback::progress(float dt)
     if (fuel_ > tank() * 0.25f) {
         fuel_stage_ = 0;
     }
-    const bool again = stage == 3 && fuel_stage_ == 3 && low_fuel_warned_ <= 0 && fabsf(truck_.ctl.throttle) > 0.3f;
+    // (the pedal the player presses: a dead engine never takes it up, so ctl.throttle stays 0)
+    const bool again = stage == 3 && fuel_stage_ == 3 && low_fuel_warned_ <= 0 && (fabsf(last_y_) > 0.3f || fabsf(pedal_) > 0.3f);
     if ((stage > fuel_stage_ || again) && vista_cam_ < 0.3f) {
         toast(stage == 3 ? "Out of fuel: %s for a jerry can or a tow" : stage == 2 ? "Fuel very low: a camp or a jerry can soon" : "Fuel low", act(false));
         fuel_stage_ = stage, low_fuel_warned_ = 60;
