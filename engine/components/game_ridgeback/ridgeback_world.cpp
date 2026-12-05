@@ -5,6 +5,7 @@
 // the desert, ice in the snow), mud, rock fields and forests; ravines and
 // rock walls across the open country, more of them the further on.
 #include <string.h>
+#include <stdio.h>
 
 #include <algorithm>
 #include <vector>
@@ -298,6 +299,9 @@ bool World::build(uint32_t seed, float rough)
     seed_ = seed;
     rough_ = clampf(rough, 0, 1);
     salt_ = seed == FIRST_LAND ? 0 : (seed * 2654435761u) >> 4 | 1;
+    n_breaks_ = n_crossings_ = 0;
+    n_ledges_ = 0;
+    n_crawls_ = n_crawl_rocks_ = 0;
     far_h_.assign(size_t((FAR_NX + 1) * (FAR_NZ + 1)), 0);
     far_col_.assign(size_t(FAR_NX * FAR_NZ), 0);
     far_done_.assign(size_t(FAR_BX * FAR_BZ), 0);
@@ -1519,6 +1523,10 @@ void World::make_challenges(Rng &r)
                         gd = length(V3{goal.x - p.x, 0, goal.z - p.z});
                     }
                     if (wi == rail) {  // at the ledge: in up its run-out, a flag every 12 m or so down the lane by its edge, off the far end
+                        const int need = c.n + 3 + int(ledge->in < -Ledge::RUN - 6) + int(ledge->out > ledge->len + Ledge::RUN + 6);
+                        if (need > MAX_FLAGS) {
+                            break;  // (no room left for the ledge's flags: not this try)
+                        }
                         auto flag = [&](float along, float across) {
                             const V3 q = ledge->at(along, across);
                             c.flag[c.n++] = {q.x, height_fn(q.x, q.z), q.z};
