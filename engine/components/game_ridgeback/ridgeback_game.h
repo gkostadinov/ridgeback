@@ -224,6 +224,37 @@ struct Reader {
     }
 };
 
+// The save's records: what was added after SAVE_VERSION 15's fields, between them and the title's notes at the end.
+// Each is a tag, its length and its bytes; an older build stops reading at the fields it knows and never sees them,
+// so the version stays 15 and a save goes back and forth between builds. A build skips a tag it doesn't know, and
+// reads a record's fields as far as it knows them (a later build may add more at its end).
+enum SaveTag : uint8_t {
+    TAG_END = 0,
+    // the land and its trails (10-19)
+    // driving (20-29)
+    // jobs, tows and rewards (30-39)
+    // the save itself (40-49)
+    // a driver's first steps, the family's lands (50-59)
+    // drawing (60-69)
+    // how it looks (70-79)
+    // the world's places and weather (80-89)
+    // sound (90-99)
+    // the app's settings (100-109)
+    // albums and the expedition's end (110-119)
+};
+template <class F>
+void put_record(Writer &w, SaveTag tag, F fill)  // a record: its tag, its length (filled in after) and what fill(w) writes
+{
+    w.put(uint8_t(tag));
+    const int at = w.n;
+    w.put(uint16_t(0));
+    fill(w);
+    const uint16_t len = uint16_t(std::min(w.n - at - 2, 0xFFFF));
+    if (at + 2 <= w.cap) {
+        memcpy(w.p + at, &len, 2);
+    }
+}
+
 class Ridgeback : public Game {
 public:
     Ridgeback();
@@ -267,6 +298,9 @@ public:
     void board(char out[NOTES][NOTE_LEN]) const;
 
     int save(uint8_t *out, int cap) const override;
+    void save_records(Writer &w) const;                       // the save's records (SaveTag), ended by TAG_END
+    void load_record(SaveTag tag, const uint8_t *d, int len);  // one of them, as load() finds it (after the rest)
+    void reset_records();                                      // what the records keep, as a save without them has it
 
     void step(float dt, const Input &input_in) override;
 

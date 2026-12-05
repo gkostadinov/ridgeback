@@ -179,6 +179,26 @@ bool Ridgeback::load(const uint8_t *d, int size)
     if (version >= 15) {
         days = r.get<uint32_t>(), daily_done = r.get<uint32_t>(), dailies = r.get<uint16_t>();
     }
+    // the records after them (save_records), up to the title's notes: [notes][their length][progress][PROGRESS_TAG]
+    struct Record {
+        SaveTag tag;
+        const uint8_t *d;
+        int len;
+    } records[32];
+    int n_records = 0;
+    uint16_t end_tag = 0;
+    if (size >= 5) {
+        memcpy(&end_tag, d + size - 2, 2);
+    }
+    const int notes_at = end_tag == PROGRESS_TAG ? size - 5 - d[size - 5] : 0;
+    while (version >= 15 && r.ok && r.n + 3 <= notes_at && n_records < 32) {
+        const SaveTag tag = SaveTag(r.get<uint8_t>());
+        const int len = r.get<uint16_t>();
+        if (tag == TAG_END || r.n + len > notes_at) {
+            break;  // (the last, or one cut short: the rest left)
+        }
+        records[n_records++] = {tag, r.skip(len), len};
+    }
     if (gen != WORLD_GEN) {  // (laid out by other rules: from its camp, no pin)
         have_spot = false, pin_on_ = false;
     }
@@ -288,6 +308,10 @@ bool Ridgeback::load(const uint8_t *d, int size)
     }
     if (version < 12) {
         feats_ = feats_met();  // (a save from before achievements: what it had already done, earned quietly)
+    }
+    reset_records();
+    for (int i = 0; i < n_records; ++i) {
+        load_record(records[i].tag, records[i].d, records[i].len);
     }
     score_ = marks_;
     refresh_hud_line();
@@ -482,6 +506,7 @@ int Ridgeback::save(uint8_t *out, int cap) const
     w.put(days_);
     w.put(daily_done_);
     w.put(uint16_t(std::min(dailies_, 65535)));
+    save_records(w);
     // (last: what the title shows of it without loading it: its notes, their length, the progress)
     char notes[NOTES][NOTE_LEN];
     board(notes);
@@ -495,6 +520,59 @@ int Ridgeback::save(uint8_t *out, int cap) const
     w.put(uint16_t(progress()));
     w.put(PROGRESS_TAG);
     return w.n <= cap ? w.n : 0;
+}
+
+// The save's records (SaveTag says how they sit in it): each kind of state kept since SAVE_VERSION 15 writes its own.
+void Ridgeback::save_records(Writer &w) const
+{
+    // the land and its trails
+    // driving
+    // jobs, tows and rewards
+    // the save itself
+    // a driver's first steps, the family's lands
+    // drawing
+    // how it looks
+    // the world's places and weather
+    // sound
+    // the app's settings
+    // albums and the expedition's end
+    w.put(uint8_t(TAG_END));
+}
+
+void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
+{
+    Reader r{d, len};  // (a record shorter than this build writes: what it lacks keeps reset_records()'s)
+    (void)r;
+    switch (tag) {
+    // the land and its trails
+    // driving
+    // jobs, tows and rewards
+    // the save itself
+    // a driver's first steps, the family's lands
+    // drawing
+    // how it looks
+    // the world's places and weather
+    // sound
+    // the app's settings
+    // albums and the expedition's end
+    default:  // (a later build's: not this one's to read)
+        break;
+    }
+}
+
+void Ridgeback::reset_records()
+{
+    // the land and its trails
+    // driving
+    // jobs, tows and rewards
+    // the save itself
+    // a driver's first steps, the family's lands
+    // drawing
+    // how it looks
+    // the world's places and weather
+    // sound
+    // the app's settings
+    // albums and the expedition's end
 }
 
 void Ridgeback::step(float dt, const Input &input_in)

@@ -193,6 +193,35 @@ void lands()
 
 }  // namespace
 
+// The save's records (after SAVE_VERSION 15's fields, before the title's notes): one this build doesn't know (a
+// later build's) is skipped, and the rest of the save loads as it was.
+void records()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    for (int i = 0; i < 30; ++i) {
+        g->step(DT, {});
+        g->take_events();
+    }
+    static uint8_t blob[2048], more[2048];
+    const int n = g->save(blob, sizeof(blob));
+    const int notes_at = n > 5 ? n - 5 - blob[n - 5] : 0;  // ([notes][their length][progress][tag]: TAG_END just before)
+    const uint8_t later[] = {250, 3, 0, 7, 7, 7};       // (a tag unknown here, three bytes)
+    const bool shaped = notes_at > 1 && blob[notes_at - 1] == 0;
+    if (shaped) {
+        memcpy(more, blob, size_t(notes_at - 1));
+        memcpy(more + notes_at - 1, later, sizeof(later));
+        memcpy(more + notes_at - 1 + sizeof(later), blob + notes_at - 1, size_t(n - notes_at + 1));
+    }
+    // (each loaded afresh and saved again: the same bytes, the truck settled where it was left in both)
+    static uint8_t plain[2048], skipped[2048];
+    auto ga = games::make_ridgeback(), gb = games::make_ridgeback();
+    ga->reset(2, false), gb->reset(2, false);
+    const bool loaded = shaped && ga->load(blob, n) && gb->load(more, n + int(sizeof(later)));
+    const int na = ga->save(plain, sizeof(plain)), nb = gb->save(skipped, sizeof(skipped));
+    check(loaded && na == n && nb == n && !memcmp(plain, skipped, size_t(n)), "a save's records: one from a later build is skipped, the rest kept");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -200,6 +229,7 @@ int main()
     played();
     scanned();
     lands();
+    records();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
