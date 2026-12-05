@@ -2,7 +2,7 @@
 
 An off-road expedition across four wild regions (pine hills, autumn birches,
 red mesas and a snowy pass) in a 4x4 that feels its way over every rock. The
-game has the board to itself: a locked 30 frames a second.
+game has the board to itself: up to 30 frames a second.
 
 - **Crawl, don't race.** Real suspension on rocks, mud, sand, rivers, ice and
   deep snow; tyres that dig into mud; low range, lockers and aired-down tyres.

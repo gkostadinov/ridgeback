@@ -101,8 +101,8 @@ a change goes in both.
 - The headlamps light the land and what stands on it, tile by tile (further
   with the light bar), instead of a painted pool.
 - Sound goes on under menus, the map and the pause card (the engine idles).
-- New engines: a straight six, a four, a V8, a turbo four and a diesel, one
-  for each truck, from firing pulses and their exhaust.
+- New engines, from firing pulses and their exhaust: a four (the Ridgeback's
+  and the Burro's), a V8, a turbo four and a diesel six.
 - The map zooms (tilt, pedals or stick forward and back) and pans (drag).
 - Damage: wheels slammed into rocks and holes at speed, and the body against
   the ground, cost the truck; a battered truck loses power.

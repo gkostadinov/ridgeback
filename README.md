@@ -15,8 +15,9 @@ own expedition (the first's is Glimdock's, so a saved expedition from it carries
 over). With the Interaction module, the panel dims in a dark room and the title
 sleeps when nobody is about and wakes as someone comes near; with the camera
 module, each driver can take a photo for their badge and the paint shop paints
-the truck any colour held up to it. A locked 30 frames a second (the panel's limit); the scene draws in about
-20-23 ms.
+the truck any colour held up to it. Up to 30 frames a second (the panel's limit): the scene draws in about
+20-23 ms in most places, heavy weather and thick forest bring it to 21-27, and the game eases off to 20 (15 when hot)
+when the board runs warm.
 
 ![The title screen](store/covers/01-title.png)
 
