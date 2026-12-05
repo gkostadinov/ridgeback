@@ -244,7 +244,9 @@ bool Ridgeback::load(const uint8_t *d, int size)
     float level;
     float spot_level = 0;
     const bool drowned = have_spot && world_.water(spot_x, spot_z, &spot_level) && spot_level - world_.ground(spot_x, spot_z) > wade();
-    if ((rolled || drowned) && have_spot) {  // left on its roof or in deep water: the tow it would have needed, then the camp
+    const bool spot_ok = have_spot && region_at(spot_z) < world_.open_regions && fabsf(spot_x) < HALF_W - 40 && !world_.water(spot_x, spot_z, &level);
+    const bool jack = rolled && !drowned && spot_ok && jacks_ > 0;  // (on its roof with a jack left: righted there, as a tap would)
+    if ((rolled || drowned) && have_spot && !jack) {  // left on its roof or in deep water: the tow it would have needed, then the camp
         const TowQuote q = tow_quote({spot_x, 0, spot_z}, rolled, 0);
         char part[32];
         settle(q.cost, true, part, sizeof(part));  // (Marks, the slate, then a part: the tow firm is paid somehow)
@@ -259,20 +261,28 @@ bool Ridgeback::load(const uint8_t *d, int size)
         } else {
             toast("%s: towed to %s, -%d Marks", rolled ? "Left on its roof" : "Left in deep water", site_name(world_.site(camp_).name), q.cost);
         }
-    } else if (have_spot && region_at(spot_z) < world_.open_regions && fabsf(spot_x) < HALF_W - 40 && !world_.water(spot_x, spot_z, &level)) {
-        // where it was left, on its wheels
+    } else if (spot_ok) {
+        // where it was left, on its wheels (on its roof: righted with a jack near there)
         truck_.place({spot_x, world_.ground(spot_x, spot_z) + 1.2f, spot_z}, spot_yaw);
-        for (int k = 0; k < 90; ++k) {
-            truck_.step(STEP, world_);
+        if (jack) {
+            right_with_jack();
+        } else {
+            for (int k = 0; k < 90; ++k) {
+                truck_.step(STEP, world_);
+            }
         }
         truck_.v = truck_.w = {0, 0, 0};
         for (VehicleWheel &wh : truck_.wheel) {  // (left in a bog: still dug in)
-            wh.sink = wh.contact ? 0.8f * world_.sink_at(wh.cp.x, wh.cp.z, wh.surface) : 0.f;
+            wh.sink = wh.contact && !jack ? 0.8f * world_.sink_at(wh.cp.x, wh.cp.z, wh.surface) : 0.f;
         }
         eye_set_ = false;
         region_ = last_region_ = region_at(truck_.p.z);
         chase(1, Input{});
-        toast("Back where you left off in %s", region_name(region_));
+        if (jack) {
+            toast("Back where you left off in %s: righted with a jack (%d left)", region_name(region_), jacks_);
+        } else {
+            toast("Back where you left off in %s", region_name(region_));
+        }
     } else {
         toast("Back at %s", site_name(world_.site(camp_).name));
     }
@@ -1355,6 +1365,9 @@ int ridgeback_progress(const uint8_t *save, int len)
         return -1;
     }
     memcpy(&magic, save, 4), memcpy(&version, save + 4, 2), memcpy(&tag, save + len - 2, 2), memcpy(&done, save + len - 4, 2);
+    if (magic == rb::SAVE_MAGIC && version > rb::SAVE_VERSION) {
+        return -2;  // (saved by a newer build: this one cannot go on with it)
+    }
     return magic == rb::SAVE_MAGIC && version >= 12 && tag == rb::PROGRESS_TAG && done <= 1000 ? done : -1;
 }
 

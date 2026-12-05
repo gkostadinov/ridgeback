@@ -842,6 +842,7 @@ private:
 
     // ---- the player's taps -------------------------------------------------------------------------
     void action();
+    void right_with_jack();  // (a jack used: righted near where it lies)
 
     void button(int b);
 
