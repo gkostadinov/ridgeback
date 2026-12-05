@@ -326,9 +326,8 @@ int Ridgeback::progress() const
     auto part = [](int have, int of, float weight) {
         return of > 0 ? weight * float(std::min(have, of)) / float(of) : 0.f;
     };
-    const float p = part(places, all, 300) + part(popcount(ch_done_), world_.challenge_count(), 200) + part(world_.open_regions - 1, NREGIONS - 1, 100) +
-                    part(popcount(summits_), world_.landform_count(), 100) + part(popcount(feats_), NFEATS, 150) + part(popcount(vehicles_), NTRUCKS, 50) +
-                    part(popcount(crates_), World::CRATES, 50) + part(popcount(photos_), NSPECIES, 50);
+    const float p = part(places, all, 375) + part(popcount(ch_done_), world_.challenge_count(), 250) + part(world_.open_regions - 1, NREGIONS - 1, 125) +
+                    part(popcount(summits_), world_.landform_count(), 125) + part(popcount(crates_), World::CRATES, 62.5f) + part(popcount(photos_), NSPECIES, 62.5f);
     return std::clamp(int(p), 0, 1000);
 }
 

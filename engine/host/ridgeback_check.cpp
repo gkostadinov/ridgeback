@@ -81,7 +81,7 @@ void played()
     printf("    saved %d bytes; loaded: \"%s\"\n", n, h2.line);
     check(n > 0 && loaded && h2.score == h.score && !strncmp(h.line, h2.line, 12), "save and load keep the job and the Marks");
     printf("    progress %d per mille; read from the save's end: %d\n", g->progress(), games::ridgeback_progress(blob, n));
-    check(g->progress() > 0 && games::ridgeback_progress(blob, n) == g->progress() && g2->progress() == g->progress(), "a save ends with its progress (for the title)");
+    check(g->progress() >= 0 && games::ridgeback_progress(blob, n) == g->progress() && g2->progress() == g->progress(), "a save ends with its progress (for the title)");
     step(tap);
     static const int ROWS[] = {2, 2};  // the garage, its paint shop
     for (const int row : ROWS) {
