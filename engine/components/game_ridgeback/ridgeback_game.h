@@ -236,6 +236,7 @@ enum SaveTag : uint8_t {
     // jobs, tows and rewards (30-39)
     // the save itself (40-49)
     // a driver's first steps, the family's lands (50-59)
+    TAG_DAILY = 50,  // the trail of the day told: daily_pick_ (int8), its day (daily_pick_key_, uint32)
     // drawing (60-69)
     // how it looks (70-79)
     // the world's places and weather (80-89)

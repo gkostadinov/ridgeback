@@ -255,6 +255,59 @@ void reveal()
     check(clear[0] && clear[1], "a part's reveal ends with its run: not on the title or the next driver's run");
 }
 
+constexpr int SAVE_FOUND = 505;  // (the save's trails found: after the explored map and the job)
+
+// A save loaded with these trails found, driven on the given day until the trail of the day is told: its name (and
+// the save after, if asked for).
+void day_told(const uint8_t *blob, int n, uint16_t found, uint32_t day, char *name, int cap, uint8_t *after, int *after_n)
+{
+    static uint8_t b[2048];
+    memcpy(b, blob, size_t(n));
+    memcpy(b + SAVE_FOUND, &found, 2);
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    name[0] = 0;
+    if (!g->load(b, n)) {
+        return;
+    }
+    Input in;
+    in.day = day;
+    for (int i = 0; i < 30 * 30 && !name[0]; ++i) {
+        g->step(DT, in);
+        g->take_events();
+        Hud h;
+        g->hud(&h);
+        const char *at = strstr(h.toast, "The trail of the day: ");
+        if (at) {
+            snprintf(name, size_t(cap), "%.*s", int(strcspn(at + 22, ".")), at + 22);
+        }
+    }
+    if (after) {
+        *after_n = g->save(after, 2048);
+    }
+}
+
+// The trail of the day, once told, is the day's till the day turns: trails found after it (here: all of them, put in
+// the save) don't move it, through a save and a load either. A game that never told it picks afresh from them all.
+void daily_held()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    static uint8_t first[2048], kept[2048];
+    const int n = g->save(first, sizeof(first));
+    int days = 0, held = 0, moved = 0;
+    for (uint32_t day = 20001; day <= 20012; ++day) {
+        char told[64], again[64], fresh[64];
+        int nk = 0;
+        day_told(first, n, 0x0003, day, told, sizeof(told), kept, &nk);  // (two trails found)
+        day_told(kept, nk, 0xFFFF, day, again, sizeof(again), nullptr, nullptr);
+        day_told(first, n, 0xFFFF, day, fresh, sizeof(fresh), nullptr, nullptr);
+        ++days, held += told[0] && !strcmp(told, again), moved += strcmp(told, fresh) != 0;
+    }
+    printf("    the trail of the day told: the same after a save on %d of %d days (picked afresh, %d would have moved)\n", held, days, moved);
+    check(held == days && moved > 0, "the trail of the day told stays the day's, through a save and a load");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -264,6 +317,7 @@ int main()
     lands();
     records();
     reveal();
+    daily_held();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

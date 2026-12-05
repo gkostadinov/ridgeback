@@ -531,6 +531,10 @@ void Ridgeback::save_records(Writer &w) const
     // jobs, tows and rewards
     // the save itself
     // a driver's first steps, the family's lands
+    put_record(w, TAG_DAILY, [&](Writer & o) {  // the trail of the day told: the same one till the day turns, off or on
+        o.put(int8_t(daily_pick_));
+        o.put(daily_pick_key_);
+    });
     // drawing
     // how it looks
     // the world's places and weather
@@ -550,6 +554,14 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
     // jobs, tows and rewards
     // the save itself
     // a driver's first steps, the family's lands
+    case TAG_DAILY: {
+        const int8_t pick = r.get<int8_t>();
+        const uint32_t key = r.get<uint32_t>();
+        if (r.ok) {
+            daily_pick_ = pick, daily_pick_key_ = key;
+        }
+        break;
+    }
     // drawing
     // how it looks
     // the world's places and weather
@@ -568,6 +580,7 @@ void Ridgeback::reset_records()
     // jobs, tows and rewards
     // the save itself
     // a driver's first steps, the family's lands
+    daily_pick_ = -1, daily_pick_key_ = 0;
     // drawing
     // how it looks
     // the world's places and weather
