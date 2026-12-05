@@ -375,10 +375,10 @@ void Ridgeback::open_menu(MenuKind k)
             } else {
                 snprintf(note, sizeof(note), "%d Marks", cost);
             }
-            row(1, cost > 0 && (marks_ > 0 || help), note, "Refuel and repair");
+            row(1, cost > 0 && (marks_ > 0 || help), note, "%s", fuel_cost() == 0 && repair_cost() == 0 && cost > 0 ? "Buy a spare repair kit" : "Refuel and repair");
             char sub[48];  // (what it comes to: the litres it takes, mending by the truck's worth, the kits)
             if (cost > 0) {
-                snprintf(sub, sizeof(sub), "Fuel %d  ·  mending %d  ·  kits %d", fuel_cost(), repair_cost(), (2 - kits_) * kit_price());
+                snprintf(sub, sizeof(sub), "Fuel %d  ·  mending %d  ·  kits %d", fuel_cost(), repair_cost(), kits_due() * kit_price());
             } else {
                 snprintf(sub, sizeof(sub), "A full tank, cans and the truck mended");
             }
@@ -875,8 +875,9 @@ void Ridgeback::open_menu(MenuKind k)
         }
         // (help for nothing only when the Marks don't cover the tow: else the tow truck, or the winch and the stakes)
         if (q.off < NEAR_TRAIL) {
-            row(3, short_by > 0, short_by > 0 ? "free" : "", "Wait for someone passing");
-            deco(3, ICON_MOON, short_by > 0 ? "Hours go by; pulled back onto the trail" : "When the Marks don't cover a tow");
+            const bool free_wait = short_by > 0 || level_ == 0;  // (Easy: always on offer)
+            row(3, free_wait, free_wait ? "free" : "", "Wait for someone passing");
+            deco(3, ICON_MOON, free_wait ? "Hours go by; pulled back onto the trail" : "When the Marks don't cover a tow");
         } else {
             snprintf(note, sizeof(note), "-%d rep", SEARCH_REP);
             row(3, short_by > 0, short_by > 0 ? note : "", "Radio for a search party");
@@ -1162,7 +1163,7 @@ void Ridgeback::choose(int c)
             break;
         }
         if (c == 3) {
-            if (short_by > 0) {
+            if (short_by > 0 || (level_ == 0 && q.off < NEAR_TRAIL)) {
                 passer_by(q);
                 open_menu(M_NONE);
                 return;

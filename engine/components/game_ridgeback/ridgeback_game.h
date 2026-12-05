@@ -766,11 +766,15 @@ private:
     }
     int fuel_cost() const
     {
-        return int((tank() - fuel_) * fuel_price() + 0.5f) + (cans_max() - cans_) * 15;
+        return int(std::max(0.f, tank() - fuel_) * fuel_price() + 0.5f) + std::max(0, cans_max() - cans_) * 15;
     }
     int service_cost() const
     {
-        return fuel_cost() + repair_cost() + (2 - kits_) * kit_price();
+        return fuel_cost() + repair_cost() + kits_due() * kit_price();
+    }
+    int kits_due() const  // the spare repair kits a camp would sell (two in the truck at most; Easy: nothing breaks, none)
+    {
+        return level_ == 0 ? 0 : std::max(0, 2 - kits_);
     }
     // The most the camps put on the slate: more as the passes open (the tows out there cost more).
     int slate_max() const

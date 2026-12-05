@@ -553,7 +553,7 @@ void Ridgeback::service()
     const int fix = std::min(marks_, repair_cost());  // (by the truck's worth: its parts are mended too)
     condition_ = std::min(1.f, condition_ + float(fix) / repair_rate());
     marks_ -= fix;
-    const int kits = std::min(marks_ / kit_price(), 2 - kits_);  // repair kits, two at most (after fuel and repairs)
+    const int kits = std::min(marks_ / kit_price(), kits_due());  // repair kits, two at most (after fuel and repairs)
     kits_ += kits, marks_ -= kits * kit_price();
     anchors_ = std::max(anchors_, 2);  // the stakes put back in the truck, and the jacks
     jacks_ = 2;
@@ -561,6 +561,8 @@ void Ridgeback::service()
         toast("The camp helps out: %d Marks on your slate", owed_ - owed_before);
     } else if (before == marks_) {
         toast("The camp sorts you out");
+    } else if (fuel_paid == 0 && fix == 0) {
+        toast("A spare repair kit%s: -%d Marks", kits > 1 ? " or two" : "", before - marks_);
     } else {
         toast("Filled up and fixed: -%d Marks", before - marks_);
     }
@@ -814,7 +816,7 @@ void Ridgeback::finish_job()
 // told now and then (the gauge shows it the rest of the time).
 void Ridgeback::knock_cargo(float k)
 {
-    if (job_.kind != J_DELIVER || demo_) {
+    if (job_.kind != J_DELIVER || demo_ || level_ == 0) {  // (Easy: no damage, to the load either)
         return;
     }
     const float before = job_.value;

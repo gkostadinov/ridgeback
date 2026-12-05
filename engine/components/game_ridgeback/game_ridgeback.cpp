@@ -1144,6 +1144,7 @@ void Ridgeback::apply_parts()
     if (tiers_[P_LOCKERS] == 0) {
         lock_ = false;
     }
+    cans_ = std::clamp(cans_, 0, cans_max()), fuel_ = std::min(fuel_, tank());  // (a smaller tank: no more than it holds)
     Kit kit;
     if (livery_ == CUSTOM_LIVERY && !custom_[vehicle_]) {
         livery_ = FACTORY_PAINT[vehicle_];
