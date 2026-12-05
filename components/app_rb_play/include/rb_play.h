@@ -17,7 +17,7 @@ extern "C" {
 // Drivers: each their own expedition (saved apart), for more than one person playing on the board.
 #define RB_DRIVERS 4
 #define RB_SAVE_CAP 2048
-#define RB_BOARD_CAP 6144  // the trail board (games::RIDGEBACK_BOARD_CAP, rounded up)
+#define RB_BOARD_CAP 8192  // the trail board (games::RIDGEBACK_BOARD_CAP, rounded up)
 // A driver's photo for their badge (taken with the camera module): RB_PHOTO_SIDE square, RGB565 in native byte order.
 #define RB_PHOTO_SIDE 40
 #define RB_PHOTO_BYTES (RB_PHOTO_SIDE * RB_PHOTO_SIDE * 2)
