@@ -637,7 +637,7 @@ void Ridgeback::make_offers(int camp)
         r.next();
         Job j;
         j.from = uint8_t(camp);
-        const int type = k == 0 ? J_DELIVER : k == 1 ? (r.f() < 0.6f ? J_SCOUT : J_DELIVER) : (r.f() < 0.55f ? J_RECOVER : r.f() < 0.5f ? J_SCOUT : J_DELIVER);
+        int type = k == 0 ? J_DELIVER : k == 1 ? (r.f() < 0.6f ? J_SCOUT : J_DELIVER) : (r.f() < 0.55f ? J_RECOVER : r.f() < 0.5f ? J_SCOUT : J_DELIVER);
         const Site &from = world_.site(camp);
         // a target in an open region (the same one, mostly); first, a cabin that wants supplies
         int best = -1;
@@ -651,10 +651,13 @@ void Ridgeback::make_offers(int camp)
                 }
             }
         }
-        for (int tries = 0; tries < 40 && best < 0; ++tries) {
+        for (int tries = 0; tries < 120 && best < 0; ++tries) {
+            if (tries == 40 || tries == 80) {  // none of its kind to be had (no place left to scout): other work, so no
+                type = (tries == 40) == (k == 2) ? J_RECOVER : J_DELIVER;  // slot is empty (the last slot's mostly recoveries)
+            }
             const int t = r.below(world_.site_count());
             const Site &to = world_.site(t);
-            if (t == camp || to.region >= open || (r.f() < 0.7f && to.region != from.region && tries < 20)) {
+            if (t == camp || to.region >= open || (r.f() < 0.7f && to.region != from.region && tries % 40 < 20)) {
                 continue;
             }
             const float d = flat_dist(to.p, from.p);

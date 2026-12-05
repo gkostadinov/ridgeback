@@ -222,6 +222,87 @@ void records()
     check(loaded && na == n && nb == n && !memcmp(plain, skipped, size_t(n)), "a save's records: one from a later build is skipped, the rest kept");
 }
 
+// ---- jobs, tows and rewards: a save's fields where SAVE_VERSION 15 put them (they stay put), changed to set a scene
+
+constexpr int AT_MARKS = 12, AT_REP = 20, AT_TIERS = 24, AT_FOUND = 38, AT_DISTANCE = 472, AT_JOBS = 476, AT_OPENED = 515, AT_OWED = 517;
+
+template <class T>
+void poke(uint8_t *b, int at, T v)
+{
+    memcpy(b + at, &v, sizeof(T));
+}
+template <class T>
+T peek(const uint8_t *b, int at)
+{
+    T v;
+    memcpy(&v, b + at, sizeof(T));
+    return v;
+}
+
+// A run at the first camp, its save (to change), and a game that loads it (afresh: what the load said is the message).
+struct Scene {
+    uint8_t blob[2048];
+    int n = 0;
+    std::unique_ptr<games::Game> g;
+    Scene()
+    {
+        auto a = games::make_ridgeback();
+        a->reset(1, false);
+        for (int i = 0; i < 30; ++i) {
+            a->step(DT, {});
+            a->take_events();
+        }
+        n = a->save(blob, sizeof(blob));
+    }
+    bool load()
+    {
+        g = games::make_ridgeback();
+        g->reset(2, false);
+        return g->load(blob, n);
+    }
+    void step(Input in = {})
+    {
+        g->step(DT, in);
+        g->take_events();
+    }
+    Hud hud() const
+    {
+        Hud h;
+        g->hud(&h);
+        return h;
+    }
+    int save(uint8_t *out)
+    {
+        return g->save(out, 2048);
+    }
+};
+
+// Late in an expedition (every place found, every pass open) every slot on a camp's job board offers work (a quarter
+// said "No work here": a place to scout, with none left to find).
+void job_slots()
+{
+    Scene s;
+    poke<uint64_t>(s.blob, AT_FOUND, ~uint64_t(0));
+    poke<int32_t>(s.blob, AT_REP, 2000);
+    s.blob[AT_OPENED] = 4;
+    int slots = 0, work = 0;
+    for (uint32_t jobs = 0; jobs < 12; ++jobs) {  // (the boards change with the jobs done)
+        poke<uint32_t>(s.blob, AT_JOBS, jobs);
+        s.load();
+        Input tap, pick;
+        tap.action = true, pick.choice = 0;
+        s.step(tap);   // the camp
+        s.step(pick);  // its job board
+        const games::Menu *m = s.g->menu();
+        for (int r = 0; r < 3 && m && m->open; ++r) {
+            ++slots;
+            work += m->enabled[r] && strcmp(m->row[r], "No work here") != 0;
+        }
+    }
+    printf("    %d of %d slots offer work\n", work, slots);
+    check(slots == 36 && work == slots, "late in an expedition, every job slot offers work");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -230,6 +311,7 @@ int main()
     scanned();
     lands();
     records();
+    job_slots();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
