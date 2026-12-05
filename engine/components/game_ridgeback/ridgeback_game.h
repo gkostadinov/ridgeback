@@ -432,10 +432,11 @@ private:
     bool ch_clean_ = true;  // no righting, no going back to a flag, no tow on this run
     // ---- the trail board: every driver's best time on each trail of a land, and the leader's ghost (the run that set
     // the best of all, a sample a second). The app keeps it (one for all the drivers) and gives it back at the start.
-    static constexpr int BOARD_ENTRIES = 12, GHOST_MAX = 240, BOARD_DRIVERS = 4;
+    static constexpr int BOARD_ENTRIES = 16, GHOST_MAX = 240, BOARD_DRIVERS = 4;
     struct BoardEntry {
         uint32_t seed = 0, used = 0;  // the land; when it was last run (the least used goes, for a new one)
         uint8_t trail = 0, leader = 0xFF, ghost_n = 0;
+        uint8_t shift = 0;  // the ghost's samples are 1 << shift seconds apart (kept in the leader byte's high bits)
         uint16_t best[BOARD_DRIVERS] = {};  // tenths of a second (0: none yet)
         int8_t start[2] = {};               // where the leader's run began, off the trailhead (0.5 m)
         int8_t ghost[GHOST_MAX][2] = {};    // and each second's way from the last (0.5 m)
@@ -446,9 +447,10 @@ private:
     char driver_names_[BOARD_DRIVERS][12] = {"Fox", "Hawk", "Bear", "Elk"};
     float ch_time_ = 0, run_sample_t_ = 0;  // this run's clock; to its next sample
     int8_t run_[GHOST_MAX][2] = {}, run_start_[2] = {};
-    int run_n_ = 0;
+    int run_n_ = 0, run_shift_ = 0;  // (this run's samples: 1 << run_shift_ s apart, doubled as the run fills)
     V3 run_last_{0, 0, 0};
     int ghost_e_ = -1;           // the entry raced: its ghost shown on this run
+    int ghost_shift_ = 0;
     V3 ghost_pts_[GHOST_MAX + 1];  // its run as points (the trailhead's ground under them)
     int board_find(uint32_t seed, int trail) const;
     void run_begin();

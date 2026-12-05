@@ -28,7 +28,7 @@ int Ridgeback::board_find(uint32_t seed, int trail) const
 // trail said, and the leader's ghost set going beside it.
 void Ridgeback::run_begin()
 {
-    ch_time_ = 0, run_sample_t_ = 1, run_n_ = 0, run_last_ = truck_.p, ghost_e_ = -1;
+    ch_time_ = 0, run_sample_t_ = 1, run_n_ = 0, run_shift_ = 0, run_last_ = truck_.p, ghost_e_ = -1, ghost_shift_ = 0;
     const V3 head = world_.challenge(ch_).flag[0];
     run_start_[0] = int8_t(std::clamp(int(lroundf((truck_.p.x - head.x) * 2)), -127, 127));
     run_start_[1] = int8_t(std::clamp(int(lroundf((truck_.p.z - head.z) * 2)), -127, 127));
@@ -47,7 +47,7 @@ void Ridgeback::run_begin()
         }
     }
     if (b.ghost_n > 1 && b.leader < BOARD_DRIVERS) {
-        ghost_e_ = e;
+        ghost_e_ = e, ghost_shift_ = b.shift;
         V3 p{head.x + float(b.start[0]) * 0.5f, 0, head.z + float(b.start[1]) * 0.5f};
         ghost_pts_[0] = p;
         for (int i = 0; i < b.ghost_n; ++i) {
@@ -68,10 +68,24 @@ void Ridgeback::run_begin()
 void Ridgeback::run_sample(float dt)
 {
     ch_time_ += dt;
-    if ((run_sample_t_ -= dt) > 0 || run_n_ >= GHOST_MAX) {
+    if ((run_sample_t_ -= dt) > 0) {
         return;
     }
-    run_sample_t_ += 1;
+    if (run_n_ >= GHOST_MAX) {  // full: each two samples made one, twice as far apart (the clamp's remainder carried on)
+        int cx = 0, cz = 0;
+        for (int i = 0; i < GHOST_MAX / 2; ++i) {
+            const int x = run_[2 * i][0] + run_[2 * i + 1][0] + cx, z = run_[2 * i][1] + run_[2 * i + 1][1] + cz;
+            const int qx = std::clamp(x, -127, 127), qz = std::clamp(z, -127, 127);
+            cx = x - qx, cz = z - qz;
+            run_[i][0] = int8_t(qx), run_[i][1] = int8_t(qz);
+        }
+        run_last_ = run_last_ - V3{float(cx) * 0.5f, 0, float(cz) * 0.5f};  // (what wasn't kept: the next sample takes it up)
+        run_n_ = GHOST_MAX / 2;
+        run_sample_t_ += float(1 << run_shift_);  // (the next sample: one old spacing on, at a multiple of the new one)
+        ++run_shift_;
+        return;
+    }
+    run_sample_t_ += float(1 << run_shift_);
     const int dx = std::clamp(int(lroundf((truck_.p.x - run_last_.x) * 2)), -127, 127), dz = std::clamp(int(lroundf((truck_.p.z - run_last_.z) * 2)), -127, 127);
     run_[run_n_][0] = int8_t(dx), run_[run_n_][1] = int8_t(dz);
     ++run_n_;
@@ -110,7 +124,7 @@ void Ridgeback::run_end()
         b.best[d] = uint16_t(tenths);
     }
     if (tenths < lead) {
-        b.leader = uint8_t(d), b.ghost_n = uint8_t(run_n_);
+        b.leader = uint8_t(d), b.ghost_n = uint8_t(run_n_), b.shift = uint8_t(run_shift_);
         b.start[0] = run_start_[0], b.start[1] = run_start_[1];
         memcpy(b.ghost, run_, sizeof(run_[0]) * size_t(run_n_));
         toast(lead < 65536 ? "%s: the best on the board! Your run is the pale truck now" : "%s: the first time on the board", t);
@@ -130,13 +144,14 @@ bool Ridgeback::ghost_at(V3 *p, float *yaw) const
         return false;
     }
     const int n = board_[ghost_e_].ghost_n;
-    const int i = std::min(int(ch_time_), n - 1);
-    const float k = std::min(1.f, ch_time_ - float(i));
+    const float u = ch_time_ / float(1 << ghost_shift_);  // (in the ghost's samples)
+    const int i = std::min(int(u), n - 1);
+    const float k = std::min(1.f, u - float(i));
     const V3 a = ghost_pts_[i], b = ghost_pts_[std::min(i + 1, n)];
     *p = a + (b - a) * k;
     const V3 way = ghost_pts_[std::min(i + 2, n)] - ghost_pts_[std::max(i - 1, 0)];
     *yaw = atan2f(way.x, way.z);
-    return int(ch_time_) <= n;  // (their run over: no ghost)
+    return int(u) <= n;  // (their run over: no ghost)
 }
 
 // The board as the app keeps it: "RBT1", then each entry in use (its land, trail, leader, times, the ghost's run).
@@ -151,7 +166,7 @@ int Ridgeback::board_write(uint8_t *out, int cap) const
         w.put(b.seed);
         w.put(b.used);
         w.put(b.trail);
-        w.put(b.leader);
+        w.put(uint8_t(b.leader < BOARD_DRIVERS ? b.leader | b.shift << 4 : 0xFF));  // (the ghost's spacing in the high bits)
         w.put(b.ghost_n);
         for (uint16_t t : b.best) {
             w.put(t);
@@ -175,6 +190,9 @@ void Ridgeback::board_read(const uint8_t *d, int len)
     for (int e = 0; e < BOARD_ENTRIES && r.size - r.n >= 19; ++e) {
         BoardEntry &b = board_[e];
         b.seed = r.get<uint32_t>(), b.used = r.get<uint32_t>(), b.trail = r.get<uint8_t>(), b.leader = r.get<uint8_t>();
+        if (b.leader != 0xFF) {
+            b.shift = uint8_t(std::min(b.leader >> 4, 5)), b.leader &= 0x0F;
+        }
         b.ghost_n = std::min<uint8_t>(r.get<uint8_t>(), GHOST_MAX);
         for (uint16_t &t : b.best) {
             t = r.get<uint16_t>();
