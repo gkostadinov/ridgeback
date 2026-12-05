@@ -1475,7 +1475,7 @@ void World::make_challenges(Rng &r)
             best.n = 0;
             float best_len = 0;
             // (three tries; for the ledge's trail three more without it if none came out: never a trail short)
-            for (int attempt = 0; attempt < 3 ? best_len < want : region_ledge && best.n < 6 && attempt < 6; ++attempt) {
+            for (int attempt = 0; attempt < 3 ? best_len < want : best.n < 6 && attempt < 6; ++attempt) {
                 const Ledge *ledge = attempt < 3 ? region_ledge : nullptr;
                 Challenge &c = scratch_;
                 V3 way[4];
@@ -1594,9 +1594,11 @@ void World::make_challenges(Rng &r)
                             }
                             // (on the way to a ledge, nor across ground too steep to stand on, by level: never a roll, where it can be helped)
                             static const float MAX_CROSS[4] = {0, 0.42f, 0.5f, 0.58f};
-                            for (int t = 1; t <= 4 && ok && ledge && !relax; ++t) {  // (across its wheels, every quarter)
-                                const float u = float(t) / 4, x = p.x + (q.x - p.x) * u, z = p.z + (q.z - p.z) * u, sx = -(q.z - p.z) / seg * 1.5f, sz = (q.x - p.x) / seg * 1.5f;
-                                ok = fabsf(height_fn(x + sx, z + sz) - height_fn(x - sx, z - sz)) / 3 <= MAX_CROSS[level];
+                            const int ncross = std::max(4, int(seg / 3));  // (every 3 m or so, on every trail's legs; a later try a looser bound, never none)
+                            const float max_cross = attempt < 3 ? MAX_CROSS[level] : MAX_CROSS[3];
+                            for (int t = 1; t <= ncross && ok && !relax; ++t) {  // (across its wheels)
+                                const float u = float(t) / float(ncross), x = p.x + (q.x - p.x) * u, z = p.z + (q.z - p.z) * u, sx = -(q.z - p.z) / seg * 1.5f, sz = (q.x - p.x) / seg * 1.5f;
+                                ok = fabsf(height_fn(x + sx, z + sz) - height_fn(x - sx, z - sz)) / 3 <= max_cross;
                             }
                             if (!ok || slope > MAX_SLOPE[level]) {
                                 continue;
@@ -1650,7 +1652,28 @@ void World::make_challenges(Rng &r)
                 if (!arrived && c.n >= 6 && c.n < MAX_FLAGS) {  // near its place but not at it: a last flag where a truck parks there
                     const float yaw = site_yaw(to);
                     const V3 park = sites_[to].p + V3{sinf(yaw), 0, cosf(yaw)} * 13.f;
-                    if (length(V3{c.flag[c.n - 1].x - park.x, 0, c.flag[c.n - 1].z - park.z}) < 80) {
+                    // (its leg checked as the others are: never steeper than the level allows, through deep water, into a
+                    // trunk, nor across ground too tilted to stand on)
+                    bool park_ok = true;
+                    {
+                        static const float PARK_CROSS[4] = {0, 0.42f, 0.5f, 0.58f};
+                        const V3 a = c.flag[c.n - 1];
+                        const float pl = std::max(0.5f, length(V3{park.x - a.x, 0, park.z - a.z}));
+                        const int np = std::max(8, int(pl / 3));
+                        float h0 = height_fn(a.x, a.z);
+                        for (int t = 1; t <= np && park_ok; ++t) {
+                            const float u = float(t) / float(np), x = a.x + (park.x - a.x) * u, z = a.z + (park.z - a.z) * u, h = height_fn(x, z);
+                            const float sx = -(park.z - a.z) / pl * 1.5f, sz = (park.x - a.x) / pl * 1.5f;
+                            float lv;
+                            park_ok = fabsf(h - h0) / (pl / float(np)) <= MAX_SLOPE[level] && !(water(x, z, &lv) && lv - h > 0.45f) &&
+                                      fabsf(height_fn(x + sx, z + sz) - height_fn(x - sx, z - sz)) / 3 <= PARK_CROSS[level];
+                            Tree tr;
+                            const int bi = int(floorf(x / (CELL * 3))), bj = int(floorf(z / (CELL * 3)));
+                            park_ok = park_ok && !(tree_in(bi, bj, &tr) && tr.kind != 3 && sq(tr.base.x - x) + sq(tr.base.z - z) < 2.2f * 2.2f);
+                            h0 = h;
+                        }
+                    }
+                    if (park_ok && length(V3{c.flag[c.n - 1].x - park.x, 0, c.flag[c.n - 1].z - park.z}) < 80) {
                         c.flag[c.n++] = {park.x, height_fn(park.x, park.z), park.z};
                         len += length(V3{c.flag[c.n - 1].x - c.flag[c.n - 2].x, 0, c.flag[c.n - 1].z - c.flag[c.n - 2].z});
                         arrived = true;
