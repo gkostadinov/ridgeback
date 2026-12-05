@@ -56,9 +56,10 @@ constexpr uint16_t SAVE_VERSION = 15;  // 2: trails, crates, tools, vehicles; 3:
 constexpr uint16_t PROGRESS_TAG = 0x2550;  // "P%": a save's last two bytes, after its progress (per mille)
 constexpr int NOTES = 3, NOTE_LEN = 64;    // the title's message board: what is next, from the save's end
 // How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
-// truck was left or the pin (the ground there may be a hill now): it starts at its camp.
-constexpr uint16_t WORLD_GEN = 21;  // (19: the ridge crawls' rock; 20: ravines and rock walls; 21: no ledge flags past the end,
-                                    // each land built afresh, every leg of a trail checked for tilt)
+// truck was left or the pin (the ground there may be a hill now): it starts at its camp. (19: the ridge crawls' rock;
+// 20: ravines and rock walls; 21: no ledge flags past the end, each land built afresh, every leg of a trail checked for
+// tilt.)
+constexpr uint16_t WORLD_GEN = 21;
 constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
 constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate (more as the passes open: slate_max)
 constexpr float NEAR_TRAIL = 150;     // m: near enough a trail for someone passing to stop (farther: a search party)

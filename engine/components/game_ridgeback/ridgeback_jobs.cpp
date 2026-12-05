@@ -554,7 +554,7 @@ void Ridgeback::passer_by(const TowQuote &q)
               WHO[std::clamp(region_at(at.z), 0, NREGIONS - 1)], h, h == 1 ? "" : "s");
     } else {
         toast(wrecked ? "The search party finds you after %d hours, patches it up, back to the trail (-%d rep)"
-                      : "The search party finds you after %d hours and brings you to the trail (-%d rep)", h, SEARCH_REP);
+              : "The search party finds you after %d hours and brings you to the trail (-%d rep)", h, SEARCH_REP);
     }
     events_ |= EV_CLUNK | EV_SAVE;
 }
