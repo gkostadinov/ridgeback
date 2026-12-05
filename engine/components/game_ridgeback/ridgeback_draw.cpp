@@ -476,12 +476,26 @@ float Scenery::ridge_profile(void *ctx, float az, int layer)
     return mixf(s.ridge_[layer][i], s.ridge_[layer][i + 1], u - float(i));
 }
 
+void Scenery::ridge_profile4(void *ctx, float az, bool landmarks, float out[4])  // (all four layers: the index once)
+{
+    const Scenery &s = *static_cast<const Scenery *>(ctx);
+    float u = (az + PI) * (float(RIDGE_N) / TAU);
+    u = u - floorf(u / float(RIDGE_N)) * float(RIDGE_N);
+    const int i = std::min(int(u), RIDGE_N - 1);
+    const float f = u - float(i);
+    out[0] = mixf(s.ridge_[0][i], s.ridge_[0][i + 1], f);
+    out[1] = mixf(s.ridge_[1][i], s.ridge_[1][i + 1], f);
+    out[2] = landmarks ? mixf(s.ridge_[2][i], s.ridge_[2][i + 1], f) : -1.f;
+    out[3] = out[2] > -0.5f ? mixf(s.ridge_[3][i], s.ridge_[3][i + 1], f) : 9.f;
+}
+
 void Scenery::build(World &world)
 {
     sky_at_ = {1e9f, 0, 1e9f}, sky_next_ = -1, sky_have_ = false, ridge_dirty_ = true;  // (a new land: its own skyline)
     rock_blocks_.forget();
     ridge_a_ = ridge_b_ = ridge_k_ = -1;
     sky_.set_profile(ridge_profile, this);
+    sky_.set_profile4(ridge_profile4);
     sky_.set_cover(cover_);
     sky_.make_clouds(world.seed() + 99, 7);
     for (int k = 0; k < NKINDS; ++k) {

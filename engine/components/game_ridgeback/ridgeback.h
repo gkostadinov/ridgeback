@@ -698,6 +698,7 @@ private:
     V3 sky_at_{1e9f, 0, 1e9f};
     int ridge_a_ = -1, ridge_b_ = -1, ridge_k_ = -1;
     static float ridge_profile(void *ctx, float az, int layer);
+    static void ridge_profile4(void *ctx, float az, bool landmarks, float out[4]);
     static constexpr int BIG_R = 12;                       // big cells either side of the camera's
     uint8_t small_[(2 * BIG_R + 1) * (2 * BIG_R + 1)];     // which big cells are drawn as their four cells
     // rocks by 16 m block (8 x 8 cells): which cells hold one
