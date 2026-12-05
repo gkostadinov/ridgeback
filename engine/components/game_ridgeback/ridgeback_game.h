@@ -335,6 +335,8 @@ private:
     // the trail of the day: one of the trails found, a new one each day (the date's, else the game's days), paying extra
     uint32_t day_in_ = 0, days_ = 0, daily_done_ = 0, daily_told_ = 0;  // the date given; the game's days; the day it was run, said
     int dailies_ = 0;                                                   // days it was run on
+    int daily_pick_ = -1;                                               // the one told today (held till the day turns)
+    uint32_t daily_pick_key_ = 0;
     float daily_wait_ = 8;
     // a call on the radio now and then: another driver stuck near by, a recovery job (paid what a tow would cost them)
     float call_wait_ = 360;

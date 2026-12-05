@@ -1137,7 +1137,9 @@ void Ridgeback::choose(int c)
         if (c >= 0 && c < n_travel_ && job_.kind == J_NONE && marks_ >= int(20 + 0.1f * flat_dist(world_.site(travel_[c]).p, world_.site(camp_).p))) {
             marks_ -= int(20 + 0.1f * flat_dist(world_.site(travel_[c]).p, world_.site(camp_).p));  // paid up front: no slate for travel
             camp_ = travel_[c];
+            const float from = tod_;
             tod_ = fmodf(tod_ + 0.08f, 1.f);
+            days_ += tod_ < from ? 1u : 0u;  // (through midnight: the next day)
             spawn_at_camp(camp_);
             toast("Travelled to %s", site_name(world_.site(camp_).name));
             events_ |= EV_SAVE;

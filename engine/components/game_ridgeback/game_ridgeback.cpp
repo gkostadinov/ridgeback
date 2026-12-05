@@ -55,6 +55,16 @@ void Ridgeback::start(bool demo, bool keep_land)
     demo_ = demo, over_ = false, events_ = 0;
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
     days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
+    daily_pick_ = -1, daily_pick_key_ = 0;
+    if (!demo) {  // a driver's run: the new driver's tips and the one-time words afresh (the last driver's are not theirs)
+        hint_ = map_hints_ = 0;
+        locker_hint_ = pennant_hint_ = salvage_hint_ = false;
+        bind_tip_ = heat_tip_ = false;
+        rattle_tip_ = hit_tip_ = spin_tips_ = coach_tips_ = 0;
+        break_told_ = 0;
+        memset(hints_, 0, sizeof(hints_));
+        call_wait_ = 360;  // (the first radio call a few minutes in, as for the first driver of the day)
+    }
     const bool keep = keep_land && world_.built();
     new_expedition(keep ? world_.seed() : FIRST_LAND, keep ? world_.rough() : 0);
     if (demo) {  // the title screen: a kitted truck exploring at a gentle pace
@@ -185,6 +195,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
     salvaged_ = salvaged, tow_ = -1, tow_free_ = false;  // (a tow under way when it was kept: the wreck back where it lay)
     feats_ = feats, night_m_ = std::max(0.f, night_m), hooks_ = hooks, flips_ = flips, tows_ = tows, feat_wait_ = 3;
     days_ = days, daily_done_ = daily_done, dailies_ = dailies, daily_told_ = 0, daily_wait_ = 8;
+    daily_pick_ = -1, daily_pick_key_ = 0;
     if (world_.build(seed, land_rough())) {  // (another land than the one there)
         scenery_.build(world_);
         index_lines();

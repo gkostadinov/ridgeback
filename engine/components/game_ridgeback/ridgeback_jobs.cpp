@@ -216,18 +216,26 @@ void Ridgeback::board_read(const uint8_t *d, int len)
 // game's own days. Run that day, it pays on top of what a run pays.
 int Ridgeback::daily_trail() const
 {
-    int pick[16], n = 0;
-    for (int t = 0; t < world_.challenge_count() && n < 16; ++t) {
-        if ((ch_found_ >> t & 1) && world_.challenge(t).region < world_.open_regions) {
-            pick[n++] = t;
+    const uint32_t key = daily_key();
+    auto ok = [&](int t) {
+        return t >= 0 && t < world_.challenge_count() && (ch_found_ >> t & 1) && world_.challenge(t).region < world_.open_regions;
+    };
+    if (daily_pick_key_ == key && ok(daily_pick_)) {  // (told today: it stays today's)
+        return daily_pick_;
+    }
+    // (the found trail that ranks highest for the day: a new find takes its place only if it ranks higher still)
+    int best = -1;
+    uint32_t best_h = 0;
+    for (int t = 0; t < world_.challenge_count(); ++t) {
+        if (ok(t)) {
+            uint32_t h = key * 2654435761u ^ world_.seed() ^ uint32_t(t + 1) * 0x9E3779B9u;
+            h ^= h >> 16, h *= 0x7feb352du, h ^= h >> 15, h *= 0x846ca68bu, h ^= h >> 16;
+            if (best < 0 || h > best_h) {
+                best = t, best_h = h;
+            }
         }
     }
-    if (n == 0) {
-        return -1;
-    }
-    uint32_t h = daily_key() * 2654435761u ^ world_.seed();
-    h ^= h >> 16, h *= 0x7feb352du, h ^= h >> 15;
-    return pick[h % uint32_t(n)];
+    return best;
 }
 
 int Ridgeback::daily_pay(int t) const
@@ -248,6 +256,7 @@ void Ridgeback::daily_tell(float dt)
         return;
     }
     daily_told_ = key;
+    daily_pick_ = t, daily_pick_key_ = key;
     if (daily_done_ != key) {
         toast("The trail of the day: %s. Run it today for %d Marks more", trail_name(t), daily_pay(t));
     }
