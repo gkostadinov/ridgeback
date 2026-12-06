@@ -2671,6 +2671,78 @@ void board_stamps()
           "the trail board: an old run raced only on a trail it was run on");
 }
 
+// The trail board's best times carry their trail's shape as its ghosts do: given a board whose times for this land's
+// trails are of another shape, or from before shapes were kept, with no run to tell, they are never said at a trail's
+// sign and they go; those of a trail as it lies stay, and another land's wait for it.
+void board_times_by_shape()
+{
+    struct Item {
+        uint32_t seed;
+        int trail, stamp;
+        uint16_t best;
+    };
+    auto items = [](const uint8_t *b, int n, Item * out, int cap) {  // (the times in a board as written: in chunks, used 0)
+        int k = 0;
+        for (int at = 4; at + 21 <= n; at += 21 + 2 * b[at + 10]) {
+            uint32_t seed = 0, used = 0;
+            uint16_t count = 0;
+            memcpy(&seed, b + at, 4), memcpy(&used, b + at + 4, 4), memcpy(&count, b + at + 11, 2);
+            for (int i = 0; seed == 0x54544252u && !used && i < count && k < cap; ++i) {
+                const uint8_t *p = b + at + 21 + 13 * i;
+                memcpy(&out[k].seed, p, 4), memcpy(&out[k].best, p + 5, 2);
+                out[k].trail = p[4] & 15, out[k].stamp = p[4] >> 4, ++k;
+            }
+        }
+        return k;
+    };
+    static const char *const names[4] = {"Fox", "Hawk", "Bear", "Elk"};
+    static uint8_t board[games::RIDGEBACK_BOARD_CAP];
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    games::ridgeback_board_set(*g, nullptr, 0, 0, names);
+    for (int t = 0; t < 3; ++t) {
+        g->debug(10, 700 * 16 + t);  // (trails 0, 1 and 2 run in 1:10.0)
+    }
+    uint32_t seq = 0, land = 0;
+    Item it[8];
+    const int k = items(board, games::ridgeback_board_get(*g, board, sizeof(board), &seq), it, 8);
+    int stamp[3] = {};
+    for (int i = 0; i < k; ++i) {
+        stamp[it[i].trail] = it[i].stamp;
+    }
+    static uint8_t blob[2048];
+    if (g->save(blob, sizeof(blob)) > 12) {
+        memcpy(&land, blob + 8, 4);
+    }
+    // given: trail 1's times of the trail as it lies, 2's of another shape, 0's from before shapes; another land's 2
+    uint8_t given[4 + 21 + 4 * 13] = {'R', 'B', 'T', '1', 'R', 'B', 'T', 'T', 0, 0, 0, 0, 1, 0xFF, 26, 4};
+    const int shape[4] = {stamp[1], stamp[2] % 15 + 1, 0, 5}, trail[4] = {1, 2, 0, 2};
+    for (int i = 0; i < 4; ++i) {
+        uint8_t *p = given + 25 + 13 * i;
+        const uint32_t seed = i < 3 ? land : 0x1234567;
+        memcpy(p, &seed, 4), p[4] = uint8_t(trail[i] | shape[i] << 4), p[5] = 0xBC, p[6] = 0x02;  // (Fox's 1:10.0)
+    }
+    Item kept[8];
+    int kn = 0;
+    Hud said[3];
+    for (int t = 0; t < 3; ++t) {
+        auto g2 = games::make_ridgeback();
+        g2->reset(1, false);
+        games::ridgeback_board_set(*g2, given, sizeof(given), 0, names);
+        seq = 0;
+        kn = items(board, games::ridgeback_board_get(*g2, board, sizeof(board), &seq), kept, 8);
+        g2->debug(8, t + 16);  // (a run on trail t, back at its first flag: its sign's line, the board's times)
+        g2->hud(&said[t]);
+    }
+    const bool as_lies = kn == 2 && kept[0].seed == land && kept[0].trail == 1 && kept[0].stamp == stamp[1] && kept[0].best == 700;
+    const bool waits = kn == 2 && kept[1].seed == 0x1234567 && kept[1].trail == 2 && kept[1].stamp == 5;
+    printf("    stamps %d %d %d; given 4 trails' times, kept %d; at the signs: \"%s\", \"%s\", \"%s\"\n", stamp[0], stamp[1], stamp[2], kn, said[1].toast,
+           said[2].toast, said[0].toast);
+    check(k == 3 && stamp[0] && stamp[1] && stamp[2] && as_lies && waits && strstr(said[1].toast, "Best: you 1:10.0") && !strstr(said[2].toast, "Best") &&
+          !strstr(said[0].toast, "Best"),
+          "the trail board's best times by their trail's shape: another shape's never said, and gone");
+}
+
 // "Back to the last flag" at every flag of the first land's trails (a save's regions all opened), as debug op 8 has it:
 // the truck set down where it stands, never left to roll or slide away (from a second on, under half a metre in the
 // next three). Dropped on the flag itself, as it was, 37 of the 256 rolled or slid.
@@ -3017,6 +3089,7 @@ int main()
     trails_by_name();
     trail_records_by_name();
     board_stamps();
+    board_times_by_shape();
     flag_set_downs();
     land_history();
     land_weather_and_places();
