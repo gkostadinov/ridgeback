@@ -13,7 +13,11 @@ the triggers (Accelerator/Brake, or Rx/Ry beside a Z/Rz stick), the hat and
 the buttons, so most standard controllers work without a table of models.
 
 - **Contract:** `rb_pad_start()` once after `nvs_flash_init()`;
-  `rb_pad_read()` from any task (a copy).
+  `rb_pad_read()` from any task (a copy). `rb_pad_keep_bonds(false)` holds
+  the bonds (the app's test mode, when nothing is written): NimBLE's store
+  then neither writes nor removes one (the log says so once), so a controller
+  paired meanwhile works while it stays connected and pairs again after;
+  `true` as at start.
 - **The game's use (app_rb_play):** the left stick steers; the triggers drive
   and brake (or the left stick's up and down); the right stick turns the view;
   the first four face buttons are the game's four buttons; Start pauses;

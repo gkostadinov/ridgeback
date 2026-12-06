@@ -78,10 +78,20 @@ typedef struct {
     // rb_play_written(RB_WRITE_COPY, ...); one not kept is tried again before each save until it is.
     void (*want_copy)(int driver, const uint8_t *data, int len);
     void (*want_last)(int driver, const uint8_t *data, int len);  // keep this as the driver's last expedition (NULL: none)
+    // Test mode ended (the game's debug 51): read what is kept again, as for rb_play_start, and give it to
+    // rb_play_reload once the writes asked for before the test began are done.
+    void (*want_reload)(void);
 } rb_play_config_t;
 
 // The game's task begun. The saves and last expeditions given are copied: they may be freed once it returns.
 esp_err_t rb_play_start(const rb_play_config_t *config);
+// Test mode (the game's debug 50, until debug 51 or a restart): the board tested without touching anyone's save.
+// Nothing is written meanwhile: the want_ callbacks drop what is asked for (never queued). Its number, each test its
+// own (0: off); from any task.
+uint32_t rb_play_testing(void);
+// Test mode's end (want_reload): what is kept, read again (only the data fields, copied: they may be freed once it
+// returns); the game goes on from it, made anew, and test mode is off. NULL: it couldn't be read (test mode stays on).
+void rb_play_reload(const rb_play_config_t *kept);
 // After each of app_main's writes: what it came to (ESP_OK, or why not; ESP_ERR_NVS_NOT_ENOUGH_SPACE: the storage is
 // full). A save, the board, a last expedition or a copy aside not written is said on the pause card until one goes
 // through.

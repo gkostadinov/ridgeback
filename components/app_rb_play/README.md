@@ -91,5 +91,20 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   photos in `games/rb_photo1..4`). A save another build wrote is copied aside
   (`want_copy`) before this build first writes over it; a copy that doesn't
   go through is tried again before each save, and the pause card says so.
+- **Test mode:** `debug 50` (the dev RPC, while driving) keeps the game as it
+  is, then nothing at all is written: main.c's `want_` callbacks drop what is
+  asked for (never queued, nor tried again later; each kind said once in the
+  log), what was asked for before still goes through, the controllers' bonds
+  are held (`rb_pad_keep_bonds`) and Vibe Mode doesn't leave (it writes the
+  board's boot intent). The title's ribbon and the pause card say "Test mode:
+  nothing is saved"; the game's own debug ops then work on a copy that is
+  thrown away. `debug 51` ends it: app_main reads the saves, the last
+  expeditions, the photos, the trail board and the settings again
+  (`want_reload`, after the writes asked for before the test) and the game
+  takes them in place of all the tests changed, made anew, the expedition
+  going on from the driver's save as Play has it (a land made: seconds); then
+  writes go on. A restart ends it too. ESP-Iris's own writes (the install
+  accepted at start, its crash-loop count, the installer's calls) aren't the
+  game's and go on.
 - **Dependencies:** app_rb_engine, app_rb_display, app_rb_hud, app_rb_input,
   app_rb_camera.

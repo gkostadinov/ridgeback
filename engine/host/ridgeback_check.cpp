@@ -5108,6 +5108,98 @@ void standing_said()
           "the job board names what standing adds to fragile pay, and says nothing while it adds none");
 }
 
+// Test mode (the app's debug 50, until 51): the board's tests run on the game as it was kept, nothing written; at the
+// end the app makes the game anew and loads the kept save and trail board into it as Play does. Whatever the tests
+// changed (the debug ops of each kind, a trail run, a new land) is gone: it comes back as a game that loaded the same
+// save before them, driven on the same; its board as kept and not given back as changed, no expedition ended (the app
+// would keep the test's last save as the driver's last expedition) and no card up.
+void test_mode()
+{
+    using namespace games::rb;
+    constexpr const char *NAMES[4] = {"Fox", "Hawk", "Bear", "Elk"};  // (the app's)
+    // every debug op the game has in 1-10, 20-27, 30-32, 40-44, 60-67 and 92-94 (there is no 62), mixed
+    constexpr int OPS[][2] = {{3, 80}, {5, 6}, {63, 1}, {41, 30}, {20, 19}, {21, 10}, {26, 5000}, {23, 2}, {92, 30}, {93, 40}, {94, 15}, {31, 150},
+        {24, 30}, {25, 0}, {42, 3}, {43, 10}, {64, 2}, {65, 0}, {66, 129}, {61, 0}, {1, 0}, {67, 5}, {10, 500 * 16 + 1}, {27, 12}, {40, 20}, {44, 1},
+        {32, 10}, {60, 0}, {8, 16}, {22, 0}, {30, 0}, {2, 0}, {9, 0}, {4, 1}, {6, 0}, {7, M_RECORDS}
+    };
+    Input go;
+    go.y = 1, go.x = 0.3f;
+    auto drive = [&](games::Game & g, int frames) {  // (a card that comes up: closed)
+        for (int i = 0; i < frames; ++i) {
+            Input shut;
+            shut.choice = -2;
+            g.step(DT, g.menu() && g.menu()->open ? shut : go);
+            g.take_events();
+        }
+    };
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    drive(*g, 30 * 8);
+    g->debug(10, 600 * 16);  // (a run of the first trail: a time on the board)
+    g->take_events();
+    static uint8_t kept[2048], board[games::RIDGEBACK_BOARD_CAP], now[2048], board_now[games::RIDGEBACK_BOARD_CAP], other[2048];
+    const int n = g->save(kept, sizeof(kept));  // (debug 50: the game kept as it is)
+    uint32_t seq = ~0u, given = 0;
+    const int bn = games::ridgeback_board_get(*g, board, sizeof(board), &seq);
+    auto load = [&]() {  // (as the app's Play: the driver's level, their save, the board)
+        auto f = games::make_ridgeback();
+        games::ridgeback_level(*f, 1);
+        const bool ok = f->resume(77, kept, n);
+        given = games::ridgeback_board_set(*f, board, bn, 0, NAMES);
+        f->take_events();
+        if (!ok) {
+            f.reset();
+        }
+        return f;
+    };
+    auto before = load();
+    int done = 0;
+    for (const auto &op : OPS) {
+        done += g->debug(op[0], op[1]);
+        drive(*g, 10);
+    }
+    g->debug(7, M_CONFIRM);  // (a new land, the family's next: two taps)
+    Input pick;
+    pick.choice = 0;
+    g->step(DT, pick);
+    g->step(DT, pick);
+    g->take_events();
+    drive(*g, 30 * 3);
+    const int tn = g->save(now, sizeof(now));
+    seq = ~0u;
+    const int tbn = games::ridgeback_board_get(*g, board_now, sizeof(board_now), &seq);
+    const bool tested = (tn != n || memcmp(now, kept, size_t(n))) && (tbn != bn || memcmp(board_now, board, size_t(bn))) && games::ridgeback_ended(*g);
+    auto after = load();  // (debug 51)
+    bool same = false, driven = false, as_kept = false, quiet = false, clean = false;
+    int left = -1;
+    if (before && after) {
+        const int na = after->save(now, sizeof(now)), nb = before->save(other, sizeof(other));
+        same = na == nb && !memcmp(now, other, size_t(na));
+        seq = given;
+        quiet = games::ridgeback_board_get(*after, board_now, sizeof(board_now), &seq) == 0;
+        seq = ~0u;
+        as_kept = games::ridgeback_board_get(*after, board_now, sizeof(board_now), &seq) == bn && !memcmp(board_now, board, size_t(bn));
+        clean = !games::ridgeback_ended(*after) && !(after->menu() && after->menu()->open) && !games::ridgeback_other_build(*after);
+        games::ridgeback_level(*g, 1);  // (the tested game itself loaded again instead, for the log)
+        const int ng = g->resume(77, kept, n) ? g->save(now, sizeof(now)) : 0;
+        left = ng != nb;
+        for (int i = 0; i < std::min(ng, nb); ++i) {
+            left += now[i] != other[i];
+        }
+        drive(*after, 30 * 5);
+        drive(*before, 30 * 5);
+        const int na2 = after->save(now, sizeof(now)), nb2 = before->save(other, sizeof(other));
+        driven = na2 == nb2 && !memcmp(now, other, size_t(na2));
+    }
+    printf("    the tests: %d of %d debug ops done, then a new land; the save, the board and the expedition changed %d\n", done, int(sizeof(OPS) / sizeof(OPS[0])),
+           tested);
+    printf("    made anew: as a game that loaded the kept save before them %d, driven 5 s on %d; the board as kept %d, not given back %d; nothing "
+           "ended or up %d (the tested game loaded again instead: %d bytes of its save differ)\n", same, driven, as_kept, quiet, clean, left);
+    check(tested && same && driven && as_kept && quiet && clean,
+          "test mode: the game made anew from the kept save and trail board comes back as it was kept, whatever the tests changed");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -5194,6 +5286,7 @@ int main()
     outlines_go_first();
     settings_note();
     standing_said();
+    test_mode();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
