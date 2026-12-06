@@ -4289,6 +4289,53 @@ void rare_animals()
           "the rarer animals at their times and weather (an elk at dawn, a lynx by night, a tortoise after rain, not the last driver's), heard calling and bolting");
 }
 
+// An animal of the woods by a falls (a deer, a fox, a boar, an elk, and one bolting off on its hooves) heard over its
+// roar at its fullest (within 14 m), the call as near as the game says (within 18 m): in the call's loudest 50 ms its
+// own at least a quarter of the roar's level, the two together never clipped. (A small one's patter is lost in it, as
+// it would be; the mesas' and the snow's animals have no falls.)
+void calls_over_falls()
+{
+    static games::Mixer bed, both;
+    static int16_t a[48000 * 3], b[48000 * 3];
+    games::AudioState st;
+    st.bed = true, st.wind = 0.4f, st.falls = 1;
+    auto run = [&](games::Mixer & m, int16_t *out, int n) {
+        for (int at = 0; at < n; at += 256) {
+            m.set(st);
+            m.mix(out + at, std::min(256, n - at));
+        }
+    };
+    static const games::Call WOODS[5] = {games::CALL_DEER, games::CALL_FOX, games::CALL_BOAR, games::CALL_ELK, games::CALL_HOOVES};
+    double least = 1e9;
+    int loudest = 0;
+    for (games::Call c : WOODS) {
+        bed = games::Mixer{}, both = games::Mixer{};
+        bed.init(18000), both.init(18000);
+        run(bed, a, 48000);  // (the roar settled, the same in both)
+        run(both, b, 48000);
+        both.call(c, 252);  // (the board's loudest: 7 of its levels, 36 each)
+        run(bed, a, 48000 * 3);
+        run(both, b, 48000 * 3);
+        double own = 0, roar = 1;
+        for (int w = 0; w + 2400 <= 48000 * 3; w += 2400) {
+            double e = 0, r = 0;
+            for (int i = w; i < w + 2400; ++i) {
+                e += double(b[i] - a[i]) * (b[i] - a[i]), r += double(a[i]) * a[i];
+            }
+            if (e > own * own * 2400) {
+                own = sqrt(e / 2400), roar = sqrt(r / 2400);
+            }
+        }
+        least = std::min(least, own / roar);
+        for (int i = 0; i < 48000 * 3; ++i) {
+            loudest = std::max(loudest, abs(int(b[i])));
+        }
+    }
+    printf("    by a falls at its loudest, the woods' calls at their nearest: each at least %.2f of the roar's level; the loudest sample %d\n", least,
+           loudest);
+    check(least > 0.25 && loudest < 32767, "an animal's call is heard over a falls' roar, the two together not clipped");
+}
+
 // The message said in the next steps (as the HUD shows each, after those before it) that begins with these words, if
 // one does (else the last said).
 Hud said_next(games::Game &g, const char *words, int steps = 30 * 15)
@@ -4775,6 +4822,7 @@ int main()
     gale_trunk();
     named_looks();
     rare_animals();
+    calls_over_falls();
     album_kept();
     expedition_complete();
     postcards_taken();
