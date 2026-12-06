@@ -905,15 +905,16 @@ void Ridgeback::open_menu(MenuKind k)
     default:
         break;
     }
-    if (confirm_menu_ == k && confirm_row_ >= 0 && confirm_row_ < MENU_ROWS && wall_ - confirm_at_ < 5) {  // a dear purchase waiting: the row says so
-        snprintf(menu_.note[confirm_row_], sizeof(menu_.note[0]), "Tap again: buy");
+    if (confirm_menu_ == k && confirm_row_ >= 0 && confirm_row_ < MENU_ROWS && wall_ - confirm_at_ < 5) {  // a dear purchase (or an expedition's end) waiting: the row says so
+        snprintf(menu_.note[confirm_row_], sizeof(menu_.note[0]), "%s", k == M_CONFIRM ? "Tap again: it ends" : "Tap again: buy");
     }
 }
 
 void Ridgeback::choose(int c)
 {
     const MenuKind k = menu_kind_;
-    if (c == -2) {  // closed: back a level
+    if (c == -2) {  // closed: back a level (a second tap waited for no longer waits)
+        confirm_menu_ = -1;
         open_menu(k == M_JOBS || k == M_HUB || k == M_LOG || k == M_TRAVEL ? M_CAMP
                   : k == M_GARAGE || k == M_GARAGE2 || k == M_PAINT || k == M_PAINT2 || k == M_PAINT3 || k == M_TRUCKS ? M_HUB
                   : k == M_CONFIRM || k == M_LOGR || k == M_RECORDS   ? M_LOG
@@ -1155,9 +1156,21 @@ void Ridgeback::choose(int c)
         open_menu(M_TRAVEL);
         return;
     case M_CONFIRM:
+        if (c >= 0 && !(confirm_menu_ == k && confirm_row_ == c && wall_ - confirm_at_ < 5)) {
+            // a row's first tap: a second within 5 s ends this expedition. Saved as it stands, so the app can set it
+            // aside as the last one when it ends (the drivers card brings it back)
+            confirm_menu_ = k, confirm_row_ = c, confirm_at_ = wall_;
+            toast("Tap again: this expedition ends");
+            events_ |= EV_SAVE;
+            open_menu(k);
+            return;
+        }
+        confirm_menu_ = -1;
         if (c == 0) {
+            ended_ = true;
             new_land();
         } else if (c == 1) {
+            ended_ = true;
             new_expedition(FIRST_LAND ^ (uint32_t(jobs_done_ + 1) * 2654435761u) ^ uint32_t(lifetime_));
             toast("A new expedition: a new land awaits");
             events_ |= EV_SAVE;

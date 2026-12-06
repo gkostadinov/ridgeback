@@ -55,7 +55,7 @@ bool Ridgeback::resume(uint32_t seed, const uint8_t *d, int size)
 void Ridgeback::start(bool demo, bool keep_land)
 {
     demo_ = demo, over_ = false, events_ = 0;
-    refused_ = false;  // (a run begun afresh: its saves are its own)
+    refused_ = ended_ = false;  // (a run begun afresh: its saves are its own)
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
     days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
@@ -1474,6 +1474,11 @@ int ridgeback_save_state(const uint8_t *save, int len)
     }
     // (load() has the last word: one that looks right here but is cut short is refused there, as resume() says)
     return magic == rb::SAVE_MAGIC && version >= 1 && len >= 12 ? RIDGEBACK_SAVE_READABLE : RIDGEBACK_SAVE_DAMAGED;
+}
+
+bool ridgeback_ended(Game &g)
+{
+    return static_cast<rb::Ridgeback &>(g).take_ended();
 }
 
 int ridgeback_notes(const uint8_t *save, int len, char lines[][64], int max)

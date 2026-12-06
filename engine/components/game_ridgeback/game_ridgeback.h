@@ -18,6 +18,9 @@ int ridgeback_notes(const uint8_t *save, int len, char lines[][64], int max);
 // that looks readable but is cut short is refused by resume() all the same.)
 enum : int { RIDGEBACK_SAVE_NONE, RIDGEBACK_SAVE_READABLE, RIDGEBACK_SAVE_NEWER, RIDGEBACK_SAVE_DAMAGED };
 int ridgeback_save_state(const uint8_t *save, int len);
+// An expedition the player ended for a new one (a new land, start over) since the last call: the app keeps its last
+// save of it (made as the card asked for the second tap) aside before it saves the new one.
+bool ridgeback_ended(Game &g);
 // The trail board the drivers share (each one's best time on each trail of a land, the leader's run as a ghost): the
 // app's copy given, with whose runs are driven now (0..3) and the four drivers' names; returns its seq.
 uint32_t ridgeback_board_set(Game &g, const uint8_t *board, int len, int driver, const char *const names[4]);

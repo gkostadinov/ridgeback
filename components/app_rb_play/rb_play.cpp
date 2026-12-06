@@ -66,6 +66,9 @@ constexpr int SET_X = 165, SET_Y = 344, SET_W = 150, SET_H = 42;
 // the title's two cards: the drivers, one a row; the settings, a switch a row and the volume
 constexpr int TC_X = 40, TC_Y = 50, TC_W = 400, TC_H = 386, TC_ROW0 = TC_Y + 7 + HEAD_H + 12, TC_ROW_H = 46, TC_DRV_H = 56;
 constexpr int TOG_H = 34;
+// under the drivers: the driving one's last expedition (kept as they ended it for a new one), a line and Bring back
+constexpr int BACK_LINE_Y = TC_ROW0 + RB_DRIVERS * (TC_DRV_H + 6) + 6, BACK_X = TC_X + 30, BACK_Y = BACK_LINE_Y + 20, BACK_W = TC_W - 60, BACK_H = 30;
+constexpr int64_t CONFIRM_US = 5000000;  // Bring back: a second tap within this (as the game's dear rows)
 constexpr int64_t ASIDE_WAIT_US = 10000000;  // a save copied aside: app_main's answer within this, else Play tries again
 constexpr int VOL_X = 124, VOL_H = 34, VOL_TITLE_Y = TC_ROW0 + 5 * TC_ROW_H + 18, VOL_PAUSE_Y = 352;  // the volume row: its name, -, ten steps, +
 constexpr int TOP_BAND = 130;          // with two thumbs: above, a drag looks and a tap is the action
@@ -210,6 +213,12 @@ struct {
     int aside_d = -1;
     int64_t aside_at = 0;
     bool aside_fail[RB_DRIVERS] = {};
+    // each driver's last expedition (PSRAM): kept as they end one for a new one; the drivers card brings it back (a
+    // second tap within CONFIRM_US of the first, back_at: the one now goes in its place)
+    uint8_t *last[RB_DRIVERS] = {};
+    int last_len[RB_DRIVERS] = {};
+    int64_t back_at = 0;
+    int back_d = 0;
     // app_main's writes (rb_play_written): each kind's last result, and how many were seen
     esp_err_t write_err[RB_WRITES] = {};
     uint32_t write_seen[RB_WRITES] = {};
@@ -862,6 +871,17 @@ void learn(int d)
     S.notes_n[d] = known ? games::ridgeback_notes(S.store[d], S.store_len[d], S.notes[d], 3) : 0;
 }
 
+// The driving one's last expedition, offered on the drivers card: one kept, that this build can read, and their save
+// now not one it can't (that stays where it is until it is copied aside).
+bool has_last(int d)
+{
+    return S.last[d] && S.last_len[d] > 0 && S.state[d] < RB_SAVE_NEWER && games::ridgeback_save_state(S.last[d], S.last_len[d]) == RB_SAVE_READABLE;
+}
+bool back_armed()  // (Bring back tapped once: a second tap within CONFIRM_US goes through)
+{
+    return S.back_at && S.back_d == S.prefs.driver && esp_timer_get_time() - S.back_at < CONFIRM_US;
+}
+
 // How far a driver's expedition is, in words.
 void done_words(char *out, int n, int d)
 {
@@ -1066,6 +1086,22 @@ void draw_title_card(rb_overlay_t *o)
                 icon(o, games::ICON_CAMERA, cx - 12, cy - 12, INK, INK3, 255);
             }
         }
+        const int d = S.prefs.driver;
+        if (has_last(d)) {  // the driving one's last expedition, kept as they ended it for a new one: Bring back
+            char line[64];
+            const int done = games::ridgeback_progress(S.last[d], S.last_len[d]);
+            if (done >= 0) {
+                snprintf(line, sizeof(line), "%s's last expedition: %d%% of the land done", DRIVER_NAMES[d], done / 10);
+            } else {
+                snprintf(line, sizeof(line), "%s's last expedition, kept as it ended", DRIVER_NAMES[d]);
+            }
+            rb_text(o, RB_TEXT_13, TC_X + 20, BACK_LINE_Y, TC_W - 40, RB_ALIGN_CENTER, INK2, 255, 0, 1, line);
+            const bool armed = back_armed();
+            raised(o, BACK_X, BACK_Y, BACK_W, BACK_H + 4, BACK_H / 2, armed ? RUST : PAPER_L, armed ? RUST_D : PAPER_E, 255, false);
+            rb_text(o, RB_TEXT_16, BACK_X, BACK_Y + (BACK_H - rb_text_height(RB_TEXT_16)) / 2, BACK_W, RB_ALIGN_CENTER, armed ? CREAM : INK, 255, 0, 1,
+                    armed ? "Tap again: they swap places" : "Bring back the last expedition");
+            return;
+        }
         rb_text(o, RB_TEXT_13, TC_X + 30, TC_ROW0 + RB_DRIVERS * (TC_DRV_H + 6) + 10, TC_W - 60, RB_ALIGN_CENTER, INK2, 255, 1, 3,
                 "Tap a driver to drive, their level to change it. Easy: cheap tows, no damage. Hard: dear fuel, a short slate.");
         return;
@@ -1085,16 +1121,17 @@ void draw_title_card(rb_overlay_t *o)
     draw_volume(o, VOL_TITLE_Y, true);
 }
 
-// A write of app_main's that didn't go through (the last of its kind: a save, the trail board), in words for the pause
-// card; nullptr: none.
+// A write of app_main's that didn't go through (the last of its kind: a save, the trail board, a last expedition kept),
+// in words for the pause card; nullptr: none.
 const char *unsaved_note()
 {
-    static const char *const WORDS[2][2] = {
+    static const char *const WORDS[3][2] = {
         {"Couldn't save: the board's storage is full", "Couldn't save: the board's storage gave an error"},
         {"Couldn't save the trail times: the board's storage is full", "Couldn't save the trail times: the board's storage gave an error"},
+        {"Couldn't keep the last expedition: the board's storage is full", "Couldn't keep the last expedition: the board's storage gave an error"},
     };
-    static const rb_write_t KINDS[2] = {RB_WRITE_SAVE, RB_WRITE_BOARD};
-    for (int i = 0; i < 2; ++i) {
+    static const rb_write_t KINDS[3] = {RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITE_LAST};
+    for (int i = 0; i < 3; ++i) {
         const esp_err_t err = S.write_err[KINDS[i]];
         if (err != ESP_OK) {
             return WORDS[i][err != ESP_ERR_NVS_NOT_ENOUGH_SPACE];
@@ -1203,7 +1240,7 @@ bool update_hud(int64_t now)
              h.subtitle, S.ribbon, cam, S.heat + (S.hot_note[0] ? 10 : 0) + 100 * (S.prefs.level[0] + 3 * S.prefs.level[1] + 9 * S.prefs.level[2] + 27 * S.prefs.level[3]));  // (a bare view: its fade in steps, its words; what is pressed in)
     {
         // (the saves, as one number: what each is to this build and one not kept aside, the writes that didn't go
-        // through, whose is being kept aside)
+        // through, whose is being kept aside, Bring back)
         uint32_t saves = 0;
         for (int d = 0; d < RB_DRIVERS; ++d) {
             saves = saves * 8 + uint32_t(S.state[d] + 4 * S.aside_fail[d]);
@@ -1211,7 +1248,7 @@ bool update_hud(int64_t now)
         for (int k = 0; k < RB_WRITES; ++k) {
             saves = saves * 3 + (S.write_err[k] == ESP_OK ? 0 : S.write_err[k] == ESP_ERR_NVS_NOT_ENOUGH_SPACE ? 1 : 2);
         }
-        saves = saves * 8 + uint32_t(S.aside_d + 1);
+        saves = (saves * 8 + uint32_t(S.aside_d + 1)) * 4 + has_last(S.prefs.driver) + 2 * back_armed();
         const size_t n = strlen(key);
         snprintf(key + n, sizeof(key) - n, "|%u", unsigned(saves));
     }
@@ -1441,11 +1478,43 @@ void start_play(bool fresh)
     S.level_now = true;
 }
 
+// An expedition ended for a new one (the logbook's A new land, Start over): its last save (made as the card asked for
+// the second tap) is kept as the driver's last expedition before the new one is saved in its place.
+void keep_last(int d)
+{
+    if (!S.last[d] || S.store_len[d] <= 0) {
+        return;  // (none saved yet: the last one kept stays)
+    }
+    memcpy(S.last[d], S.store[d], size_t(S.store_len[d]));
+    S.last_len[d] = S.store_len[d];
+    if (S.cfg.want_last) {
+        S.cfg.want_last(d, S.last[d], S.last_len[d]);
+    }
+}
+
+// Bring back (the drivers card, tapped twice): the driver's last expedition and the one now swap places, both kept.
+void bring_back(int d)
+{
+    std::swap(S.store[d], S.last[d]);
+    std::swap(S.store_len[d], S.last_len[d]);
+    learn(d);
+    if (S.cfg.want_last) {  // (app_main writes the last one first: the save then goes over the one it was)
+        S.cfg.want_last(d, S.last_len[d] > 0 ? S.last[d] : nullptr, S.last_len[d]);
+    }
+    if (S.cfg.want_save) {
+        S.cfg.want_save(d, S.store[d], S.store_len[d]);
+    }
+    ESP_LOGI(TAG, "%s's last expedition brought back (%d bytes; the one before kept in its place, %d)", DRIVER_NAMES[d], S.store_len[d], S.last_len[d]);
+}
+
 void keep_save()
 {
     const int d = S.prefs.driver;
     if (S.state[d] >= RB_SAVE_NEWER) {  // (one this build can't read: never written over)
         return;
+    }
+    if (games::ridgeback_ended(*S.game)) {  // an expedition just ended for a new one: its last save kept first
+        keep_last(d);
     }
     const int n = S.store[d] ? S.game->save(S.store[d], RB_SAVE_CAP) : 0;
     if (n > 0) {  // the driver's next Play goes on from it, and the title says how far it is
@@ -1575,6 +1644,22 @@ void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
             return;
         }
         if (S.title_card == TC_DRIVERS) {
+            if (has_last(S.prefs.driver) && in_box(tx, ty, BACK_X - 6, BACK_Y - 6, BACK_W + 12, BACK_H + 12)) {
+                const int64_t now = esp_timer_get_time();
+                if (back_armed() && now - S.back_at < CARD_GUARD) {
+                    return;  // (a double tap: not a second one)
+                }
+                if (back_armed()) {
+                    S.back_at = 0;
+                    bring_back(S.prefs.driver);
+                } else {
+                    S.back_at = now, S.back_d = S.prefs.driver;  // (the first: the button asks for a second)
+                }
+                if (S.prefs.sound) {
+                    rb_audio_effect(RB_SOUND_PICKUP);
+                }
+                return;
+            }
             for (int d = 0; d < RB_DRIVERS; ++d) {
                 const int y = TC_ROW0 + d * (TC_DRV_H + 6);
                 const bool cam = rb_camera_fitted() || S.has_photo[d];
@@ -2207,6 +2292,11 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
         }
         S.store_len[d] = n;
         S.unread[d] = config->save_big[d] ? RB_SAVE_NEWER : RB_SAVE_NONE;  // (too long to read: a later build's)
+        S.last[d] = static_cast<uint8_t *>(heap_caps_malloc(RB_SAVE_READ_CAP, MALLOC_CAP_SPIRAM));  // (and their last expedition)
+        S.last_len[d] = config->last[d] && S.last[d] ? std::min(config->last_len[d], int(RB_SAVE_READ_CAP)) : 0;
+        if (S.last_len[d] > 0) {
+            memcpy(S.last[d], config->last[d], size_t(S.last_len[d]));
+        }
         learn(d);
     }
     nvs_handle_t h;  // the panel's corner radius and brightness, as Glimdock keeps them

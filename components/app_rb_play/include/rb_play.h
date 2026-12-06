@@ -34,13 +34,16 @@ typedef struct {
     uint8_t level[RB_DRIVERS];  // each driver's level: 0 Easy, 1 Normal, 2 Hard (games::Input::level)
 } rb_prefs_t;
 
-// What app_main's flash writes came to (rb_play_written): a save, the trail board, a save set aside.
-typedef enum { RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITE_ASIDE, RB_WRITES } rb_write_t;
+// What app_main's flash writes came to (rb_play_written): a save, the trail board, a save set aside, a driver's last
+// expedition kept.
+typedef enum { RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITE_ASIDE, RB_WRITE_LAST, RB_WRITES } rb_write_t;
 
 typedef struct {
     const uint8_t *save[RB_DRIVERS];  // each driver's saved expedition (the first's: NVS games/save9), or NULL
     int save_len[RB_DRIVERS];
     bool save_big[RB_DRIVERS];        // one there that wouldn't read (past RB_SAVE_READ_CAP: a later build's): kept as it is
+    const uint8_t *last[RB_DRIVERS];  // each driver's last expedition (kept when they ended it for a new one), or NULL
+    int last_len[RB_DRIVERS];
     const uint16_t *photo[RB_DRIVERS];  // each driver's badge photo (RB_PHOTO_BYTES), or NULL
     rb_prefs_t prefs;
     int volume;           // the volume the speaker started at, 0..100 (as prefs.volume)
@@ -55,6 +58,7 @@ typedef struct {
     // The driver's save, one this build can't read (a newer build's, or damaged): copy it aside, as it is in flash,
     // before a new expedition is saved in its place. Answered by rb_play_written(RB_WRITE_ASIDE, ...).
     void (*want_aside)(int driver);
+    void (*want_last)(int driver, const uint8_t *data, int len);  // keep this as the driver's last expedition (NULL: none)
 } rb_play_config_t;
 
 esp_err_t rb_play_start(const rb_play_config_t *config);

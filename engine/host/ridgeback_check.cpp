@@ -158,6 +158,7 @@ void lands()
     Input pick;
     pick.choice = 0;  // a new land, same trucks
     g->step(DT, pick);
+    g->step(DT, pick);  // (tapped again: it ends this expedition)
     for (int i = 0; i < 30; ++i) {
         g->step(DT, {});
     }
@@ -273,6 +274,51 @@ void newer_save()
           "one that isn't a save, or is cut short: refused the same");
 }
 
+// The new expedition card's rows end an expedition only on a second tap within 5 s: the first says so and has it
+// saved as it stands (the app sets that save aside as the last expedition when ridgeback_ended() says, once); a tap
+// after 5 s, or after the card was closed, is a first tap again.
+void ending()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    for (int i = 0; i < 30; ++i) {
+        g->step(DT, {});
+        g->take_events();
+    }
+    static uint8_t blob[2048];
+    auto land = [&]() {  // (the land the expedition is in: after the save's magic and version)
+        uint32_t seed = 0;
+        if (g->save(blob, sizeof(blob)) > 12) {
+            memcpy(&seed, blob + 8, 4);
+        }
+        return seed;
+    };
+    const uint32_t first = land();
+    Input over, closed, none;
+    over.choice = 1, closed.choice = -2;  // start over from scratch; the card's way out
+    auto tap = [&](const Input & in) {
+        g->step(DT, in);
+        return g->take_events();
+    };
+    g->debug(7, 8);  // the new expedition card (M_CONFIRM)
+    const uint32_t ev = tap(over);
+    const games::Menu *m = g->menu();
+    const bool asked = m && m->open && !strcmp(m->note[1], "Tap again: it ends") && (ev & games::EV_SAVE) && land() == first && !games::ridgeback_ended(*g);
+    for (int i = 0; i < 6 * 30; ++i) {  // (6 s, the card up: the tap waited for goes)
+        tap(none);
+    }
+    const bool lapsed = !m->note[1][0];
+    tap(over);
+    tap(closed);
+    g->debug(7, 8);
+    tap(over);
+    const bool kept = land() == first && !games::ridgeback_ended(*g);  // (a tap after 5 s, then one after the card closed: first taps)
+    const uint32_t ev2 = tap(over);
+    const bool ended = land() != first && (ev2 & games::EV_SAVE) && games::ridgeback_ended(*g) && !games::ridgeback_ended(*g);
+    printf("    asked %d, lapsed %d, kept %d, ended %d\n", asked, lapsed, kept, ended);
+    check(asked && lapsed && kept && ended, "start over and a new land end the expedition only on a second tap within 5 s");
+}
+
 // The trail board keeps each trail's best times apart from the ghosts (16 of them, the least lately run going): runs
 // on later lands never push the first land's times out. Read back, it is written the same; a board from before the
 // times were kept apart (0.3.0's: ghosts only, their times with them) keeps those times.
@@ -316,6 +362,7 @@ void board_times()
         }
         g->debug(7, 8);
         g->step(DT, pick);
+        g->step(DT, pick);
         g->take_events();
     }
     uint32_t seq = 0;
@@ -346,6 +393,7 @@ int main()
     lands();
     records();
     newer_save();
+    ending();
     board_times();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
