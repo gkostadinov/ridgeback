@@ -718,8 +718,8 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
         const float rx = r.num(HALF_W, 1e9f), rz = r.num(WORLD_Z, 1e9f), tx = r.num(HALF_W, 1e9f), tz = r.num(WORLD_Z, 1e9f);
         const uint32_t day = r.get<uint32_t>();
         const uint8_t swung = r.get<uint8_t>(), kind = r.get<uint8_t>();
-        const float len = sqrtf(sq(tx - rx) + sq(tz - rz));
-        if (on && r.ok && len > 6 && len < 14) {
+        const float span = sqrtf(sq(tx - rx) + sq(tz - rz));
+        if (on && r.ok && span > 6 && span < 14) {
             fallen_.root = {rx, world_.ground(rx, rz), rz}, fallen_.top = {tx, world_.ground(tx, tz), tz};
             fallen_.day = day, fallen_.swung = float(swung) / 255, fallen_.kind = uint8_t(kind & 1), fallen_.on = true;
         }
@@ -1925,6 +1925,7 @@ void Ridgeback::new_land(bool own)
         m.on = false;
     }
     hooked_ = -1, jacks_ = 2;
+    fallen_ = Fallen{};  // (the last land's tree down stays there)
     world_.open_regions = 1;
     camp_ = world_.nearest_camp({0, 0, 30}, 0);
     fuel_ = tank(), condition_ = 1;

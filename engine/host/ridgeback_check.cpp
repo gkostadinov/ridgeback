@@ -4100,6 +4100,53 @@ void gale_trunk()
           "a gale leaves a tree down across a woodland trail: in the way till the winch swings it off, for small pay; gone the next day");
 }
 
+// A gale's tree down stays in its own land: on to the next one (the new expedition card's family's next land and a land
+// of your own, the land's end card's next land) none lies there, nor is saved with it (the last land's lay where it had
+// lain, in the way and paid for when winched off).
+void trunk_stays_behind()
+{
+    using namespace games::rb;
+    constexpr int TAG_FALLEN = 80;
+    static const char *const WAYS[3] = {"the family's next land", "a land of your own", "the land's end card's next land"};
+    int felled = 0, left = 0;
+    char first[64] = "";
+    for (int way = 0; way < 3; ++way) {
+        auto g = games::make_ridgeback();
+        g->reset(1, false);
+        welcomed(*g);
+        bool down = false;
+        for (int dice = 0; dice < 16 && !down; ++dice) {
+            down = g->debug(42, dice);
+        }
+        felled += down && g->debug(43, 15);  // (by it)
+        Input tap;
+        if (way < 2) {
+            g->debug(7, M_CONFIRM);
+            tap.choice = way == 0 ? 0 : 2;
+        } else {
+            g->debug(60, 0);  // (the land crossed at Frost Pass's top: its card)
+            for (int t = 0; t < 600 && !(g->menu()->open && !strcmp(g->menu()->title, "Expedition complete")); ++t) {
+                g->step(DT, {});
+                g->take_events();
+            }
+            tap.choice = 4;
+        }
+        for (int k = 0; k < 2; ++k) {  // (two taps)
+            g->step(DT, tap);
+            g->take_events();
+        }
+        static uint8_t b[2048];
+        const int n = g->save(b, sizeof(b)), at = record_at(b, n, TAG_FALLEN);
+        const bool gone = games::ridgeback_ended(*g) && !g->menu()->open && !g->debug(43, 15) && at >= 0 && b[at] == 0;
+        left += gone;
+        if (!gone && !first[0]) {
+            snprintf(first, sizeof(first), ", not after %s", WAYS[way]);
+        }
+    }
+    printf("    a tree down felled in %d of 3 lands; on to the next, none there nor saved in %d of 3%s\n", felled, left, first);
+    check(felled == 3 && left == 3, "a gale's tree down stays in its own land: none in the next one, nor in its save");
+}
+
 // Places that look as their names say: The Snowcat, The Lost Bus and The Hay Wain each their own (all three were the
 // same teal pickup), Old Windpump a windpump (a fire lookout), Ivy Bridge its own bridge (the desert's red arch), a
 // lookout still a lookout; every look some name's. In the first land and 24 more (half of mixed places) each place's
@@ -4826,6 +4873,7 @@ int main()
     album_kept();
     expedition_complete();
     postcards_taken();
+    trunk_stays_behind();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
