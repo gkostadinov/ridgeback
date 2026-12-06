@@ -4262,6 +4262,44 @@ void passport_rows()
 #endif
 }
 
+// The land's card closes back to where it came from: up at Frost Pass's top, to the drive; opened again from the
+// passport (the records', then this land's stamp), to the passport, its best times card on the way back to it (it
+// closed the whole logbook).
+void land_card_back()
+{
+    using namespace games::rb;
+    Scene s;
+    s.load();
+    char way[400] = "";
+    auto title = [&](Input in, const char *said) {  // (the card after a tap or a close, said after the way so far: "-" none)
+        s.step(in);
+        const size_t l = strlen(way);
+        snprintf(way + l, sizeof(way) - l, "%s%s", said, s.g->menu()->open ? s.g->menu()->title : "-");
+    };
+    s.g->debug(60, 0);
+    for (int t = 0; t < 600 && !(s.g->menu()->open && !strcmp(s.g->menu()->title, "Expedition complete")); ++t) {
+        s.step();
+    }
+    Input shut, to;
+    shut.choice = -2;
+    snprintf(way, sizeof(way), "%s", s.g->menu()->open ? s.g->menu()->title : "-");
+    title(shut, ", closed: ");
+    s.g->debug(7, M_RECORDS);
+    for (const int c : {
+                2, 0, 2
+            }) {  // (the passport, this land's stamp: its card; its trails' best times)
+        to.choice = c;
+        title(to, " > ");
+    }
+    for (int k = 0; k < 3; ++k) {
+        title(shut, " < ");
+    }
+    printf("    at the top: %s\n", way);
+    check(!strncmp(way, "Expedition complete, closed: - > Passport \xC2\xB7 1 land > Expedition complete > Best times", 86) &&
+          strstr(way, "< Expedition complete < Passport \xC2\xB7 1 land < Records"),
+          "the land's card closes back to the passport when opened from it, to the drive at the top");
+}
+
 // Places that look as their names say: The Snowcat, The Lost Bus and The Hay Wain each their own (all three were the
 // same teal pickup), Old Windpump a windpump (a fire lookout), Ivy Bridge its own bridge (the desert's red arch), a
 // lookout still a lookout; every look some name's. In the first land and 24 more (half of mixed places) each place's
@@ -4991,6 +5029,7 @@ int main()
     trunk_stays_behind();
     album_later_kinds();
     passport_rows();
+    land_card_back();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

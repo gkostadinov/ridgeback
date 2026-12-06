@@ -2088,7 +2088,7 @@ void Ridgeback::expedition_end(float dt)
     }
     if ((end_state_ & END_STAMPED) && !(end_state_ & END_SHOWN) && !menu_.open && !map_open_ && summit_view_ <= 0 && ch_ < 0 &&
             fabsf(truck_.speed()) < 3) {
-        end_state_ |= END_SHOWN;
+        end_state_ |= END_SHOWN, end_back_ = M_NONE;  // (closed: back to the drive)
         open_menu(M_END);
         events_ |= EV_FANFARE | EV_LEVEL | EV_SAVE;
     }

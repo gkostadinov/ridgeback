@@ -1327,6 +1327,7 @@ void Ridgeback::choose(int c)
                   : k == M_CONFIRM || k == M_LOGR || k == M_RECORDS   ? M_LOG
                   : k == M_ALBUM || k == M_FEATS || k == M_PASSPORT    ? M_RECORDS
                   : k == M_TIMES                                       ? M_END
+                  : k == M_END                                         ? end_back_
                   : k == M_POSTCARDS                                   ? M_ALBUM
                   : k == M_TOW                                         ? M_FIELD
                   : M_NONE);
@@ -1638,7 +1639,12 @@ void Ridgeback::choose(int c)
         open_menu(M_TIMES);
         return;
     case M_PASSPORT:
-        open_menu(c >= 0 && c < stamps_n_ && stamps_[c].seed == world_.seed() && stamps_[c].lands == std::min(lands_, 255) ? M_END : M_PASSPORT);
+        if (c >= 0 && c < stamps_n_ && stamps_[c].seed == world_.seed() && stamps_[c].lands == std::min(lands_, 255)) {
+            end_back_ = M_PASSPORT;  // (this land's card again: closed, back to the passport)
+            open_menu(M_END);
+        } else {
+            open_menu(M_PASSPORT);
+        }
         return;
     case M_TOW: {
         const TowQuote q = tow_quote(truck_.p, truck_.by.y < 0.4f, deepest_sink());

@@ -975,6 +975,7 @@ private:
     static constexpr int STAMPS = 5;
     Stamp stamps_[STAMPS];
     int stamps_n_ = 0, stamped_ = 0, golds_ = 0, times_page_ = 0;
+    MenuKind end_back_ = M_NONE;  // where the land's card goes back to when closed (the passport, opened from it)
     int frost_top() const;  // Frost Pass's summit: its mark on the skyline (-1: none)
     bool land_crossed() const;
     void expedition_end(float dt);
