@@ -5889,6 +5889,69 @@ void summits_in_the_land()
     check(summits > 0 && reached == summits && kept == (1u << summits) - 1, "summits reached past the land's own are cleared as a save loads: never more than the land has");
 }
 
+// Debug 68 (set down where a place's trail ends) at every place of a new driver's first land, most of them past the
+// closed pass: the truck stays where it is set down, at rest (it was shot back out of the ridge by the pass's bar).
+void trail_ends_past_passes()
+{
+    int places = 0, rested = 0;
+    float worst = 0, fastest = 0;
+    for (int s = 0; s < games::rb::MAX_SITES; ++s) {
+        auto g = games::make_ridgeback();
+        g->reset(1, false);
+        welcomed(*g);
+        if (!g->debug(68, s)) {
+            continue;
+        }
+        const Where at = where(*g);
+        float moved = 0, speed = 0;
+        for (int i = 0; i < 150; ++i) {
+            g->step(DT, {});
+            g->take_events();
+            const Where w = where(*g);
+            moved = std::max(moved, w.to(at)), speed = std::max(speed, fabsf(w.speed));
+        }
+        ++places, rested += moved < 3 && speed < 3;
+        worst = std::max(worst, moved), fastest = std::max(fastest, speed);
+    }
+    printf("    debug 68 at %d places: %d at rest where set down (the most moved %.1f m, at up to %.1f m/s)\n", places, rested, double(worst),
+           double(fastest));
+    check(places > 20 && rested == places, "debug 68 sets the truck down at rest at every place, past a closed pass too (its pass opened)");
+}
+
+// The set-downs by a wreck (debug 27), a falls (40) and a fallen trunk (43) in a new driver's first land, from the
+// middle of its open region (64), over all the dev command reaches (args to 255 m): never past the closed pass.
+void set_downs_short_of_passes()
+{
+    constexpr float BAR = 360 - 2.5f;  // (the first pass's bar: BAND - 2.5)
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    int done = 0, past = 0;
+    auto set_down = [&](int op, int arg) {
+        if (g->debug(op, arg)) {
+            ++done, past += where(*g).z > BAR;
+        }
+    };
+    for (int arg = 0; arg <= 255; arg += 5) {
+        g->debug(64, 0);
+        set_down(27, arg);
+        g->debug(64, 0);
+        set_down(40, arg);
+    }
+    for (int dice = 0; dice < 10; ++dice) {
+        g->debug(64, 0);
+        if (!g->debug(42, dice)) {
+            continue;
+        }
+        for (int arg = 0; arg <= 255; arg += 15) {
+            g->debug(64, 0);
+            set_down(43, arg);
+        }
+    }
+    printf("    debug 27, 40 and 43, args to 255 m: %d set downs, %d past the closed pass\n", done, past);
+    check(done > 50 && past == 0, "the set-downs by a wreck, a falls and a fallen trunk never put the truck past a closed pass");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -5986,6 +6049,8 @@ int main()
     knock_reports();
     slate_kept();
     summits_in_the_land();
+    trail_ends_past_passes();
+    set_downs_short_of_passes();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

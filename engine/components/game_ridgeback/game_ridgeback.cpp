@@ -1402,6 +1402,8 @@ bool Ridgeback::debug(int op, int arg)
         marks_ = std::max(arg, 0);
         return true;
     }
+    // (the set-downs below stop short of a closed pass's bar, as set_down_spot's: never past it)
+    const float bar = world_.open_regions < NREGIONS ? BAND * float(world_.open_regions) - 5 : 1e9f;
     if (op == 27) {  // an old wreck on the winch, arg m off: the truck set down at rest facing the nearest one not salvaged
         // (in a region open), on firm, dry ground, and the cable hooked on to it as a tap does
         int s = -1;
@@ -1412,7 +1414,7 @@ bool Ridgeback::debug(int op, int arg)
         for (int a = 0; s >= 0 && a < 8; ++a) {
             const V3 w = world_.site(s).p, p{w.x + sinf(float(a) * PI / 4) * float(arg), 0, w.z + cosf(float(a) * PI / 4) * float(arg)};
             float level;
-            if (world_.water(p.x, p.z, &level) || world_.terrain(p.x, p.z).n.y < 0.9f) {
+            if (p.z > bar || world_.water(p.x, p.z, &level) || world_.terrain(p.x, p.z).n.y < 0.9f) {
                 continue;
             }
             menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
@@ -1595,6 +1597,9 @@ bool Ridgeback::debug(int op, int arg)
             p = p - V3{on.z, 0, -on.x} * off;
         }
         on = on * (dot(at - p, on) < 0 ? -1.f : 1.f);
+        if (p.z > bar) {
+            return false;  // (a trunk near a closed pass, the spot past its bar)
+        }
         menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
         truck_.ctl = VehicleControls{};
         truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, atan2f(on.x, on.z));
@@ -1623,6 +1628,9 @@ bool Ridgeback::debug(int op, int arg)
         }
         const float yaw = world_.place_yaw(f);
         const V3 p = world_.site(f).p + V3{sinf(yaw), 0, cosf(yaw)} * float(std::max(arg, 0));
+        if (p.z > bar) {
+            return false;  // (its stream runs on past a closed pass's bar)
+        }
         menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
         truck_.ctl = VehicleControls{};
         truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, yaw + PI);
@@ -1788,6 +1796,8 @@ bool Ridgeback::debug(int op, int arg)
         // arg's trail ends (13 m out from it, as World::build lays it: where a truck parks), facing it
         const float yaw = site_yaw(arg);
         const V3 p = world_.site(arg).p + V3{sinf(yaw), 0, cosf(yaw)} * 13;
+        const int reg = std::max<int>(world_.site(arg).region, region_at(p.z + 5));  // (its pass open, as 67's: never past a bar)
+        opened_ = std::max<int>(opened_, reg + 1), world_.open_regions = std::max<int>(world_.open_regions, reg + 1);
         menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
         truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, yaw + PI);
         for (int i = 0; i < 60; ++i) {
