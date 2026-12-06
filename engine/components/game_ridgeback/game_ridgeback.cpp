@@ -298,7 +298,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
     if (towed_in) {  // left on its roof or in deep water: the tow it would have needed, then the camp (a tow, as in play)
         const TowQuote q = tow_quote({spot_x, 0, spot_z}, rolled, 0);
         const int marks0 = marks_, owed0 = owed_;
-        char part[32];
+        char part[64];
         settle(q.cost, true, part, sizeof(part));  // (Marks, the slate, then a part: the tow firm is paid somehow)
         towed(q, marks0 - marks_, owed_ - owed0, part, rolled ? "Left on its roof" : "Left in deep water");
     } else if (spot_ok) {
@@ -457,7 +457,8 @@ void Ridgeback::board(char out[NOTES][NOTE_LEN], char *next, int next_cap) const
         }
     }
     if (!out[2][0]) {
-        snprintf(out[2], NOTE_LEN, "Left in %s with %s Marks%s", region_name(region_at(truck_.p.z)), Num(marks_).s, job_.kind != J_NONE ? ", a job under way" : "");
+        snprintf(out[2], NOTE_LEN, "Left in %s with %s Mark%s%s", region_name(region_at(truck_.p.z)), Num(marks_).s, plural(marks_),
+                 job_.kind != J_NONE ? ", a job under way" : "");
     }
 }
 
@@ -723,8 +724,8 @@ void Ridgeback::step(float dt, const Input &input_in)
     if (welcome_ && !demo_ && !bot_ && !menu_.open) {  // a new driver's first steps: the camp's card, and where to start
         welcome_ = false;
         open_menu(M_CAMP);
-        snprintf(menu_.body, sizeof(menu_.body), "Start here: take a job. It pays, and the compass leads there.\n%s  ·  %d Marks  ·  Fuel %d of %d L",
-                 region_name(world_.site(camp_).region), marks_, int(fuel_), int(tank()));
+        snprintf(menu_.body, sizeof(menu_.body), "Start here: take a job. It pays, and the compass leads there.\n%s  ·  %d Mark%s  ·  Fuel %d of %d L",
+                 region_name(world_.site(camp_).region), marks_, plural(marks_), int(fuel_), int(tank()));
     }
     // the player's buttons and menu, first
     if (!demo_) {

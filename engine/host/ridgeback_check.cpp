@@ -431,6 +431,30 @@ void tow_on_load()
           "a tow as a save loads: at the driver's level (Easy half price, Hard's shorter slate)");
 }
 
+// The messages said from now on (the one showing first), each once, any card that comes up closed as the player
+// would: up to max of them, within seconds.
+int messages(Scene &s, char (*out)[96], int max, float seconds = 10)
+{
+    int n = 0;
+    Hud h = s.hud();
+    uint32_t seq = h.toast_seq;
+    if (h.toast[0] && max > 0) {
+        snprintf(out[n++], 96, "%s", h.toast);
+    }
+    for (int i = 0; i < int(seconds * 30) && n < max; ++i) {
+        const games::Menu *m = s.g->menu();
+        Input in;
+        in.choice = m && m->open ? -2 : -1;
+        s.step(in);
+        h = s.hud();
+        if (h.toast[0] && h.toast_seq != seq && (n == 0 || strcmp(h.toast, out[n - 1]) != 0)) {
+            snprintf(out[n++], 96, "%s", h.toast);
+        }
+        seq = h.toast_seq;
+    }
+    return n;
+}
+
 // A part handed over for a tow, worth more than the tow: the difference back, off the slate first, the rest in Marks.
 void tow_change()
 {
@@ -450,8 +474,10 @@ void tow_change()
     const Hud h = s.hud();
     static uint8_t b[2048];
     s.save(b);
-    printf("    a %d-Mark tow for the 1300 turbo, 100 owed: \"%s\"\n", cost, h.toast);
-    check(offered && cost > 0 && h.score == 1300 - cost - 100 && peek<int32_t>(b, AT_OWED) == 0 && b[AT_TIERS] == 2 && strstr(h.toast, "100 off your slate"),
+    char msg[2][96] = {};  // (what went, then the Marks and the slate)
+    messages(s, msg, 2);
+    printf("    a %d-Mark tow for the 1300 turbo, 100 owed: \"%s\", \"%s\"\n", cost, msg[0], msg[1]);
+    check(offered && cost > 0 && h.score == 1300 - cost - 100 && peek<int32_t>(b, AT_OWED) == 0 && b[AT_TIERS] == 2 && strstr(msg[1], "100 off your slate"),
           "a part worth more than its tow: the difference back, off the slate first");
 }
 
@@ -3190,6 +3216,201 @@ void damaged_numbers()
     check(kept == 3, "a damaged save's numbers (NaN, infinite, huge) never reach the game: at its camp, none driven, a full tank");
 }
 
+// A part handed over for a tow is said by what it is and what it went back to, as the tow card has it ("your winch,
+// back to the hand winch"), never by its spec ("your 9 kN, 18 m"): every part at each tier (the engines on every
+// truck), on the tow card and as a save loads (on its roof, the slate full); the Marks and the slate said after it,
+// when they moved; each message whole on the app's note.
+void tow_parts_said()
+{
+    using namespace games::rb;
+    constexpr int AT_VEHICLE = 512, AT_VEHICLES = 513;  // (the truck driven, the trucks owned)
+    Scene base;
+    uint8_t blob[2048];
+    memcpy(blob, base.blob, sizeof(blob));
+    int tows = 0, named = 0, specs = 0, settled = 0, cut = 0, rows = 0;
+    char first[240] = "";
+    for (int v = 0; v < NTRUCKS; ++v) {
+        for (int p = 0; p < NPARTS; ++p) {
+            for (int t = 1; t <= 3 && (v == 0 || p == P_ENGINE); ++t) {
+                char what[24], back[24], want[64];
+                snprintf(what, sizeof(what), "%s", p == P_LOCKERS ? PARTS[p].what[t] : PARTS[p].name);
+                snprintf(back, sizeof(back), "%s%s", p == P_ENGINE ? "the " : "", p == P_ENGINE ? ENGINES[v][t - 1] : PART_BACK[p][t - 1]);
+                what[0] = char(tolower(what[0]));
+                back[p == P_ENGINE ? 4 : 0] = char(tolower(back[p == P_ENGINE ? 4 : 0]));
+                snprintf(want, sizeof(want), "your %s, back to %s", what, back);
+                const char *spec = p == P_ENGINE ? ENGINES[v][t] : PARTS[p].what[t];
+                for (int on_load = 0; on_load < 2; ++on_load) {
+                    Scene &s = base;
+                    memcpy(s.blob, blob, sizeof(blob));
+                    uint8_t tiers[NPARTS] = {};
+                    tiers[p] = uint8_t(t);
+                    memcpy(s.blob + AT_TIERS, tiers, NPARTS);
+                    s.blob[AT_VEHICLE] = uint8_t(v), s.blob[AT_VEHICLES] = 31;
+                    poke<int32_t>(s.blob, AT_MARKS, 0);
+                    if (on_load) {  // (on its roof, no jack, the slate full: the part pays)
+                        s.blob[AT_ROLLED] = 1, s.blob[AT_JACKS] = 0;
+                        poke<int32_t>(s.blob, AT_OWED, DEBT_MAX);
+                    }
+                    s.load();
+                    if (!on_load) {  // the tow card: its row says the same, then the part handed over
+                        s.g->debug(7, 17);
+                        const games::Menu *m = s.g->menu();
+                        char row[48];
+                        snprintf(row, sizeof(row), "Trade in the %s", what);
+                        bool ok = m && !strcmp(m->row[2], row) && m->enabled[2] && !strncmp(m->sub[2], "Back to ", 8) && !strncmp(m->sub[2] + 8, back, strlen(back));
+#ifdef APP_FONT
+                        ok = ok && !card_cut(*m);
+#endif
+                        rows += ok;
+                        Input pick;
+                        pick.choice = 2;
+                        s.step(pick);
+                    }
+                    static uint8_t b[2048];
+                    s.save(b);
+                    const bool moved = peek<int32_t>(b, AT_MARKS) != 0 || peek<int32_t>(b, AT_OWED) != (on_load ? DEBT_MAX : 0);
+                    char msg[3][96] = {};
+                    const int n = messages(s, msg, 3, 8);
+                    ++tows;
+                    named += n > 0 && strstr(msg[0], want) && b[AT_TIERS + p] == t - 1;
+                    settled += moved ? n > 1 && !strncmp(msg[1], "Settled: ", 9) : n < 2 || strncmp(msg[1], "Settled: ", 9) != 0;
+                    for (int k = 0; k < n; ++k) {
+                        specs += strstr(msg[k], spec) != nullptr;
+#ifdef APP_FONT
+                        const bool whole = note_fits(msg[k]);
+#else
+                        const bool whole = strlen(msg[k]) + 1 < sizeof(msg[k]);
+#endif
+                        cut += !whole;
+                        if ((!whole || strstr(msg[k], spec) || (k == 0 && !strstr(msg[k], want))) && !first[0]) {
+                            snprintf(first, sizeof(first), "%s (%s): \"%s\"", want, on_load ? "on load" : "the tow card", msg[k]);
+                        }
+                    }
+                    if (v == 4 && t == 2 && p == P_ENGINE) {  // (the longest said)
+                        printf("    %s: \"%s\"%s%s%s\n", on_load ? "on load" : "the tow card", msg[0], n > 1 ? ", \"" : "", n > 1 ? msg[1] : "", n > 1 ? "\"" : "");
+                    }
+                }
+            }
+        }
+    }
+    printf("    %d tows: %d said the part and what it went back to, %d by its spec, %d the Marks and the slate after it as they moved, %d cut; the "
+           "card's row %d of %d%s%s\n",
+           tows, named, specs, settled, cut, rows, tows / 2, first[0] ? "; first: " : "", first);
+    check(tows == 84 && named == tows && specs == 0 && settled == tows && cut == 0 && rows == tows / 2,
+          "a part handed over for a tow is said by what it is and what it went back to, the Marks and the slate after it");
+}
+
+// A count of one said with the plural ("1 tows"): where in s, else null (not part of a bigger number, "11 tows" or
+// "2.1 km"; nor a word that ends so anyway, "1 is").
+const char *one_plural(const char *s)
+{
+    static const char *const SINGLE[] = {"is", "was", "has", "this", "its", "as", "us", "plus", "across"};
+    for (const char *p = strstr(s, "1 "); p; p = strstr(p + 1, "1 ")) {
+        if (p > s && (isdigit(uint8_t(p[-1])) || p[-1] == '.' || p[-1] == ',')) {
+            continue;
+        }
+        int n = 0;
+        while (isalpha(uint8_t(p[2 + n]))) {
+            ++n;
+        }
+        bool single = n < 2 || p[1 + n] != 's';
+        for (const char *w : SINGLE) {
+            single = single || (int(strlen(w)) == n && !strncmp(p + 2, w, size_t(n)));
+        }
+        if (!single) {
+            return p;
+        }
+    }
+    return nullptr;
+}
+
+// Every count said to the player reads right for one ("1 tow", "1 job", "1 Mark": the records card said "1 tows"): a
+// driver with one of everything, on every card, the status line, the title's notes and the pause card's goal, and the
+// messages of a tow paid with one Mark and of a service for one. And the logbook's last row says what the new
+// expedition card behind it offers (it said "A new land, rougher: or all from scratch").
+void counted_one()
+{
+    constexpr int AT_LIFETIME = 16, AT_METEORS = 514, AT_HOOKS = 685, AT_FLIPS = 687, AT_DAILIES = 719;
+    Scene s;
+    poke<int32_t>(s.blob, AT_MARKS, 1);
+    poke<int32_t>(s.blob, AT_LIFETIME, 1);
+    poke<int32_t>(s.blob, AT_REP, 1);
+    poke<uint32_t>(s.blob, AT_JOBS, 1);
+    s.blob[AT_METEORS] = 1, s.blob[AT_JACKS] = 1;
+    poke<uint16_t>(s.blob, AT_HOOKS, 1);
+    poke<uint16_t>(s.blob, AT_FLIPS, 1);
+    poke<uint16_t>(s.blob, AT_TOWS, 1);
+    poke<uint16_t>(s.blob, AT_DAILIES, 1);
+    int texts = 0, wrong = 0;
+    char first[200] = "";
+    auto read = [&](const char *t, const char *where) {
+        ++texts;
+        const char *at = one_plural(t);
+        wrong += at != nullptr;
+        if (at && !first[0]) {
+            snprintf(first, sizeof(first), "%s: \"%.40s\"", where, at);
+        }
+    };
+    auto card = [&](const games::Menu & m, const char *where) {
+        read(m.title, where), read(m.body, where);
+        for (int r = 0; r < games::MENU_ROWS; ++r) {
+            read(m.row[r], where), read(m.sub[r], where), read(m.note[r], where);
+        }
+    };
+    s.load();
+    s.step();  // (a new driver's first card: the camp's, with where to start)
+    card(*s.g->menu(), "the first card");
+    for (int k = 1; k <= 20; ++k) {
+        s.g->debug(7, k);
+        char where[24];
+        snprintf(where, sizeof(where), "card %d", k);
+        card(*s.g->menu(), where);
+    }
+    s.g->debug(7, 6);  // the logbook: its last row, as the new expedition card has it
+    games::Menu log = *s.g->menu();
+    s.g->debug(7, 8);
+    const games::Menu &end = *s.g->menu();
+    const bool offers = strstr(log.sub[5], "next land") && strstr(log.sub[5], "yours") && strstr(log.sub[5], "start over") && strstr(end.row[0], "new land") &&
+                        strstr(end.row[1], "Start over") && strstr(end.row[2], "of your own");
+    Input shut;
+    shut.choice = -2;
+    s.step(shut);
+    read(s.hud().line, "the status line");
+    static uint8_t b[2048];
+    const int n = s.save(b);
+    char notes[3][64] = {};
+    const int nn = games::ridgeback_notes(b, n, notes, 3);
+    for (int i = 0; i < nn; ++i) {
+        read(notes[i], "the title's notes");
+    }
+    char goal[96] = "";
+    games::ridgeback_goal(*s.g, goal, sizeof(goal));
+    read(goal, "the pause card's goal");
+    s.g->debug(7, 17);  // the tow card: pay what you have (one Mark), the rest on the slate
+    Input pick;
+    pick.choice = 1;
+    s.step(pick);
+    char msg[2][96] = {};
+    messages(s, msg, 1, 1);
+    read(msg[0], "a tow paid with one Mark");
+    const bool tow = strstr(msg[0], "-1 Mark,") != nullptr;
+    Scene easy;  // (on Easy: no spare kits to buy) a tank half a litre short, one Mark: a service for one
+    poke<int32_t>(easy.blob, AT_MARKS, 1);
+    easy.load(0);
+    easy.g->debug(93, 100);
+    easy.g->debug(92, 495);
+    easy.g->debug(7, 1);
+    pick.choice = 1;
+    easy.step(pick);
+    messages(easy, msg, 1, 1);
+    read(msg[0], "a service for one Mark");
+    const bool service = !strcmp(msg[0], "Filled up and fixed: -1 Mark");
+    printf("    %d texts with one of everything: %d with a plural%s%s; a tow \"%s\"; the logbook's last row \"%s\"\n", texts, wrong, first[0] ? ", the first " : "",
+           first, tow ? "-1 Mark" : "?", log.sub[5]);
+    check(texts > 400 && wrong == 0 && tow && service, "every count said reads right for one (1 tow, 1 job, 1 Mark)");
+    check(offers, "the logbook's last row says what the new expedition card offers");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3249,6 +3470,8 @@ int main()
     family_end();
     older_build();
     damaged_numbers();
+    tow_parts_said();
+    counted_one();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

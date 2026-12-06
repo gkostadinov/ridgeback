@@ -120,6 +120,20 @@ constexpr const char *ENGINES[NTRUCKS][4] = {
     {"2.0 turbo four", "Ported 2.0 turbo", "2.5 turbo four", "2.5, bigger turbo"},
     {"4.2 diesel six", "Ported 4.2 diesel", "4.5 diesel six", "4.5 turbodiesel"},
 };
+// What a part goes back to when its tier is handed over for a tow, as said ("your winch, back to the hand winch"): by
+// the tier it goes back to (the engines are each truck's own: ENGINES).
+constexpr const char *PART_BACK[NPARTS][3] = {
+    {"", "", ""},
+    {"all-terrain 31s", "mud-terrain 32s", "mud 33s"},
+    {"stock", "the lift kit", "long travel"},
+    {"open diffs", "lockers", "low gears"},
+    {"the hand winch", "the 9 kN winch", "the 13 kN winch"},
+    {"none", "the 0.8 m snorkel", "the 1.0 m snorkel"},
+    {"the 50 L tank", "the 65 L tank", "the 80 L tank"},
+    {"headlamps", "the light bar", "the bright bar"},
+    {"none", "the skid plate", "sliders"},
+    {"none", "the 2-crate rack", "the 3-crate rack"},
+};
 
 constexpr const char *SPECIES_SHORT[NSPECIES] = {"Red deer", "Fox", "Wild boar", "Jackrabbit", "Coyote", "Mountain goat", "Snow hare"};
 
@@ -182,6 +196,11 @@ inline float sq(float x)
 inline float flat_dist(V3 a, V3 b)
 {
     return sqrtf(sq(a.x - b.x) + sq(a.z - b.z));
+}
+// A counted noun's ending: "1 tow", "2 tows" (and "1 Mark").
+inline const char *plural(int n)
+{
+    return n == 1 ? "" : "s";
 }
 
 // The saved progress, written field by field.
@@ -574,7 +593,7 @@ private:
     char line_[64] = "";
     char toast_[96] = "", queued_[4][96] = {};
     uint32_t toast_seq_ = 0;
-    int n_queued_ = 0;
+    int n_queued_ = 0, toast_rest_ = 0;  // (toast_rest_: the rest of a card's answer, first in the queue)
     float toast_left_ = 0;
     Menu menu_;
     MenuKind menu_kind_ = M_NONE;
@@ -1001,9 +1020,17 @@ private:
         return tiers_[p] > 0 ? PARTS[p].price[tiers_[p]] / 2 : 0;
     }
     int part_for(int bill) const;
-    const char *tier_name(int p, int t) const
+    // A part handed over, as it is said (the tow card, a tow's message): what goes ("winch"; the lockers by their tier:
+    // "low gears") and what it goes back to ("the hand winch", "the 4.0 V6"), each 24 bytes.
+    void traded(int p, char *what, char *back) const
     {
-        return p == P_ENGINE ? ENGINES[vehicle_][t] : PARTS[p].what[t];
+        const int t = std::clamp(int(tiers_[p]), 1, 3);
+        snprintf(what, 24, "%s", p == P_LOCKERS ? PARTS[p].what[t] : PARTS[p].name);
+        snprintf(back, 24, p == P_ENGINE ? "the %s" : "%s", p == P_ENGINE ? ENGINES[vehicle_][t - 1] : PART_BACK[p][t - 1]);
+        what[0] = char(tolower(what[0]));
+        if (p == P_ENGINE) {
+            back[4] = char(tolower(back[4]));  // ("the stock 2.4 four")
+        }
     }
     int settle(int bill, bool parts, char *how, int how_n);
     // Change for a part handed over that was worth more than its bill: off the slate first, the rest in Marks.
@@ -1102,7 +1129,7 @@ private:
 
     void show_toast(const char *text)
     {
-        toast_frame_ = steps_;
+        toast_frame_ = steps_, toast_rest_ = 0;
         snprintf(toast_, sizeof(toast_), "%s", text);
         ++toast_seq_;
         toast_left_ = toast_full_ = 2.f + 0.035f * float(strlen(text));  // (as long as it takes to read: 2.5 s to 5 s)
