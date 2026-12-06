@@ -686,9 +686,9 @@ void newer_save()
           "one that isn't a save, or is cut short: refused the same");
 }
 
-// The new expedition card's rows end an expedition only on a second tap within 5 s: the first says so and has it
-// saved as it stands (the app sets that save aside as the last expedition when ridgeback_ended() says, once); a tap
-// after 5 s, or after the card was closed, is a first tap again.
+// The new expedition card's rows (the family's next land, start over, a land of your own) end an expedition only on
+// a second tap within 5 s: the first says so and has it saved as it stands (the app sets that save aside as the last
+// expedition when ridgeback_ended() says, once); a tap after 5 s, or after the card was closed, is a first tap again.
 void ending()
 {
     auto g = games::make_ridgeback();
@@ -727,8 +727,19 @@ void ending()
     const bool kept = land() == first && !games::ridgeback_ended(*g);  // (a tap after 5 s, then one after the card closed: first taps)
     const uint32_t ev2 = tap(over);
     const bool ended = land() != first && (ev2 & games::EV_SAVE) && games::ridgeback_ended(*g) && !games::ridgeback_ended(*g);
-    printf("    asked %d, lapsed %d, kept %d, ended %d\n", asked, lapsed, kept, ended);
-    check(asked && lapsed && kept && ended, "start over and a new land end the expedition only on a second tap within 5 s");
+    auto ends = [&](int row) {  // (the rows that make a new land: the same two taps)
+        Input pick;
+        pick.choice = row;
+        const uint32_t was = land();
+        g->debug(7, 8);
+        const uint32_t once = tap(pick);
+        const bool waits = land() == was && (once & games::EV_SAVE) && !games::ridgeback_ended(*g);
+        const uint32_t twice = tap(pick);
+        return waits && land() != was && (twice & games::EV_SAVE) && games::ridgeback_ended(*g) && !games::ridgeback_ended(*g);
+    };
+    const bool next = ends(0), own = ends(2);
+    printf("    asked %d, lapsed %d, kept %d, ended %d; the family's next land %d, a land of your own %d\n", asked, lapsed, kept, ended, next, own);
+    check(asked && lapsed && kept && ended && next && own, "every row that ends the expedition does so only on a second tap within 5 s");
 }
 
 // The trail board keeps each trail's best times apart from the ghosts (16 of them, the least lately run going): runs
