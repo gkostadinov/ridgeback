@@ -59,8 +59,8 @@ enum { ASK_HEALTHY = 1 << 0, ASK_BACK = 1 << 1, ASK_SAVE = 1 << 2, ASK_PREFS = 1
      };
 
 // What the game asks to have written waits in a place of each driver's own (PSRAM), so one driver's never takes the
-// place of another's not yet written (as one of each kind did, most of all in the seconds before app_main's loop
-// starts); app_main writes from a copy of its own (the _out ones), taken out of the lock.
+// place of another's not yet written (as one of each kind did, most of all in the seconds app_main once waited for the
+// network before its loop); app_main writes from a copy of its own (the _out ones), taken out of the lock.
 static struct {
     TaskHandle_t main_task;
     portMUX_TYPE lock;
@@ -355,7 +355,7 @@ static void want_photo(int driver, const uint16_t *photo)
 }
 static void want_board(const uint8_t *data, int len)
 {
-    if (len <= 0 || len > RB_BOARD_CAP || !M.board_new || dropped(ASK_BOARD, "the trail board")) {
+    if (len <= 0 || len > RB_BOARD_CAP || !M.board_new || !M.board_out || dropped(ASK_BOARD, "the trail board")) {
         return;
     }
     taskENTER_CRITICAL(&M.lock);
@@ -486,7 +486,9 @@ static esp_err_t write_board(void)
 {
     taskENTER_CRITICAL(&M.lock);
     const int len = M.board_new_len;
-    memcpy(M.board_out, M.board_new, (size_t)len);
+    if (len > 0) {  // (none given yet, or no memory for it: leaving asks for it all the same)
+        memcpy(M.board_out, M.board_new, (size_t)len);
+    }
     taskEXIT_CRITICAL(&M.lock);
     if (len > 0 && M.board_locked) {  // (one this build can't keep whole: kept as it is)
         ESP_LOGW(TAG, "the trail board there is another build's: not written over");
@@ -950,25 +952,39 @@ void app_main(void)
         return;
     }
     quiet_log();
-    // Accept this install once the game is drawing and the network is up (at most 20 s): the
-    // installer hears the HEALTHY event over ESP-Iris's TCP transport. (The game's lines meanwhile
-    // printed each tenth of a second.)
-    for (int i = 0; i < 200 && !rb_net_up(); ++i) {
-        vTaskDelay(pdMS_TO_TICKS(100));
-        print_waiting();
-    }
-    for (int i = 0; i < 15; ++i) {
-        vTaskDelay(pdMS_TO_TICKS(100));
-        print_waiting();
-    }
-    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_iris_mark_healthy());
-    ESP_LOGI(TAG, "running, network %s: healthy; internal RAM free %u (least %u)", rb_net_up() ? "up" : "down",
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    // The install is accepted (esp_iris_mark_healthy: the installer hears it over ESP-Iris's TCP transport) once the
+    // game is drawing and the network is up: 1.5 s after it is first found up, 21.5 s from here at most, or at once if
+    // the player leaves for Vibe Mode before that (a restart first would roll the install back). Nothing waits for the
+    // network: the game's writes and lines are taken as they come, the network looked at each tenth of a second till
+    // the install is accepted (by the tick count: main has no esp_timer). A write made before then stays if the install
+    // is rolled back after all (the board holds one game: Vibe Mode then starts this build again, or one installed over
+    // it; another build's save is copied aside first, room allowing).
+    const TickType_t start = xTaskGetTickCount();
+    TickType_t up_at = start;  // (when the network was first found up)
+    bool up = rb_net_up(), healthy = false, left = false;  // (left: the restart into Vibe Mode scheduled)
     for (;;) {  // app_main's internal stack: everything that writes flash
         uint32_t asks = 0;
-        xTaskNotifyWait(0, UINT32_MAX, &asks, portMAX_DELAY);
+        xTaskNotifyWait(0, UINT32_MAX, &asks, healthy ? portMAX_DELAY : pdMS_TO_TICKS(100));
         if (asks & ASK_PRINT) {  // (first: what the game said before it asked for a write goes out before the write's)
             print_waiting();
+        }
+        if (!healthy) {
+            const TickType_t now = xTaskGetTickCount();
+            if (!up && rb_net_up()) {
+                up = true, up_at = now;
+            }
+            healthy = (asks & ASK_BACK) || (up && now - up_at >= pdMS_TO_TICKS(1500)) || now - start >= pdMS_TO_TICKS(21500);
+            if (healthy) {
+                ESP_ERROR_CHECK_WITHOUT_ABORT(esp_iris_mark_healthy());
+                ESP_LOGI(TAG, "running, network %s: healthy%s; internal RAM free %u (least %u)", rb_net_up() ? "up" : "down",
+                         (asks & ASK_BACK) ? " (leaving for Vibe Mode)" : "", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                         (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+            }
+        }
+        // (leaving for Vibe Mode: what waits, a write that didn't go through, gets one more try first, in the usual
+        // order, as with a save; the trail board as the game last gave it too, which NVS skips when it is there)
+        if (asks & ASK_BACK) {
+            asks |= ASK_SAVE | ASK_BOARD;
         }
         // (what each write came to goes back to the game; a save set aside, or the last expedition kept, before one is
         // written in its place: a copy of another build's or a last expedition not kept yet, before each save, the
@@ -1004,9 +1020,15 @@ void app_main(void)
         if (asks & ASK_BOARD) {
             rb_play_written(RB_WRITE_BOARD, write_board());
         }
-        if (asks & ASK_BACK) {
+        // (once: called again as the restart goes ahead, its schedule fails, and its failure turns the boot back to
+        // this build; one that didn't go through is tried again with the button's next two taps)
+        if ((asks & ASK_BACK) && !left) {
             ESP_LOGI(TAG, "back: to Vibe Mode");
-            iris_ota_support_enter_recovery();
+            const esp_err_t back = iris_ota_support_enter_recovery();
+            left = back == ESP_OK;
+            if (!left) {
+                ESP_LOGW(TAG, "back: Vibe Mode wasn't entered (%s): the game goes on", esp_err_to_name(back));
+            }
         }
         if (asks & ASK_RELOAD) {  // (test mode's end: after the writes asked for before it began)
             reload();
