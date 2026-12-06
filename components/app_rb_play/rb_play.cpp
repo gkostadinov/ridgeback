@@ -69,7 +69,9 @@ constexpr int TOG_H = 34;
 // under the drivers: the driving one's last expedition (kept as they ended it for a new one), a line and Bring back
 constexpr int BACK_LINE_Y = TC_ROW0 + RB_DRIVERS * (TC_DRV_H + 6) + 6, BACK_X = TC_X + 30, BACK_Y = BACK_LINE_Y + 20, BACK_W = TC_W - 60, BACK_H = 30;
 constexpr int64_t CONFIRM_US = 5000000;  // Bring back: a second tap within this (as the game's dear rows)
-constexpr int64_t ASIDE_WAIT_US = 10000000;  // a save copied aside: app_main's answer within this, else Play tries again
+// a save copied aside: app_main's answer within this, else Play tries again (its writes begin only once the install is
+// accepted, up to ~22 s after start: a copy asked for sooner waits that long)
+constexpr int64_t ASIDE_WAIT_US = 30000000;
 constexpr int VOL_X = 124, VOL_H = 34, VOL_TITLE_Y = TC_ROW0 + 5 * TC_ROW_H + 18, VOL_PAUSE_Y = 352;  // the volume row: its name, -, ten steps, +
 constexpr int TOP_BAND = 130;          // with two thumbs: above, a drag looks and a tap is the action
 constexpr float LOOK_REACH = 150;      // px of drag to look right round
@@ -1620,7 +1622,7 @@ void take_writes(int64_t now)
             if (!S.aside_fail[d]) {
                 S.unread[d] = RB_SAVE_NONE, S.store_len[d] = 0;
                 learn(d);
-                if (S.mode == Mode::Title && d == S.prefs.driver && !S.busy) {
+                if (S.mode == Mode::Title && d == S.prefs.driver && !S.busy && S.title_card == TC_NONE) {  // (a card up meanwhile: Play is theirs to press)
                     S.busy = BUSY_PLAY;
                 }
             }
@@ -2297,6 +2299,7 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
         if (S.last_len[d] > 0) {
             memcpy(S.last[d], config->last[d], size_t(S.last_len[d]));
         }
+        S.cfg.save[d] = S.cfg.last[d] = nullptr;  // (app_main frees what it read once these copies are made)
         learn(d);
     }
     nvs_handle_t h;  // the panel's corner radius and brightness, as Glimdock keeps them

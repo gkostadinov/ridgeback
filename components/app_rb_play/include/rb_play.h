@@ -61,6 +61,7 @@ typedef struct {
     void (*want_last)(int driver, const uint8_t *data, int len);  // keep this as the driver's last expedition (NULL: none)
 } rb_play_config_t;
 
+// The game's task begun. The saves and last expeditions given are copied: they may be freed once it returns.
 esp_err_t rb_play_start(const rb_play_config_t *config);
 // After each of app_main's writes: what it came to (ESP_OK, or why not; ESP_ERR_NVS_NOT_ENOUGH_SPACE: the storage is
 // full). A save or the board not written is said on the pause card until one goes through.
