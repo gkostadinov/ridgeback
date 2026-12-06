@@ -170,6 +170,9 @@ void Ridgeback::action()
     if (photo()) {  // an animal in the middle of the view: its photo
         return;
     }
+    if (postcard()) {  // a place found, at its moment, in the middle of the view: its postcard
+        return;
+    }
     if (stuck_t_ > 1.5f && boards_ > 0 && boards_t_ <= 0) {  // stuck: the traction boards under the wheels
         --boards_;
         boards_t_ = 8;
@@ -754,6 +757,9 @@ void Ridgeback::open_menu(MenuKind k)
                 deco(r, ICON_PAW);
             }
         }
+        snprintf(note, sizeof(note), "%d", postcards_);
+        row(5, true, note, "Postcards");
+        deco(5, ICON_CAMERA, "Each place found, at its moment");
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;
     }
@@ -826,6 +832,9 @@ void Ridgeback::open_menu(MenuKind k)
         } else {
             snprintf(menu_.body, sizeof(menu_.body), "%s\n+%d Marks  ·  %d of %d in the logbook", site_lore(site.name), found_pay_, have, all);
         }
+        row(0, false, "", "Its postcard: %s", moment_name(found_site_));  // (the place again at its moment, for the album)
+        deco(0, ICON_CAMERA, moment_now(found_site_) ? "Now: stop facing it and tap" : "Come back then, stop facing it, tap");
+        menu_.plain[0] = true;
         snprintf(menu_.close, sizeof(menu_.close), "Drive on");
         break;
     }
@@ -1202,6 +1211,43 @@ void Ridgeback::open_menu(MenuKind k)
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;
     }
+    case M_POSTCARDS: {  // this land's places found, five a page: each one's moment, its postcard taken or not
+        int found[MAX_SITES], n = 0, all = 0, taken = 0;
+        for (int i = 0; i < world_.site_count(); ++i) {
+            if (world_.site(i).kind != CAMP) {
+                ++all, taken += int(cards_ >> i & 1);
+                if (found_ >> i & 1) {
+                    found[n++] = i;
+                }
+            }
+        }
+        const int pages = std::max(1, (n + 4) / 5), page = cards_page_ % pages;
+        snprintf(menu_.title, sizeof(menu_.title), "Postcards \xC2\xB7 %d of %d", taken, all);
+        menu_.title_icon = ICON_CAMERA;
+        snprintf(menu_.body, sizeof(menu_.body), "A place found, again at its moment: dusk at an arch, rain over the falls. Stop facing it then and tap. %d in all lands.",
+                 postcards_);
+        for (int r = 0; r < 5 && page * 5 + r < n; ++r) {
+            const int i = found[page * 5 + r];
+            char sub[48];
+            snprintf(sub, sizeof(sub), "%s", moment_name(i));
+            sub[0] = char(toupper(sub[0]));
+            row(r, false, cards_ >> i & 1 ? "taken" : "", "%s", site_name(world_.site(i).name));
+            deco(r, ICON_CAMERA, sub);
+            menu_.plain[r] = true;
+        }
+        if (n == 0) {
+            row(0, false, "", "No place found yet");
+            deco(0, ICON_PIN, "Each one found has a postcard");
+            menu_.plain[0] = true;
+        }
+        if (pages > 1) {
+            snprintf(note, sizeof(note), "%d of %d", page + 1, pages);
+            row(5, true, note, "%s", page + 1 < pages ? "Next page" : "First page");
+            deco(5, page + 1 < pages ? ICON_NEXT : ICON_BACK);
+        }
+        snprintf(menu_.close, sizeof(menu_.close), "Back");
+        break;
+    }
     default:
         break;
     }
@@ -1222,6 +1268,7 @@ void Ridgeback::choose(int c)
                   : k == M_CONFIRM || k == M_LOGR || k == M_RECORDS   ? M_LOG
                   : k == M_ALBUM || k == M_FEATS || k == M_PASSPORT    ? M_RECORDS
                   : k == M_TIMES                                       ? M_END
+                  : k == M_POSTCARDS                                   ? M_ALBUM
                   : k == M_TOW                                         ? M_FIELD
                   : M_NONE);
         return;
@@ -1418,7 +1465,14 @@ void Ridgeback::choose(int c)
             snprintf(where, sizeof(where), "%s%s%s", region_name(HOME[k][0]), HOME[k][1] >= 0 ? " and " : "", HOME[k][1] >= 0 ? region_name(HOME[k][1]) : "");
             toast("%s lives in %s%s", album_seen_ >> k & 1 ? SPECIES_SHORT[k] : "Something not yet seen", where, WHEN[k]);
         }
-        open_menu(M_ALBUM);
+        if (c == 5) {
+            cards_page_ = 0;
+        }
+        open_menu(c == 5 ? M_POSTCARDS : M_ALBUM);
+        return;
+    case M_POSTCARDS:
+        cards_page_ += c == 5;
+        open_menu(M_POSTCARDS);
         return;
     case M_HUB:
         truck_peek_ = -1;

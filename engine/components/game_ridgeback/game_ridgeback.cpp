@@ -64,6 +64,7 @@ void Ridgeback::start(bool demo, bool keep_land)
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
     album_seen_ = album_photos_ = 0;  // (nor an animal in the album)
     stamps_n_ = stamped_ = golds_ = 0, end_land_ = 0;  // (nor a land in the passport; this one's counts from its start)
+    cards_ = card_told_ = 0, postcards_ = 0;  // (nor a postcard)
     days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
     if (!demo) {  // a driver's run: the new driver's tips and the one-time words afresh (the last driver's are not theirs)
@@ -639,6 +640,10 @@ void Ridgeback::save_records(Writer &w) const
             rec.put(s.gold);
         }
     });
+    put_record(w, TAG_POSTCARDS, [&](Writer & rec) {
+        rec.put(cards_);
+        rec.put(uint16_t(std::min(postcards_, 65535)));
+    });
     w.put(uint8_t(TAG_END));
 }
 
@@ -726,6 +731,18 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
         }
         break;
     }
+    case TAG_POSTCARDS: {
+        uint64_t places = 0;  // (only places found here)
+        for (int i = 0; i < world_.site_count(); ++i) {
+            places |= world_.site(i).kind != CAMP ? uint64_t(1) << i : 0;
+        }
+        const uint64_t cards = r.get<uint64_t>();
+        const uint16_t all = r.get<uint16_t>();
+        if (r.ok) {
+            cards_ = cards & places & found_, postcards_ = std::max<int>(all, popcount(uint32_t(cards_)) + popcount(uint32_t(cards_ >> 32)));
+        }
+        break;
+    }
     default:  // (a later build's: not this one's to read)
         break;
     }
@@ -754,6 +771,7 @@ void Ridgeback::reset_records()
     // (none: the land counted from the expedition's start, its ending to come; no stamp kept)
     end_land_ = world_.seed(), end_days0_ = 0, end_m0_ = 0, end_tows0_ = 0, end_state_ = 0;
     stamps_n_ = stamped_ = golds_ = 0;
+    cards_ = card_told_ = 0, postcards_ = 0;
 }
 
 void Ridgeback::step(float dt, const Input &input_in)
@@ -806,6 +824,7 @@ void Ridgeback::step(float dt, const Input &input_in)
         const float mx = float(input.tap_x - MINI_CX), my = float(input.tap_y - MINI_CY);
         if (vista_cam_ > 0.4f && !map_open_ && !menu_.open && (tapped || input.action)) {
             view_off_ = true, summit_view_ = 0;  // the view: a tap ends it (the HUD comes back)
+            postcard();                          // (a place at its moment in it: its postcard taken too)
         } else if (map_open_ && tapped && map_tap(input.tap_x, input.tap_y)) {
             // a place on the map: its name said, the map stays
         } else if (map_open_ && (input.action || tapped)) {
@@ -1550,6 +1569,47 @@ bool Ridgeback::debug(int op, int arg)
         summits_ = uint16_t((1 << world_.landform_count()) - 1), crates_ = uint16_t((1 << World::CRATES) - 1);
         species_ = photos_ = uint16_t((1 << NSPECIES) - 1);
         return true;
+    }
+    if (op == 67 && arg % 64 < world_.site_count() && world_.site(arg % 64).kind != CAMP) {  // place arg % 64 found (its pass
+        // open), the truck stopped 30 m off facing it, at its moment (its time or weather; arg + 64: noon, the sky clear)
+        const int s = arg % 64;
+        const Site &site = world_.site(s);
+        opened_ = std::max<int>(opened_, site.region + 1), world_.open_regions = std::max<int>(world_.open_regions, site.region + 1);
+        found_ |= uint64_t(1) << s;
+        weather_ = weather_goal_ = Weather{}, weather_wait_ = 240, storm_t_ = -1, world_.fresh = 0;
+        static constexpr float AT[3] = {0.27f, 0.73f, 0.f};  // (dawn, dusk, midnight)
+        const Moment m = moment(s);
+        tod_ = arg >= 64 ? 0.5f : m <= MO_NIGHT ? AT[m] : 0.5f;
+        if (arg < 64 && m == MO_FRESH) {
+            world_.fresh = 1;
+        } else if (arg < 64 && m == MO_WEATHER) {
+            Weather &w = weather_goal_;
+            (site.region == SNOW ? w.snow : site.region == DESERT ? w.dust : w.rain) = 1, w.cloud = 1;
+            desert_shower_ = false;
+            weather_ = w;
+        }
+        for (int k = 0; k < 64; ++k) {  // (round it, 30 m off: a spot it stands on, dry and clear of trees)
+            const float a = float(k) * 0.618f * TAU, x = site.p.x + sinf(a) * 30, z = site.p.z + cosf(a) * 30;
+            const Tree *tr = world_.tree(int(floorf(x / (CELL * 3))), int(floorf(z / (CELL * 3))));
+            float level;
+            if (region_at(z) >= world_.open_regions || fabsf(x) > HALF_W - 30 || world_.water(x, z, &level) || world_.terrain(x, z).n.y < 0.93f ||
+                    (tr && sq(tr->base.x - x) + sq(tr->base.z - z) < 25)) {
+                continue;
+            }
+            menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
+            truck_.place({x, world_.ground(x, z) + 1.2f, z}, atan2f(site.p.x - x, site.p.z - z));
+            for (int i = 0; i < 60; ++i) {
+                truck_.ctl = VehicleControls{};
+                truck_.ctl.brake = 1;
+                truck_.step(STEP, world_);
+            }
+            truck_.v = truck_.w = V3{0, 0, 0};
+            eye_set_ = false, vista_cam_ = 0, rest_t_ = 0, summit_view_ = 0, view_off_ = false;
+            region_ = last_region_ = region_at(z);
+            card_told_ = 0, card_wait_ = 0;
+            return true;
+        }
+        return false;
     }
     if (op != 1 || world_.landform_count() == 0) {
         return false;

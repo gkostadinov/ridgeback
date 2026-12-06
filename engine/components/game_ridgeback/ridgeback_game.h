@@ -173,8 +173,8 @@ struct Job {
     int pay = 0, rep = 0;
     float par = 0, time = 0, value = 1;  // trial: par and the clock; deliver: what the cargo is still worth
 };
-// (M_END on: the land's end, its card and its best times; the passport)
-enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM, M_DONE, M_TOW, M_RECORDS, M_FEATS, M_PAINT3, M_CALL, M_END, M_TIMES, M_PASSPORT };
+// (M_END on: the land's end, its card and its best times; the passport; the postcards)
+enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM, M_DONE, M_TOW, M_RECORDS, M_FEATS, M_PAINT3, M_CALL, M_END, M_TIMES, M_PASSPORT, M_POSTCARDS };
 
 inline float sq(float x)
 {
@@ -279,6 +279,7 @@ enum SaveTag : uint8_t {
     TAG_ALBUM = 110,  // the album: every kind seen and photographed, this land's the same (u16 each: the fields hold the first seven)
     TAG_LAND_END = 111,  // the land's end: its seed, the days, metres and tows as it began, how far its ending has come
     TAG_PASSPORT = 112,  // the passport: the lands stamped and gold (u16 each), the stamps kept (a count, then each)
+    TAG_POSTCARDS = 113,  // the postcards: this land's by place (u64), all taken (u16)
 };
 template <class F>
 void put_record(Writer &w, SaveTag tag, F fill)  // a record: its tag, its length (filled in after) and what fill(w) writes
@@ -913,6 +914,19 @@ private:
     bool land_crossed() const;
     void expedition_end(float dt);
     void land_label(char *out, int n, const Stamp &s) const;
+    // postcards: a place found, taken again at its moment (the time of day or the weather its kind has: dusk at an arch,
+    // the rain over the falls, fresh snow on a cairn), this land's by place, and the places told of this visit; all
+    // taken (kept from land to land); the page shown; when next to look
+    enum Moment : uint8_t { MO_DAWN, MO_DUSK, MO_NIGHT, MO_WEATHER, MO_FRESH };
+    uint64_t cards_ = 0, card_told_ = 0;
+    int postcards_ = 0, cards_page_ = 0;
+    float card_wait_ = 0;
+    Moment moment(int s) const;
+    bool moment_now(int s) const;
+    const char *moment_name(int s) const;
+    int card_in_view(float far) const;  // a place found, its postcard not taken, in the middle of the view and at its moment
+    bool postcard();
+    void postcards(float dt);
 
     void challenges(float dt);
     uint32_t daily_key() const  // today: the date's day, else the game's (marked apart, so the date coming in starts afresh)

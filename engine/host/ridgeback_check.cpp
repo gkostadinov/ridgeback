@@ -3506,6 +3506,145 @@ void expedition_complete()
           "the land's end: Frost Pass's summit, its card once, its stamp in the passport (gold when all is found), kept; the next land in two taps");
 }
 
+// Postcards: every place found in the first land, the truck stopped 30 m off facing it at its moment (each kind's: dusk,
+// dawn, night, the region's weather, fresh snow), is said ("stop facing it and tap") and a tap takes its postcard, once;
+// at noon in clear weather none (the tap is the usual tap). The album's row counts them, the postcards card (its words
+// whole) has each found place's moment and the taken ones; saved and loaded, kept; a new land's places none taken yet,
+// the album's count kept; a save without the record (an older build's): none.
+void postcards_taken()
+{
+    using namespace games::rb;
+    Scene s;
+    const bool loaded = s.load();
+    Input tap;
+    tap.action = true;
+    auto closed = [](games::Game & g) {
+        Input out;
+        out.choice = -2;
+        for (int k = 0; k < 8 && g.menu()->open; ++k) {
+            g.step(DT, out);
+        }
+        g.take_events();
+    };
+    auto album = [&](games::Game & g, games::Menu * cards) {  // (the album's postcards row; its card's first page)
+        g.debug(7, M_ALBUM);
+        const int n = atoi(g.menu()->note[5]);
+        Input pick;
+        pick.choice = 5;
+        g.step(DT, pick);
+        *cards = *g.menu();
+        closed(g);
+        return n;
+    };
+    // (the messages said in the next steps, in turn, as the HUD shows them: whether one has these words; it, if so)
+    auto told = [](games::Game & g, const char *words, int steps, char *out = nullptr) {
+        Hud h;
+        g.hud(&h);
+        uint32_t seq = h.toast_seq;
+        for (int t = 0; t < steps; ++t) {
+            g.step(DT, {});
+            g.take_events();
+            g.hud(&h);
+            if (h.toast_seq != seq) {
+                seq = h.toast_seq;
+                if (strstr(h.toast, words)) {
+                    if (out) {
+                        snprintf(out, sizeof(Hud{}.toast), "%s", h.toast);
+                    }
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    auto count = [&](games::Game & g) {  // (the postcards taken in all, as the album says)
+        games::Menu m;
+        return album(g, &m);
+    };
+    // (taps, a second apart, till its postcard is said: the first may only end a view out over a drop, the camera turned
+    // from the place; the card a tap opens shut)
+    auto tapped = [&](char *got) {
+        for (int k = 0; k < 3; ++k) {
+            s.step(tap);
+            closed(*s.g);
+            if (told(*s.g, "A postcard: ", k < 2 ? 30 : 600, got)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    static const char *const MOMENTS[] = {"at dawn", "at dusk", "by night", "in the rain", "in the blowing dust", "in falling snow", "in fresh snow"};
+    int places = 0, taken = 0, hinted = 0, again = -1, noon = -1, seen = 0, fits = 1;
+    for (int i = 0; i < 48; ++i) {
+        if (!s.g->debug(67, i)) {
+            continue;
+        }
+        if (noon < 0) {  // (the first at noon first, the sky clear: nothing said, no postcard, the tap the usual tap)
+            s.g->debug(67, i + 64);
+            noon = told(*s.g, "for a postcard", 90);
+            tapped(nullptr);
+            noon += count(*s.g);
+            s.g->debug(67, i);
+        }
+        ++places;
+        char hint[sizeof(Hud{}.toast)] = "", got[sizeof(Hud{}.toast)] = "";
+        hinted += told(*s.g, "stop facing it and tap for a postcard", 600, hint);  // (said as it stands there)
+        if (!tapped(got)) {
+            continue;
+        }
+        ++taken;
+        for (int k = 0; k < 7; ++k) {
+            seen |= (strstr(got, MOMENTS[k]) != nullptr) << k;
+        }
+#ifdef APP_FONT
+        fits = fits && note_fits(got) && note_fits(hint);
+#endif
+        if (again < 0) {  // (the same place again at its moment: once a land)
+            const int had = count(*s.g);
+            s.g->debug(67, i);
+            tapped(nullptr);
+            again = count(*s.g) - had;
+        }
+    }
+    games::Menu cards;
+    const int counted = album(*s.g, &cards);
+    bool whole = true;
+#ifdef APP_FONT
+    whole = !card_cut(cards);
+#endif
+    static uint8_t b[2048];
+    const int n = s.save(b);
+    auto back = games::make_ridgeback();
+    back->reset(2, false);
+    const bool reloaded = back->load(b, n);
+    games::Menu cards_back;
+    const int kept = album(*back, &cards_back);
+    back->debug(7, M_CONFIRM);  // (a new land: two taps)
+    Input pick;
+    pick.choice = 0;
+    back->step(DT, pick);
+    back->step(DT, pick);
+    back->take_events();
+    games::Menu cards_next;
+    const int next = album(*back, &cards_next);
+    const int n2 = strip_record(b, n, TAG_POSTCARDS);
+    auto old = games::make_ridgeback();
+    old->reset(2, false);
+    const bool old_loaded = old->load(b, n2);
+    games::Menu cards_old;
+    const int older = album(*old, &cards_old);
+    printf("    %d places, %d said at their moment, %d postcards (", places, hinted, taken);
+    for (int k = 0; k < 7; ++k) {
+        printf("%s%s", seen >> k & 1 ? MOMENTS[k] : "-", k < 6 ? ", " : ")");
+    }
+    printf("; again %d, at noon %d; the album %d, \"%s\" (%s, %s), whole %d; loaded %d \"%s\"; a new land %d \"%s\"; without the record %d\n", again, noon, counted,
+           cards.title, cards.row[0], cards.sub[0], whole, kept, cards_back.title, next, cards_next.title, older);
+    check(loaded && places > 20 && taken == places && hinted == places && seen == 127 && again == 0 && noon == 0 && counted == places && whole && fits &&
+          reloaded && kept == places && strstr(cards_back.title, "Postcards") && next == places && strstr(cards_next.title, "\xC2\xB7 0 of") && old_loaded &&
+          older == 0,
+          "postcards: each place found at its moment (dusk, dawn, night, its weather, fresh snow), once a land, in the album; kept, a new land's afresh");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3568,6 +3707,7 @@ int main()
     rare_animals();
     album_kept();
     expedition_complete();
+    postcards_taken();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

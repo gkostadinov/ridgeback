@@ -1338,6 +1338,7 @@ void Ridgeback::progress(float dt)
     meteorites(dt);
     wildlife(dt);
     expedition_end(dt);
+    postcards(dt);
     check_feats(dt);
     daily_tell(dt);
     radio_call(dt);
@@ -1801,11 +1802,12 @@ bool Ridgeback::land_crossed() const  // (a land with no summit on Frost Pass: i
 // everything in the land is found. Its counts from where the land began (a land made new: from here).
 void Ridgeback::expedition_end(float dt)
 {
+    if (end_land_ != world_.seed()) {  // (a land begun: its postcards none yet)
+        end_land_ = world_.seed(), end_days0_ = days_, end_m0_ = distance_, end_tows0_ = tows_, end_state_ = 0;
+        cards_ = card_told_ = 0;
+    }
     if (demo_ || bot_) {
         return;
-    }
-    if (end_land_ != world_.seed()) {
-        end_land_ = world_.seed(), end_days0_ = days_, end_m0_ = distance_, end_tows0_ = tows_, end_state_ = 0;
     }
     if ((end_wait_ -= dt) > 0) {
         return;
@@ -1855,6 +1857,127 @@ void Ridgeback::land_label(char *out, int n, const Stamp &s) const
         snprintf(out, size_t(n), "%s", s.seed == FIRST_LAND ? "The first land" : "A land from scratch");
     } else {
         snprintf(out, size_t(n), "Land %d%s%s%s", s.lands + 1, t ? ", " : "", t ? t->name : "", s.seed != family_land(s.lands) ? ", your own" : "");
+    }
+}
+
+// ---- postcards -----------------------------------------------------------------------------------
+
+// A place's moment, by its kind (and where it is): dusk at an arch, a cabin and an overlook; dawn at a giant tree and a
+// cairn (on the snow: fresh snow on it); night at a fire lookout and a hot spring; the weather at a wreck and the falls
+// (the woods' rain or a storm, the mesas' dust, the snow's snowfall).
+Ridgeback::Moment Ridgeback::moment(int s) const
+{
+    const Site &site = world_.site(s);
+    switch (site.kind) {
+    case CAIRN:
+        return site.region == SNOW ? MO_FRESH : MO_DAWN;
+    case GIANT:
+        return MO_DAWN;
+    case TOWER:
+    case SPRING:
+        return MO_NIGHT;
+    case WRECK:
+    case FALLS:
+        return MO_WEATHER;
+    default:  // (an arch, a cabin, an overlook)
+        return MO_DUSK;
+    }
+}
+
+bool Ridgeback::moment_now(int s) const
+{
+    const float sun = sun_elevation();
+    const int region = world_.site(s).region;
+    switch (moment(s)) {
+    case MO_DAWN:
+        return tod_ < 0.5f && sun > -0.25f && sun < 0.4f;
+    case MO_DUSK:
+        return tod_ > 0.5f && sun > -0.25f && sun < 0.4f;
+    case MO_NIGHT:
+        return dusk() > 0.85f;
+    case MO_WEATHER:
+        return storm_t_ >= 0 || (region == SNOW ? weather_.snow > 0.3f : region == DESERT ? weather_.dust > 0.4f || weather_.rain > 0.3f : weather_.rain > 0.3f);
+    default:
+        return world_.fresh > 0.3f;
+    }
+}
+
+const char *Ridgeback::moment_name(int s) const
+{
+    const int region = world_.site(s).region;
+    switch (moment(s)) {
+    case MO_DAWN:
+        return "at dawn";
+    case MO_DUSK:
+        return "at dusk";
+    case MO_NIGHT:
+        return "by night";
+    case MO_WEATHER:
+        return region == SNOW ? "in falling snow" : region == DESERT ? "in the blowing dust" : "in the rain";
+    default:
+        return "in fresh snow";
+    }
+}
+
+int Ridgeback::card_in_view(float far) const
+{
+    const V3 fwd = norm(V3{cam_.fwd.x, 0, cam_.fwd.z} + V3{1e-4f, 0, 0});
+    int best = -1;
+    float bd = far;
+    for (int s = 0; s < world_.site_count(); ++s) {
+        const Site &site = world_.site(s);
+        const V3 to{site.p.x - cam_.pos.x, 0, site.p.z - cam_.pos.z};
+        const float d = flat_dist(site.p, truck_.p);
+        if (site.kind == CAMP || !(found_ >> s & 1) || (cards_ >> s & 1) || d >= bd || dot(norm(to + V3{1e-4f, 0, 0}), fwd) < 0.9f || !moment_now(s)) {
+            continue;
+        }
+        bd = d, best = s;
+    }
+    return best;
+}
+
+// The action's postcard: a place found, in the middle of the view within 70 m, at its moment, stopped (once a land).
+bool Ridgeback::postcard()
+{
+    const int s = demo_ || fabsf(truck_.speed()) > 4 ? -1 : card_in_view(70);
+    if (s < 0) {
+        return false;
+    }
+    const Site &site = world_.site(s);
+    cards_ |= uint64_t(1) << s;
+    postcards_ = std::min(postcards_ + 1, 65535);
+    int all = 0;
+    for (int i = 0; i < world_.site_count(); ++i) {
+        all += world_.site(i).kind != CAMP;
+    }
+    const int pay = int(80 * REGION_PAY[site.region]);
+    earn(pay);
+    rep_ += 2;
+    toast("A postcard: %s %s! +%d Marks (%d of %d here)", site_name(site.name), moment_name(s), pay, popcount(uint32_t(cards_)) + popcount(uint32_t(cards_ >> 32)),
+          all);
+    events_ |= EV_PICKUP | EV_SAVE;
+    return true;
+}
+
+// Stopped by a place found at its moment, its postcard not taken: said, once a visit (till the truck is 120 m off it),
+// one place a second.
+void Ridgeback::postcards(float dt)
+{
+    if (demo_ || bot_ || (card_wait_ -= dt) > 0) {
+        return;
+    }
+    card_wait_ = 1;
+    bool still = !menu_.open && fabsf(truck_.speed()) <= 2 && ch_ < 0;
+    for (int s = 0; s < world_.site_count(); ++s) {
+        const Site &site = world_.site(s);
+        const uint64_t bit = uint64_t(1) << s;
+        const float d = flat_dist(site.p, truck_.p);
+        if (d > 120) {
+            card_told_ &= ~bit;
+        } else if (still && d < 70 && site.kind != CAMP && !(card_told_ & bit) && (found_ & bit) && !(cards_ & bit) && moment_now(s)) {
+            card_told_ |= bit, still = false;
+            toast("%s %s: stop facing it and tap for a postcard", site_name(site.name), moment_name(s));
+        }
     }
 }
 
