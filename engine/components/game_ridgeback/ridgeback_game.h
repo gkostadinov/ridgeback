@@ -874,7 +874,7 @@ private:
     void forecast(char *out, int n) const;  // the camps' weather report: the storm now, the next one's when, or fair
 
     void weather_step(float dt);
-    bool fell_trunk(uint32_t salt);  // a gale's trunk down across a woodland trail near the truck (false: none near)
+    bool fell_trunk(uint32_t salt);  // a gale's trunk down across a woodland trail near the truck (false: none near, or one hooked)
     void fallen_step(float dt);      // a fallen trunk on the winch, swung round; gone the morning after
     V3 fallen_hook() const           // where a fallen trunk takes the winch's chain: toward its crown, up its side
     {

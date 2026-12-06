@@ -238,9 +238,12 @@ void Ridgeback::weather_step(float dt)
 // middle one side, the crown 5.6 m off the other (both off any trail), on ground even along it (within 0.35 m of
 // straight, under 18 degrees end to end), clear of trees, rocks, markers, places, crossings, breaks, ledges and water.
 // The pieces tried in an order the salt deals, the first fit one taken (each as likely; a few tried, not all: a one-off
-// search, kept short).
+// search, kept short). None while the last one is on the winch.
 bool Ridgeback::fell_trunk(uint32_t salt)
 {
+    if (fallen_.hooked) {
+        return false;  // (it stays where the chain holds it)
+    }
     constexpr float ROOT = 4.2f, CROWN = 5.6f, LEN = ROOT + CROWN;
     const V3 *pts = world_.trail_points();
     const int dice = int(salt & 0xFFFF);
