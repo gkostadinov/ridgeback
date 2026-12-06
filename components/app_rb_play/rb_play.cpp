@@ -1336,9 +1336,6 @@ void start_title()
 
 void start_play(bool fresh)
 {
-    if (S.prefs.sound) {
-        rb_audio_effect(fresh ? RB_SOUND_CRANK : RB_SOUND_START);  // (a fresh start: the starter, then the engine catches)
-    }
     if (fresh) {
         const uint32_t seed = uint32_t(esp_timer_get_time()) ^ 0x5A5A1234u;
         const int d = S.prefs.driver;
@@ -1351,6 +1348,11 @@ void start_play(bool fresh)
         S.board_seq = games::ridgeback_board_set(*S.game, S.board, S.board_len, d, DRIVER_NAMES);  // (whose runs: theirs)
         S.title_card = TC_NONE;
         S.game->take_events();
+    }
+    // (a fresh start: the starter once the land is made, the engine catching as the countdown starts; seconds earlier,
+    // while it was made, the catch would come with no engine to hear)
+    if (S.prefs.sound) {
+        rb_audio_effect(fresh ? RB_SOUND_CRANK : RB_SOUND_START);
     }
     S.mode = Mode::Ready;
     S.ready_left = COUNTDOWN;
