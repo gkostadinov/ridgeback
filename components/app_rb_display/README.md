@@ -15,7 +15,9 @@ the sender task (`rb_send`, priority 8, core 0).
   -> 16 panel rows), with odd panel rows dimmed to 26/32 (scanlines). There is
   no 480 x 480 buffer.
 - **Screenshots:** registers the ESP-Iris screen backend; a capture is the frame
-  last sent, doubled, built in PSRAM only while it is read.
+  last presented (finished, never the one being drawn into; present waits for a
+  capture being copied before handing that frame back), doubled, built in PSRAM
+  only while it is read.
 - **Stats:** `rb_display_take_stats()` (frames sent, send and wait times, the
   panel's refresh period).
 - **Dependencies:** esp-mosaico-bsp, esp_lcd, esp_driver_gpio, esp_timer, esp_iris.

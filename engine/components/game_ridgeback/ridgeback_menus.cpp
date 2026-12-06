@@ -1172,20 +1172,32 @@ void Ridgeback::open_menu(MenuKind k)
     }
     case M_END: {  // the land crossed: its days, km, tows and trails (their best times a tap on), its stamp, the next land
         const bool gold = end_state_ & END_GOLD;
-        const int days = int(days_ - std::min(end_days0_, days_)), tows = std::max(0, tows_ - end_tows0_), trails = popcount(ch_done_);
+        Stamp st = land_so_far();  // (as its stamp has them, the passport's: not the land's since, driven on)
+        for (int i = 0; i < stamps_n_; ++i) {
+            if (stamps_[i].seed == world_.seed() && stamps_[i].lands == std::min(lands_, 255)) {
+                st = stamps_[i];
+                break;
+            }
+        }
+        const int days = st.days, tows = st.tows, trails = st.trails;
         snprintf(menu_.title, sizeof(menu_.title), "Expedition complete");
         menu_.title_icon = ICON_FLAG;
         snprintf(menu_.body, sizeof(menu_.body), "The land crossed, from %s to the top of %s. Its stamp is in your passport, with your records in the logbook.",
                  region_name(0), region_name(NREGIONS - 1));
-        snprintf(note, sizeof(note), "%.1f km", double(std::max(0.f, distance_ - end_m0_) / 1000));
+        snprintf(note, sizeof(note), "%.1f km", double(st.km10) / 10);
         row(0, false, note, "%d day%s on the road", days, days == 1 ? "" : "s");
         deco(0, ICON_TRUCK, "From the first camp to the top");
         snprintf(note, sizeof(note), "%d", tows);
         row(1, false, note, "Tows called");
         deco(1, ICON_HOOK, tows ? "Help came when it was needed" : "None: across on your own");
+        // (the stamp's count; the row itself the only way to the best times on every trail run by now, any since the
+        // top too)
+        const int run = popcount(ch_done_);
+        char sub[48];
+        snprintf(sub, sizeof(sub), "%d more since the top; your best times: tap", std::clamp(run - trails, 0, 99));
         snprintf(note, sizeof(note), "%d of %d", trails, world_.challenge_count());
-        row(2, trails > 0, note, "Trails run");
-        deco(2, ICON_FLAG, trails > 0 ? "Your best times on them: tap" : "None run in this land");
+        row(2, run > 0, note, "Trails run");
+        deco(2, ICON_FLAG, run > trails ? sub : run > 0 ? "Your best times on them: tap" : "None run in this land");
         snprintf(note, sizeof(note), "%d%% done", progress() / 10);
         row(3, false, gold ? "all found" : note, "%s", gold ? "A gold stamp" : "Stamped");
         deco(3, ICON_BOOK, gold ? "Everything in the land found" : "Everything found: it turns gold");
@@ -1194,7 +1206,6 @@ void Ridgeback::open_menu(MenuKind k)
             menu_.plain[r] = r != 2;
         }
         const Temper *fam = land_temper(next_land(false), lands_ + 1);
-        char sub[48];
         snprintf(sub, sizeof(sub), "%s%s%s", fam ? fam->name : "Rougher", fam ? " weather; " : "; ", lands_ + 1 < 200 ? "the family's next" : "your own");
         sub[0] = char(toupper(sub[0]));
         row(4, true, "", "On to the next land");

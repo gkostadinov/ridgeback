@@ -55,8 +55,10 @@ struct {
     portMUX_TYPE stats_lock = portMUX_INITIALIZER_UNLOCKED;
     uint32_t sent = 0;
     int64_t send_total = 0, send_worst = 0, wait_total = 0;
-    // the screenshot: the frame last sent, captured doubled on request
+    // the screenshot: the frame last presented (finished, never the one drawn into), captured doubled on request; held
+    // while it is copied, so present doesn't hand it back to the game meanwhile
     const uint16_t *shown = nullptr;
+    SemaphoreHandle_t shot = nullptr;
     uint16_t *capture = nullptr;
     bool capture_ready = false;
 } D;
@@ -232,7 +234,6 @@ void sender(void *)
         ++D.sent;
         D.send_total += took;
         D.send_worst = std::max(D.send_worst, took);
-        D.shown = D.src;
         taskEXIT_CRITICAL(&D.stats_lock);
         xSemaphoreGive(D.link);
         D.busy = false;
@@ -240,7 +241,10 @@ void sender(void *)
     }
 }
 
-// ---- the ESP-Iris screenshot: the frame last sent, doubled (480x480 RGB565) ----
+// ---- the ESP-Iris screenshot: the frame last presented, doubled (480x480 RGB565) ----
+// (Not the frame last sent: drawing straight into the PSRAM frames, with no room in internal RAM, the game draws into
+// the frame last sent until the one going out is sent, so a capture copied a picture half drawn: the next one's sky
+// over a view's top bar, the land over the truck and the truck not yet drawn, or only its wheels.)
 esp_err_t shot_begin(const esp_iris_media_desc_t *, esp_iris_media_desc_t *actual, uint32_t *total, void *)
 {
     if (!actual || !total) {
@@ -249,8 +253,12 @@ esp_err_t shot_begin(const esp_iris_media_desc_t *, esp_iris_media_desc_t *actua
     if (!D.capture) {
         D.capture = static_cast<uint16_t *>(heap_caps_malloc(size_t(PW) * PH * 2, MALLOC_CAP_SPIRAM));
     }
+    if (xSemaphoreTake(D.shot, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
     const uint16_t *f = D.shown;
     if (!D.capture || !f) {
+        xSemaphoreGive(D.shot);
         return ESP_ERR_NO_MEM;
     }
     const rb_overlay_t *o = rb_overlay_front();
@@ -261,6 +269,7 @@ esp_err_t shot_begin(const esp_iris_media_desc_t *, esp_iris_media_desc_t *actua
             d[x] = swap1(d[x]);  // (the panel's byte order back to native)
         }
     }
+    xSemaphoreGive(D.shot);
     D.capture_ready = true;
     *actual = {};
     actual->width = PW;
@@ -320,7 +329,8 @@ esp_err_t rb_display_start(void)
     D.chunk_done = xSemaphoreCreateCounting(4, 0);
     D.scan = xSemaphoreCreateBinary();
     D.link = xSemaphoreCreateMutex();
-    if (!D.frame[0] || !D.frame[1] || !D.dma[0] || !D.dma[1] || !D.job || !D.frame_done || !D.chunk_done || !D.scan || !D.link) {
+    D.shot = xSemaphoreCreateMutex();
+    if (!D.frame[0] || !D.frame[1] || !D.dma[0] || !D.dma[1] || !D.job || !D.frame_done || !D.chunk_done || !D.scan || !D.link || !D.shot) {
         ESP_LOGE(TAG, "out of memory for the frames or the DMA chunks");
         return ESP_ERR_NO_MEM;
     }
@@ -366,8 +376,10 @@ void rb_display_present(void)
     if (D.render) {  // drawn in internal RAM: into the PSRAM frame the sender is done with
         memcpy(D.frame[D.back], D.render, FRAME_BYTES);
     }
-    D.src = D.frame[D.back];
+    xSemaphoreTake(D.shot, portMAX_DELAY);  // (a screenshot being copied out of the frame drawn into next: done first)
+    D.src = D.shown = D.frame[D.back];
     D.back ^= 1;
+    xSemaphoreGive(D.shot);
     D.busy = true;
     xSemaphoreGive(D.job);
 }

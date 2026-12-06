@@ -990,6 +990,7 @@ private:
     int frost_top() const;  // Frost Pass's summit: its mark on the skyline (-1: none)
     bool land_crossed() const;
     void expedition_end(float dt);
+    Stamp land_so_far() const;  // the land's numbers since it began, as its stamp keeps them
     void land_label(char *out, int n, const Stamp &s) const;
     // postcards: a place found, taken again at its moment (the time of day or the weather its kind has: dusk at an arch,
     // the rain over the falls, fresh snow on a cairn), this land's by place, and the places told of this visit; all
