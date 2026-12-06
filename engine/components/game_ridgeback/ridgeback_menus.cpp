@@ -431,6 +431,10 @@ void Ridgeback::open_menu(MenuKind k)
         } else {
             snprintf(menu_.body, sizeof(menu_.body), "Pay grows with the distance and the region. The rack carries %d crate%s.", crates_max(),
                      crates_max() > 1 ? "s" : "");
+            if (standing() > 0) {  // (well known: fragile loads trusted to you more, and for more)
+                snprintf(menu_.body, sizeof(menu_.body), "Pay grows with the distance and the region. The rack carries %d crate%s. Known as you are, fragile loads pay +%d%%.",
+                         crates_max(), crates_max() > 1 ? "s" : "", fragile_pay());
+            }
         }
         for (int i = 0; i < 3; ++i) {
             char d[40], n[20];
@@ -508,8 +512,13 @@ void Ridgeback::open_menu(MenuKind k)
         const Site &near = world_.site(call_.to);
         snprintf(menu_.title, sizeof(menu_.title), "A call on the radio");
         menu_.title_icon = ICON_HOOK;
-        snprintf(menu_.body, sizeof(menu_.body), "A driver stuck in the %s near %s, %d m %s of you: pull them free, and they pay what a tow would cost.",
-                 SOFT[std::clamp<int>(near.region, 0, NREGIONS - 1)], site_name(near.name), call_dist_, WAY[call_way_ & 7]);
+        if (call_more_ > 0) {  // (well known: asked for by name, and paid more)
+            snprintf(menu_.body, sizeof(menu_.body), "A driver stuck in the %s near %s, %d m %s of you, asks for you by name: a tow's cost and %d%% more.",
+                     SOFT[std::clamp<int>(near.region, 0, NREGIONS - 1)], site_name(near.name), call_dist_, WAY[call_way_ & 7], call_more_);
+        } else {
+            snprintf(menu_.body, sizeof(menu_.body), "A driver stuck in the %s near %s, %d m %s of you: pull them free, and they pay what a tow would cost.",
+                     SOFT[std::clamp<int>(near.region, 0, NREGIONS - 1)], site_name(near.name), call_dist_, WAY[call_way_ & 7]);
+        }
         snprintf(note, sizeof(note), "+%d", call_.pay);
         row(0, true, note, "Go and help");
         deco(0, ICON_HOOK, "The compass leads there; winch them out");

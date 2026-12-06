@@ -241,7 +241,7 @@ int Ridgeback::daily_trail() const
 int Ridgeback::daily_pay(int t) const
 {
     const Challenge &c = world_.challenge(t);
-    return int(80 * float(std::min<int>(c.level, 3)) * REGION_PAY[c.region]) + 50;
+    return int((80 * float(std::min<int>(c.level, 3)) * REGION_PAY[c.region] + 50) * (1 + 0.5f * standing()));  // (well known: more)
 }
 
 void Ridgeback::daily_tell(float dt)
@@ -706,8 +706,8 @@ void Ridgeback::make_offers(int camp)
         switch (type) {
         case J_DELIVER:
             j.crates = uint8_t(1 + r.below(std::min(4, crates_max())));
-            j.fragile = r.f() < 0.3f;
-            j.pay = int((50 + 0.78f * d) * (1 + 0.3f * float(j.crates - 1)) * mult * (j.fragile ? 1.3f : 1));
+            j.fragile = r.f() < 0.3f + 0.2f * standing();  // (well known: trusted with more of them)
+            j.pay = int((50 + 0.78f * d) * (1 + 0.3f * float(j.crates - 1)) * mult * (j.fragile ? 1 + 0.01f * float(fragile_pay()) : 1));
             j.rep = int(6 + d / 40 + float(j.crates) * 2);
             break;
         case J_RECOVER:
@@ -747,20 +747,22 @@ void Ridgeback::describe(const Job &j, char *out, int cap, char *note, int ncap)
 }
 
 // A call on the radio: every 6-12 minutes of driving with no job, no trail and nothing wrong, a driver stuck near a
-// place 250-900 m off (in an open region) asks for a pull; they pay what a tow out to them would cost.
+// place 250-900 m off (in an open region) asks for a pull; they pay what a tow out to them would cost. Well known
+// (standing), you are called oftener (4-8 minutes at the most), from farther (to 1,400 m), for up to half as much again.
 void Ridgeback::radio_call(float dt)
 {
     if (demo_ || bot_ || job_.kind != J_NONE || ch_ >= 0 || menu_.open || map_open_ || tow_ >= 0 || stranded_leave_ > 0 || stuck_t_ > 0.5f ||
             fuel_ < 8 || condition_ < 0.3f || (call_wait_ -= dt) > 0) {
         return;
     }
-    call_wait_ = 360 + 360 * rng_.f();
+    const float known = standing();
+    call_wait_ = (360 + 360 * rng_.f()) * (1 - 0.35f * known);
     const int open = open_regions();
     int pick = -1, seen = 0;
     for (int s = 0; s < world_.site_count(); ++s) {  // (one of the places in range, at random)
         const Site &site = world_.site(s);
         const float d = flat_dist(site.p, truck_.p);
-        if (site.kind != CAMP && site.region < open && d > 250 && d < 900 && rng_.below(++seen) == 0) {
+        if (site.kind != CAMP && site.region < open && d > 250 && d < 900 + 500 * known && rng_.below(++seen) == 0) {
             pick = s;
         }
     }
@@ -775,6 +777,8 @@ void Ridgeback::radio_call(float dt)
     job_ = Job{};
     TowQuote q = tow_quote(stranded_, false, 0.35f);
     j.pay = std::max(150, level_ == 0 ? q.cost * 2 : q.cost);  // (what it would cost them: Easy's tows are half price only for you)
+    call_more_ = int(50 * known);                               // (and more, asked for by name)
+    j.pay += j.pay * call_more_ / 100;
     j.rep = int(10 + flat_dist(stranded_, truck_.p) / 40);
     call_ = j;
     const V3 dir = norm(V3{stranded_.x - truck_.p.x, 0, stranded_.z - truck_.p.z});

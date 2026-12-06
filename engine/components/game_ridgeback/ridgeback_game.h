@@ -378,7 +378,7 @@ private:
     // a call on the radio now and then: another driver stuck near by, a recovery job (paid what a tow would cost them)
     float call_wait_ = 360;
     Job call_;
-    int call_dist_ = 0, call_way_ = 0;
+    int call_dist_ = 0, call_way_ = 0, call_more_ = 0;  // (more: what standing adds to the pay, %)
     Job job_, offers_[3];
     // the run
     float time_ = 0, tod_ = 0.3f, fuel_ = 40, condition_ = 1;
@@ -872,6 +872,17 @@ private:
     void region_complete(int reg);
 
     // ---- jobs --------------------------------------------------------------------------------------
+    // Standing: reputation past what opens the last pass, 0 at 750 to 1 at 1,500 (no more past it). Known that well,
+    // radio calls come oftener, from farther, for more; fragile loads are offered more and pay more; the trail of the
+    // day pays more.
+    float standing() const
+    {
+        return std::clamp(float(rep_ - REP_GATE[NREGIONS - 1]) / 750.f, 0.f, 1.f);
+    }
+    int fragile_pay() const  // what a fragile load pays over a plain one (%)
+    {
+        return 30 + int(40 * standing());
+    }
     void make_offers(int camp);
 
     void describe(const Job &j, char *out, int cap, char *note, int ncap) const;

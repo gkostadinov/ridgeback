@@ -226,7 +226,7 @@ void records()
 // ---- jobs, tows and rewards: a save's fields where SAVE_VERSION 15 put them (they stay put), changed to set a scene
 
 constexpr int AT_MARKS = 12, AT_REP = 20, AT_TIERS = 24, AT_FOUND = 38, AT_DISTANCE = 472, AT_JOBS = 476, AT_OPENED = 515, AT_OWED = 517;
-constexpr int AT_JACKS = 590, AT_ROLLED = 591, AT_FEATS = 677, AT_TOWS = 689, AT_RECORDS = 721;  // (the records: after the fields)
+constexpr int AT_CH_FOUND = 505, AT_JACKS = 590, AT_ROLLED = 591, AT_FEATS = 677, AT_TOWS = 689, AT_RECORDS = 721;  // (the records: after the fields)
 constexpr int F_SELF = 18, TAG_SINCE_TOW = 30;  // (the game's Feat and SaveTag)
 
 template <class T>
@@ -450,6 +450,88 @@ void self_reliant()
     check(at > 0 && strstr(notes[0], "Self-reliant: 29 of 30 km since the last tow") && near_earns, "Self-reliant: 30 km since the last tow");
 }
 
+// Standing (reputation past 750, all of it at 1,500): the job board offers more fragile loads, each paying more, and
+// says so; the trail of the day pays half as much again; a radio call asks for you by name and pays more.
+void standing()
+{
+    struct Board {
+        int fragile = 0, pay[20][3] = {};
+        bool frag[20][3] = {}, says = false;
+    };
+    auto boards = [](int rep) {
+        Board b;
+        Scene s;
+        poke<uint64_t>(s.blob, AT_FOUND, ~uint64_t(0));
+        poke<int32_t>(s.blob, AT_REP, rep);
+        s.blob[AT_OPENED] = 4;
+        for (uint32_t jobs = 0; jobs < 20; ++jobs) {
+            poke<uint32_t>(s.blob, AT_JOBS, jobs);
+            s.load();
+            Input tap, pick;
+            tap.action = true, pick.choice = 0;
+            s.step(tap);
+            s.step(pick);
+            const games::Menu *m = s.g->menu();
+            b.says = b.says || (m && strstr(m->body, "Known as you are, fragile loads pay +70%"));
+            for (int r = 0; r < 3 && m && m->open; ++r) {
+                b.frag[jobs][r] = !strncmp(m->row[r], "Fragile ", 8);
+                b.pay[jobs][r] = atoi(m->note[r] + 1);
+                b.fragile += b.frag[jobs][r];
+            }
+        }
+        return b;
+    };
+    static Board plain, known;  // (750: none yet; 1,500: all of it)
+    plain = boards(750), known = boards(1500);
+    float ratio = 0;
+    int both = 0;
+    for (int j = 0; j < 20; ++j) {
+        for (int r = 0; r < 3; ++r) {
+            if (plain.frag[j][r] && known.frag[j][r] && plain.pay[j][r] > 0) {
+                ratio += float(known.pay[j][r]) / float(plain.pay[j][r]), ++both;
+            }
+        }
+    }
+    ratio /= float(std::max(1, both));
+    printf("    fragile loads on 20 boards: %d at 750 reputation, %d at 1,500, paying %.2f times as much\n", plain.fragile, known.fragile, double(ratio));
+    check(!plain.says && known.says && known.fragile > plain.fragile && both > 0 && fabsf(ratio - 1.7f / 1.3f) < 0.01f,
+          "standing: more fragile loads, paying more, and the job board says so");
+
+    auto daily = [](int rep) {  // (what the trail of the day is said to pay, a few seconds out)
+        Scene s;
+        poke<int32_t>(s.blob, AT_REP, rep);
+        poke<uint16_t>(s.blob, AT_CH_FOUND, 0xFFFF);
+        s.blob[AT_OPENED] = 4;
+        s.load();
+        uint32_t seq = 0;
+        for (int i = 0; i < 30 * 30; ++i) {
+            s.step();
+            const Hud h = s.hud();
+            const char *at = h.toast_seq != seq ? strstr(h.toast, "Run it today for ") : nullptr;
+            seq = h.toast_seq;
+            if (at) {
+                return atoi(at + 17);
+            }
+        }
+        return 0;
+    };
+    const int d0 = daily(750), d1 = daily(1500);
+    printf("    the trail of the day: %d Marks at 750 reputation, %d at 1,500\n", d0, d1);
+    check(d0 > 0 && abs(2 * d1 - 3 * d0) <= 3, "standing: the trail of the day pays half as much again");
+
+    Scene s;  // (the first call comes six minutes in)
+    poke<int32_t>(s.blob, AT_REP, 1500);
+    s.blob[AT_OPENED] = 4;
+    s.load();
+    const games::Menu *m = nullptr;
+    for (int i = 0; i < 30 * 400 && !(m && m->open); ++i) {
+        s.step();
+        m = s.g->menu();
+    }
+    printf("    \"%s\" %s\n", m && m->open ? m->body : "", m && m->open ? m->note[0] : "");
+    check(m && m->open && strstr(m->body, "asks for you by name") && strstr(m->body, "50% more"), "standing: a radio call asks for you by name, for more");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -463,6 +545,7 @@ int main()
     tow_on_load();
     tow_change();
     self_reliant();
+    standing();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
