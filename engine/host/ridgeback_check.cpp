@@ -5593,6 +5593,31 @@ void test_mode()
           "test mode: the game made anew from the kept save and trail board comes back as it was kept, whatever the tests changed");
 }
 
+// The marks on the ground (tracks, mud, ripples) are found by their cells, keyed by the cells' numbers, and south of
+// the land's south end those run below nought. Driven towards it, frames drawn with that ground in sight: under the
+// sanitizer build, every key is made as defined (a negative number's signed shift was not).
+void marks_past_nought()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    g->debug(32, 30);  // (30 m in from the land's south end, facing out over the world's rim)
+    Input go;
+    go.y = 1;
+    static uint16_t fb[games::W * games::H];
+    float nearest = 1e9f;
+    for (int i = 0; i < 30 * 4; ++i) {
+        g->step(DT, go);
+        g->take_events();
+        if (i % 5 == 0) {
+            g->render(fb);
+            nearest = std::min(nearest, where(*g).z);
+        }
+    }
+    printf("    frames drawn with the truck down to %.1f m from the land's south end, its tracks behind it\n", double(nearest));
+    check(nearest < 25, "the ground's marks are drawn where the land's cells run below nought, each found by its cell as defined");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -5684,6 +5709,7 @@ int main()
     needle_over_subject();
     standing_said();
     test_mode();
+    marks_past_nought();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
