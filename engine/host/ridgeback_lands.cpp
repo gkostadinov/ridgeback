@@ -5,7 +5,8 @@
 // first land made again after it. None may crash (built with -DRIDGEBACK_SANITIZE=ON, a stray read or write or
 // undefined behaviour stops it too), and each land must come out the same every way (World::digest): exits non-zero
 // when one doesn't.
-//   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-lands [seeds, 500: 2,000 lands]
+// About 2,000 seeds: a crash in 1 land of 250 is then all but sure to be met (500 seeds would miss it 1 time in 7).
+//   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-lands [seeds, 2,000: 8,000 lands]
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -19,7 +20,7 @@ int main(int argc, char **argv)
 {
     using games::rb::FIRST_LAND;
     using games::rb::World;
-    const int seeds = argc > 1 ? std::max(1, atoi(argv[1])) : 500;
+    const int seeds = argc > 1 ? std::max(1, atoi(argv[1])) : 2000;
     const auto t0 = std::chrono::steady_clock::now();
     std::unique_ptr<World> after_first(new World), after_other(new World);
     after_first->build(FIRST_LAND, 0);
