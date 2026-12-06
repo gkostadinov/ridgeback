@@ -290,6 +290,20 @@ int strip_record(uint8_t *b, int n, int tag)
     memmove(b + at - 3, b + at - 3 + len, size_t(n - (at - 3 + len)));
     return n - len;
 }
+// The save with a record of that tag put in (in place of its own), the last of the records: its new length.
+int put_record_in(uint8_t *b, int n, int tag, const uint8_t *rec, int len)
+{
+    n = strip_record(b, n, tag);
+    int at = AT_RECORDS;
+    while (at + 3 <= n && b[at] != 0) {
+        at += 3 + peek<uint16_t>(b, at + 1);
+    }
+    memmove(b + at + 3 + len, b + at, size_t(n - at));
+    b[at] = uint8_t(tag);
+    poke<uint16_t>(b, at + 1, uint16_t(len));
+    memcpy(b + at + 3, rec, size_t(len));
+    return n + 3 + len;
+}
 
 // A run at the first camp, its save (to change), and a game that loads it (afresh: what the load said is the message).
 struct Scene {
@@ -1361,8 +1375,8 @@ void held()
     }
     printf("    %d of %d cards kept, the same drawn again\n", same, cards);
     check(cards > 15 && same == cards, "every card keeps the frame behind it");
-    for (int i = 0; i < 4 && g->menu()->open; ++i) {
-        step(close);  // (a card's page goes back to the one it came from)
+    for (int i = 0; i < 8 && g->menu()->open; ++i) {
+        step(close);  // (a card's page goes back to the one it came from: the postcards' to the album, the records...)
     }
     Input mini;
     mini.tap_x = 31, mini.tap_y = 179;  // (the minimap)
@@ -1538,8 +1552,9 @@ bool note_fits(const char *s)
 // Every card's words, and the status line, as the app draws them (its font, its card), in eight lands made anew (their
 // places' names on the job board, the logbook, the camp's card), and every place's name on its own card: none cut, at
 // its buffer's end or by the app (no ellipsis, no word split). With them a new driver's first card, the new expedition
-// card's rows waiting for their second tap, the status line at a camp as each way to drive has it, the trucks card as
-// each truck driven compares the others (and each other's own card), and a driver well known: the job board, the paint
+// card's rows waiting for their second tap, the status line at a camp as each way to drive has it, a ninth land crossed
+// with everything found (its card, its best times and postcards page by page, the passport), the trucks card as each
+// truck driven compares the others (and each other's own card), and a driver well known: the job board, the paint
 // shop's pennants, a part handed over for a tow with change, a call on the radio. And every message said meanwhile (a
 // tow on a save's load, a roll's prompt with a jack and with none, too), whole on the app's note.
 void words()
@@ -1612,7 +1627,7 @@ void words()
             step(how);
             at_camp += line("the status line at a camp");
         }
-        for (int k = 1; k <= 20; ++k) {  // every card by its kind (the camp's first: it puts up the board's jobs)
+        for (int k = 1; k <= games::rb::M_POSTCARDS; ++k) {  // every card by its kind (the camp's first: it puts up the board's jobs)
             g->debug(7, k);
             look(*g->menu(), "a card");
         }
@@ -1648,6 +1663,26 @@ void words()
         step(pick);
         look(*g->menu(), "the new expedition card, a row waiting");
         step(pick);  // (tapped again: it ends this expedition)
+    }
+    // the ninth land crossed with everything in it found: its card, its trails' best times and its places' postcards
+    // page by page, the passport with its gold stamp
+    g->debug(61, 0);
+    g->debug(60, 0);
+    bool crossed = false;
+    for (int t = 0; t < 600 && !crossed; ++t) {
+        step({});
+        crossed = g->menu()->open && !strcmp(g->menu()->title, "Expedition complete");
+    }
+    for (int k = games::rb::M_END; k <= games::rb::M_POSTCARDS; ++k) {
+        g->debug(7, k);
+        for (int page = 0; page < 10; ++page) {  // (the next page a tap on the last row)
+            look(*g->menu(), "a land crossed, its cards");
+            Input next;
+            next.choice = 5;
+            if (k == games::rb::M_TIMES || k == games::rb::M_POSTCARDS) {
+                step(next);
+            }
+        }
     }
     // the trucks card as each truck driven has it (every other's row: how it compares), and each other truck's own card,
     // tapped once (what it comes with; what opens it, short of the Marks); then rolled onto its roof away from the camp
@@ -1738,10 +1773,10 @@ void words()
     if (called) {
         look(*call, "a call on the radio");
     }
-    printf("    %d places' names, %d cards in 8 lands, the trucks' and a well-known driver's, %d status lines (%d at a camp naming its job board), %d messages (%d "
+    printf("    %d places' names, %d cards in 8 lands and a ninth crossed, the trucks' and a well-known driver's, %d status lines (%d at a camp naming its job board), %d messages (%d "
            "a roll's prompt): %d cut%s%s\n",
            names, cards - names, lines, at_camp, said, prompts, cut + lines_cut + said_cut, first[0] ? ", the first " : "", first);
-    check(names > 100 && at_camp == 24 && called && said > 20 && prompts == 6 && cut + lines_cut + said_cut == 0,
+    check(names > 100 && at_camp == 24 && called && crossed && said > 20 && prompts == 6 && cut + lines_cut + said_cut == 0,
           "no card's words are cut, nor the status line or a message (as the app draws them)");
 #else
     printf("    (the app's font is not beside the engine: the words not measured)\n");
@@ -3498,12 +3533,13 @@ const char *one_plural(const char *s)
 }
 
 // Every count said to the player reads right for one ("1 tow", "1 job", "1 Mark": the records card said "1 tows"): a
-// driver with one of everything, on every card, the status line, the title's notes and the pause card's goal, and the
+// driver with one of everything (a day, a trail run, a place found and its postcard, a passport whose stamps have one of
+// each and one land before them), on every card, the status line, the title's notes and the pause card's goal, and the
 // messages of a tow paid with one Mark and of a service for one. And the logbook's last row says what the new
 // expedition card behind it offers (it said "A new land, rougher: or all from scratch").
 void counted_one()
 {
-    constexpr int AT_LIFETIME = 16, AT_METEORS = 514, AT_HOOKS = 685, AT_FLIPS = 687, AT_DAILIES = 719;
+    constexpr int AT_LIFETIME = 16, AT_METEORS = 514, AT_HOOKS = 685, AT_FLIPS = 687, AT_DAYS = 711, AT_DAILIES = 719;
     Scene s;
     poke<int32_t>(s.blob, AT_MARKS, 1);
     poke<int32_t>(s.blob, AT_LIFETIME, 1);
@@ -3513,7 +3549,30 @@ void counted_one()
     poke<uint16_t>(s.blob, AT_HOOKS, 1);
     poke<uint16_t>(s.blob, AT_FLIPS, 1);
     poke<uint16_t>(s.blob, AT_TOWS, 1);
+    poke<uint32_t>(s.blob, AT_DAYS, 1);
     poke<uint16_t>(s.blob, AT_DAILIES, 1);
+    poke<uint16_t>(s.blob, AT_CH_FOUND, 1), poke<uint16_t>(s.blob, AT_CH_DONE, 1);
+    {
+        std::unique_ptr<games::rb::World> w(new games::rb::World);
+        w->build(games::rb::FIRST_LAND, 0, false);
+        int place = 0;
+        while (w->site(place).kind == games::rb::CAMP) {
+            ++place;
+        }
+        poke<uint64_t>(s.blob, AT_FOUND, uint64_t(1) << place);
+        uint8_t cards[10];  // (its postcard taken, one in all)
+        poke<uint64_t>(cards, 0, uint64_t(1) << place), poke<uint16_t>(cards, 8, 1);
+        s.n = put_record_in(s.blob, s.n, games::rb::TAG_POSTCARDS, cards, sizeof(cards));
+        uint8_t pass[5 + 12 * 5];  // (six lands stamped, five kept, one gold: each one day, 1 km, one tow, one trail)
+        poke<uint16_t>(pass, 0, 6), poke<uint16_t>(pass, 2, 1), pass[4] = 5;
+        for (int i = 0; i < 5; ++i) {
+            uint8_t *st = pass + 5 + 12 * i;
+            poke<uint32_t>(st, 0, i ? games::rb::family_land(i) : games::rb::FIRST_LAND);
+            poke<uint16_t>(st, 4, 1), poke<uint16_t>(st, 6, 10);
+            st[8] = uint8_t(i), st[9] = 1, st[10] = 1, st[11] = i == 0;
+        }
+        s.n = put_record_in(s.blob, s.n, games::rb::TAG_PASSPORT, pass, sizeof(pass));
+    }
     int texts = 0, wrong = 0;
     char first[200] = "";
     auto read = [&](const char *t, const char *where) {
@@ -3533,11 +3592,17 @@ void counted_one()
     s.load();
     s.step();  // (a new driver's first card: the camp's, with where to start)
     card(*s.g->menu(), "the first card");
-    for (int k = 1; k <= 20; ++k) {
+    int ones = 0;  // (the land's card, its best times, the passport and the postcards: each with its one)
+    for (int k = 1; k <= games::rb::M_POSTCARDS; ++k) {
         s.g->debug(7, k);
         char where[24];
         snprintf(where, sizeof(where), "card %d", k);
-        card(*s.g->menu(), where);
+        const games::Menu &m = *s.g->menu();
+        card(m, where);
+        ones += (k == games::rb::M_END && !strcmp(m.row[0], "1 day on the road") && !strcmp(m.note[1], "1")) ||
+                (k == games::rb::M_TIMES && !strcmp(m.title, "Best times \xC2\xB7 1 trail")) ||
+                (k == games::rb::M_PASSPORT && !strcmp(m.sub[0], "1 day, 1.0 km, 1 tow, 1 trail") && !strcmp(m.row[5], "And 1 land before")) ||
+                (k == games::rb::M_POSTCARDS && !strncmp(m.title, "Postcards \xC2\xB7 1 of ", 18) && strstr(m.body, " 1 in all lands"));
     }
     s.g->debug(7, 6);  // the logbook: its last row, as the new expedition card has it
     games::Menu log = *s.g->menu();
@@ -3578,9 +3643,10 @@ void counted_one()
     messages(easy, msg, 1, 1);
     read(msg[0], "a service for one Mark");
     const bool service = !strcmp(msg[0], "Filled up and fixed: -1 Mark");
-    printf("    %d texts with one of everything: %d with a plural%s%s; a tow \"%s\"; the logbook's last row \"%s\"\n", texts, wrong, first[0] ? ", the first " : "",
-           first, tow ? "-1 Mark" : "?", log.sub[5]);
-    check(texts > 400 && wrong == 0 && tow && service, "every count said reads right for one (1 tow, 1 job, 1 Mark)");
+    printf("    %d texts with one of everything (%d of the land's end cards with their one): %d with a plural%s%s; a tow \"%s\"; the logbook's last row "
+           "\"%s\"\n",
+           texts, ones, wrong, first[0] ? ", the first " : "", first, tow ? "-1 Mark" : "?", log.sub[5]);
+    check(texts > 400 && ones == 4 && wrong == 0 && tow && service, "every count said reads right for one (1 tow, 1 job, 1 Mark, 1 day, 1 land)");
     check(offers, "the logbook's last row says what the new expedition card offers");
 }
 
@@ -4213,29 +4279,23 @@ void passport_rows()
     Scene s;
     s.load();
     static uint8_t base[2048], b[2048];
-    const int n0 = strip_record(base, s.save(base), TAG_PASSPORT);
-    int at_end = AT_RECORDS;  // (where the records end: the passport's put there)
-    while (at_end + 3 <= n0 && base[at_end] != 0) {
-        at_end += 3 + peek<uint16_t>(base, at_end + 1);
-    }
+    const int n0 = s.save(base);
     int rows = 0, cut = 0, cards = 0;
     char first[64] = "";
     for (int gold = 0; gold < 2; ++gold) {
         for (int i = 0; i < ns; i += 5) {
-            const int k = std::min(5, ns - i), len = 5 + 12 * k;
-            memcpy(b, base, size_t(at_end));
-            b[at_end] = uint8_t(TAG_PASSPORT);
-            poke<uint16_t>(b, at_end + 1, uint16_t(len));
-            uint8_t *rec = b + at_end + 3;
+            const int k = std::min(5, ns - i);
+            uint8_t rec[5 + 12 * 5];
             poke<uint16_t>(rec, 0, 999), poke<uint16_t>(rec, 2, uint16_t(gold * 999)), rec[4] = uint8_t(k);
             for (int j = 0; j < k; ++j) {
                 memcpy(rec + 5 + 12 * j, stamps[i + j], 12);
                 rec[5 + 12 * j + 11] = uint8_t(gold);
             }
-            memcpy(b + at_end + 3 + len, base + at_end, size_t(n0 - at_end));
+            memcpy(b, base, size_t(n0));
+            const int n = put_record_in(b, n0, TAG_PASSPORT, rec, 5 + 12 * k);
             Input pick, shut;
             pick.choice = 2, shut.choice = -2;
-            if (!s.g->load(b, n0 + 3 + len)) {
+            if (!s.g->load(b, n)) {
                 continue;
             }
             s.g->debug(7, M_RECORDS);

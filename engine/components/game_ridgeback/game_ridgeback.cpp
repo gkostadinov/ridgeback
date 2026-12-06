@@ -1340,7 +1340,7 @@ bool Ridgeback::debug(int op, int arg)
         scan_ = camera_;
         return true;
     }
-    if (op == 7 && arg > M_NONE && arg <= M_PAINT3) {  // a card by its kind (MenuKind), to look at
+    if (op == 7 && arg > M_NONE && arg <= M_POSTCARDS) {  // a card by its kind (MenuKind), to look at
         menu_ = Menu{}, map_open_ = false;
         open_menu(MenuKind(arg));
         return true;
