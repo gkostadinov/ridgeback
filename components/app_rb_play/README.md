@@ -103,16 +103,15 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   (app_main writes them, in Glimdock's NVS keys so progress carries over; the
   photos in `games/rb_photo1..4`). A save another build wrote is copied aside
   (`want_copy`) before this build first writes over it. A copy aside and a
-  driver's first photo are written only with room to spare in the shared NVS,
-  so the saves keep theirs: after a copy, a save and a last expedition written
-  anew and then the largest rewrite (the trail board's at its length, or a
-  save's at its cap); after a photo, the board's and a save's rewrites at their
-  caps. A save, last expedition, copy or the settings that don't go through
-  are tried again with the next save, and the pause card says so (the log, for
-  the settings, once until they are written). A photo too, said for its
-  driver only (the title's ribbon while they are chosen, their photo card, the
-  pause card while they drive); one refused for room is tried again only once
-  more room is free, and the log says so once for each change in the room.
+  driver's first photo are written only with room to spare in the shared NVS
+  (after either, the trail board's and a save's rewrites at their caps), so
+  the saves keep theirs. A save, last expedition, copy or the settings that
+  don't go through are tried again with the next save, and the pause card
+  says so (the log, for the settings, once until they are written). A photo
+  too, said for its driver only (the title's ribbon while they are chosen,
+  their photo card, the pause card while they drive); one refused for room is
+  tried again only once more room is free, and the log says so once for each
+  change in the room.
   The saves go ahead while a copy waits: until it is kept, it is only in RAM.
 - **Test mode:** `debug 50` (in any mode) keeps the driver's game as it
   stands (their expedition while it is up: driving, counting in or paused; on

@@ -430,28 +430,17 @@ static size_t blob_entries(size_t len)
     const size_t data = (len + 31) / 32;
     return 1 + (data + 124) / 125 + 1 + data;
 }
-// The room a copy of another build's save leaves after it. The upgrade's first writes follow it: a save and a last
-// expedition written anew (a driver's first in this build, up to a save's cap each), then rewrites, one at a time,
-// the largest the trail board's at its length now (at its longest while none is kept: it grows) or a save's at its cap
-// (a blob's new copy is written before the old is erased). At most what a photo leaves: the board's and a save's
-// rewrites at their caps together.
-static size_t copy_room(void)
-{
-    taskENTER_CRITICAL(&M.lock);
-    const int board = M.board_new_len > 0 ? M.board_new_len : M.board_len;
-    taskEXIT_CRITICAL(&M.lock);
-    const size_t save = blob_entries(RB_SAVE_CAP), b = M.board_locked ? 0 : blob_entries(board > 0 ? (size_t)board : RB_BOARD_MOST);
-    const size_t room = 2 * save + (b > save ? b : save), caps = blob_entries(RB_BOARD_CAP) + save;
-    return room < caps ? room : caps;
-}
 // Whether a blob the game can do without (a copy aside, a driver's first photo) has room to spare: what it takes and,
-// after it, copy_room (the copy) or the trail board's and a save's rewrites at their caps (the photo), so it never
-// takes the room the saves, last expeditions and the board need. Without: ESP_ERR_NVS_NOT_ENOUGH_SPACE, logged once
-// for each change in the entries available (said: the kind's, as they were when it last was, plus one).
-static esp_err_t room_for(size_t len, size_t keep, const char *what, size_t *said)
+// after it, the trail board's and a save's rewrites at their caps (a blob's new copy is written before the old is
+// erased), so it never takes the room the saves, last expeditions and the board need. (A copy kept with less, sized to
+// the board's length then and one driver's writes after it, cost the board's writes and saves on a nearly full NVS:
+// the board grows, and the other drivers' first saves and last expeditions in this build follow.) Without:
+// ESP_ERR_NVS_NOT_ENOUGH_SPACE, logged once for each change in the entries available (said: the kind's, as they were
+// when it last was, plus one).
+static esp_err_t room_for(size_t len, const char *what, size_t *said)
 {
     nvs_stats_t stats = {0};
-    const size_t need = blob_entries(len) + keep + 8;
+    const size_t need = blob_entries(len) + blob_entries(RB_BOARD_CAP) + blob_entries(RB_SAVE_CAP) + 8;
     if (nvs_get_stats(NULL, &stats) == ESP_OK && stats.available_entries >= need) {
         return ESP_OK;
     }
@@ -614,7 +603,7 @@ static esp_err_t keep_copies(int *tried)
             ESP_LOGW(TAG, "driver %d's save from another build: the copy aside there wasn't read (%s)", d + 1, esp_err_to_name(err));
         } else if (!keep) {
             ESP_LOGI(TAG, "driver %d's save from another build: the copy aside there kept (%u bytes)", d + 1, (unsigned)there);
-        } else if ((err = room_for((size_t)len, copy_room(), "the save from another build", &M.copy_said)) == ESP_OK &&
+        } else if ((err = room_for((size_t)len, "the save from another build", &M.copy_said)) == ESP_OK &&
                    (err = write_blob(ASIDE_KEYS[d], blob, (size_t)len, "the save from another build")) == ESP_OK) {
             ESP_LOGI(TAG, "driver %d's save from another build (%d bytes) kept aside before this one writes over it", d + 1, len);
         }
@@ -683,8 +672,7 @@ static void write_photo(void)
         if (!gone && M.photo_room[driver] > 0 && nvs_get_stats(NULL, &stats) == ESP_OK && stats.available_entries < M.photo_room[driver]) {
             err = ESP_ERR_NVS_NOT_ENOUGH_SPACE;  // (no more room than when it was refused: it waits, untried)
         } else {
-            err = gone || kept_there(PHOTO_KEYS[driver]) ? ESP_OK
-                  : room_for(RB_PHOTO_BYTES, blob_entries(RB_BOARD_CAP) + blob_entries(RB_SAVE_CAP), "the photo", &M.photo_said);
+            err = gone || kept_there(PHOTO_KEYS[driver]) ? ESP_OK : room_for(RB_PHOTO_BYTES, "the photo", &M.photo_said);
             if (err == ESP_OK) {
                 err = write_blob(PHOTO_KEYS[driver], gone ? NULL : blob, RB_PHOTO_BYTES, "the photo");
             }
