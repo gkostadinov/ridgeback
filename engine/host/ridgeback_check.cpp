@@ -5502,7 +5502,10 @@ void wreck_hauled_card()
 // tortoise 4 m ahead, hidden by the truck's own bonnet and cab, is neither seen (no pay) nor photographed. And one
 // photographed is drawn whole: a lynx, a fox or a hare 15 m ahead of the Ox fitted out (its rack loaded) in the pines
 // changes about as much of the frame as one 14 m ahead (the far half of the 4 m cell it stood on, drawn after it, hid
-// its legs and body: a lynx 14 px of 39, a fox 4 of 29, a hare 1 of 10, each told of and photographed).
+// its legs and body: a lynx 14 px of 39, a fox 4 of 29, a hare 1 of 10, each told of and photographed). Nor is one
+// behind the truck photographed through a slit in it narrower than a pixel: a hare 13 m ahead of the Bison in the
+// desert, its middle's line between the roof and the rack over it (5 cm apart), changes no pixel (it was photographed);
+// 18 m ahead, over the rack, it shows and is.
 void animals_as_drawn()
 {
     using namespace games::rb;
@@ -5568,27 +5571,28 @@ void animals_as_drawn()
     }
     ox.n = ox.save(ox.blob);
     static uint16_t with[games::W * games::H], again[games::W * games::H], none[games::W * games::H];
-    auto drawn = [&](int kind, int metres, bool * photo) {  // (stopped at noon in the pines, one ahead: photographed? the pixels it changes)
-        ox.load();
-        ox.g->debug(64, PINE);
-        ox.g->debug(3, 50);
-        ox.g->debug(63, 0);
-        ox.g->debug(66, kind + 16 * metres);
+    // (stopped at noon in a region, one ahead: photographed? the pixels it changes)
+    auto drawn = [&](Scene & sc, int region, int kind, int metres, bool * photo) {
+        sc.load();
+        sc.g->debug(64, region);
+        sc.g->debug(3, 50);
+        sc.g->debug(63, 0);
+        sc.g->debug(66, kind + 16 * metres);
         for (int t = 0; t < 30; ++t) {
-            ox.step();
+            sc.step();
         }
-        const int had = here(*ox.g);
-        ox.step(tap);
+        const int had = here(*sc.g);
+        sc.step(tap);
         for (int t = 0; t < 160; ++t) {  // (the viewfinder's corners gone, the needle solid again: only the animal changes the frame)
-            ox.step();
+            sc.step();
         }
-        *photo = here(*ox.g) > had;
+        *photo = here(*sc.g) > had;
         for (int k = 0; k < 20 && (k < 2 || memcmp(again, with, sizeof(with))); ++k) {  // (drawn till the frame stands still)
             memcpy(again, with, sizeof(with));
-            ox.g->render(with);
+            sc.g->render(with);
         }
-        ox.g->debug(65, 1);
-        ox.g->render(none);
+        sc.g->debug(65, 1);
+        sc.g->render(none);
         int n = 0;
         for (int i = 0; i < games::W * games::H; ++i) {
             n += with[i] != none[i];
@@ -5599,13 +5603,22 @@ void animals_as_drawn()
     int whole = 0, photos = 0;
     for (int k = 0; k < 3; ++k) {
         bool photo_near = false, photo = false;
-        const int near = drawn(KINDS[k], 14, &photo_near), px = drawn(KINDS[k], 15, &photo);
+        const int near = drawn(ox, PINE, KINDS[k], 14, &photo_near), px = drawn(ox, PINE, KINDS[k], 15, &photo);
         printf("    %s 14 m ahead of the Ox fitted out: photographed %d, %d px; 15 m ahead: photographed %d, %d px\n", species_name(KINDS[k]), photo_near,
                near, photo, px);
         whole += px * 10 >= near * 6;
         photos += photo_near && photo;
     }
     check(whole == 3 && photos == 3, "an animal photographed 15 m ahead is drawn whole: about as much of the frame as one a metre nearer");
+    Scene bison;  // (the Bison two tiers up: the rack on its roof, a bag on the rack, a light bar)
+    bison.load();
+    bison.g->debug(20, BISON + 8 * 2);
+    bison.n = bison.save(bison.blob);
+    bool slit = true, over = false;
+    const int slit_px = drawn(bison, DESERT, HARE, 13, &slit), over_px = drawn(bison, DESERT, HARE, 18, &over);
+    printf("    a hare 13 m ahead of the Bison, its middle seen between the roof and the rack: photographed %d, %d px; 18 m ahead: photographed %d, %d px\n",
+           slit, slit_px, over, over_px);
+    check(!slit && slit_px == 0 && over && over_px > 0, "nor through a slit in the truck narrower than a pixel, none of the animal drawn");
 }
 
 // The compass needle sits where the player centres things: drawn see-through over a deer 20 m ahead that a tap would

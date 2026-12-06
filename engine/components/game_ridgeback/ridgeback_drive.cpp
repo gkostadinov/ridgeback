@@ -1836,10 +1836,13 @@ bool Ridgeback::in_sight(const Animal &a, float ahead) const
             return false;
         }
     }
-    // (the truck's body: the line to it through one of its model's parts, in its own frame; close ahead, a small one
-    // hides behind the bonnet and the cab. The box round them all first: most lines pass clear of it)
+    // (the truck's body: the line to it through one of its model's parts, each 2 cm bigger, in its own frame; close
+    // ahead, a small one hides behind the bonnet and the cab. The box round them all first: most lines pass clear of
+    // it. 2 cm is half a pixel there: drawn, a part takes the pixel of a line that near it, and a slit under a pixel
+    // between two, as between a roof and the light bar or the rack over it, shows nothing)
     const V3 o = truck_.local(cam_.pos), e = truck_.local(eye) - o;
     auto through = [&](const V3 & lo, const V3 & hi) {
+        constexpr float G = 0.02f;
         float t0 = 0, t1 = 1;
         auto slab = [&](float s, float d, float l, float h) {  // (where along the line it is between l and h)
             if (fabsf(d) < 1e-6f) {
@@ -1849,7 +1852,7 @@ bool Ridgeback::in_sight(const Animal &a, float ahead) const
             const float ta = (l - s) / d, tb = (h - s) / d;
             t0 = std::max(t0, std::min(ta, tb)), t1 = std::min(t1, std::max(ta, tb));
         };
-        slab(o.x, e.x, lo.x, hi.x), slab(o.y, e.y, lo.y, hi.y), slab(o.z, e.z, lo.z, hi.z);
+        slab(o.x, e.x, lo.x - G, hi.x + G), slab(o.y, e.y, lo.y - G, hi.y + G), slab(o.z, e.z, lo.z - G, hi.z + G);
         return t0 <= t1;
     };
     if (through(body_lo_, body_hi_)) {
