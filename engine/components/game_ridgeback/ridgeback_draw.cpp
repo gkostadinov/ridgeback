@@ -2187,6 +2187,10 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
     // a ring), the last sixteen of those fading by their rank, and all fading out by the far land's edge. Those
     // still coming in are the near land's (their outlines under them, going as they come in).
     const bool outlines = far > 0 && v.far_trees > 0;
+    auto on_far = [&w](V3 p) {  // (on the far land as drawn, worked out: not the world's rim, left to the sky's far ridges)
+        const int i = int(floorf((p.x + HALF_W) / World::FAR_CELL)), j = int(floorf(p.z / World::FAR_CELL));
+        return i >= 0 && j >= 0 && i < World::FAR_NX && j < World::FAR_NZ && w.far_col(i, j) != 0;
+    };
     n_far_trees_ = 0;
     outline_.k = 0;
     const V3 fh{cam.fwd.x, 0, cam.fwd.z};
@@ -2237,7 +2241,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                     continue;
                 }
                 const float dxz = flat_dist(t->base);
-                if (dxz > r1 || std::min(reach + t->h - d, reach + 4 - dxz) > 0) {
+                if (dxz > r1 || std::min(reach + t->h - d, reach + 4 - dxz) > 0 || !on_far(t->base)) {
                     continue;
                 }
                 const float key = reach + (dxz - reach) * (0.7f + 0.6f * hash2(i, j, 89));
@@ -2599,7 +2603,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             const Tree *t = w.tree(it.a, it.b);
             if (t) {
                 const Camera &c = fading(std::min(reach + t->h - it.depth, reach + 4 - flat_dist(t->base)));
-                if (outline_.k > 0 && c.fade < 32) {  // (its outline on the far land under it, going as it comes in)
+                if (outline_.k > 0 && c.fade < 32 && on_far(t->base)) {  // (its outline on the far land under it, going as it comes in)
                     Camera o = cam;
                     o.fade = int(float(32 - c.fade) * outline_.k + 0.5f);
                     draw_outline(fb, o, l, *t, it.depth);

@@ -3456,7 +3456,8 @@ void grip_dots()
 
 // Forests go on past the land's reach as trees in outline on the far land, 64 a frame at most, and only while the
 // frames have time to spare: at the camp and on every summit some, never more; with the far land's reach at its least
-// (where slow frames hold it) none, and half way to where they are all in, half as many at most.
+// (where slow frames hold it) none, and half way to where they are all in, half as many at most. None stands over the
+// world's rim, where no far land is drawn (looking out over the land's south end they stood in the sky).
 void far_outlines()
 {
     auto g = games::make_ridgeback();
@@ -3482,15 +3483,22 @@ void far_outlines()
         g->debug(31, 112);
         for (int i = 0; i < 20; ++i) {
             const int n = outlines();
-            least = std::min(least, n), most = std::max(most, n);
+            least = i < 3 ? least : std::min(least, n), most = std::max(most, n);  // (first the far land under them, a block a frame here)
         }
         g->debug(31, 64);
         slow = std::max(slow, outlines());
         g->debug(31, 72);
         half = std::max(half, outlines());
     }
-    printf("    trees in outline a frame: %d to %d; the reach least, %d; half way, %d at most\n", least, most, slow, half);
-    check(least > 0 && most <= 64 && slow == 0 && half > 0 && half <= 32, "forests go on past the land as outlines: 64 a frame at most, none while slow");
+    g->debug(32, 30);
+    g->debug(31, 112);
+    int rim = 0;
+    for (int i = 0; i < 10; ++i) {
+        rim = std::max(rim, outlines());
+    }
+    printf("    trees in outline a frame: %d to %d; the reach least, %d; half way, %d at most; over the world's rim, %d\n", least, most, slow, half, rim);
+    check(least > 0 && most <= 64 && slow == 0 && half > 0 && half <= 32 && rim == 0,
+          "forests go on past the land as outlines: 64 a frame at most, none while slow, none over the world's rim");
 }
 
 int main()

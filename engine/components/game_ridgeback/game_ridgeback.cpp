@@ -1398,6 +1398,15 @@ bool Ridgeback::debug(int op, int arg)
         far_ = far_drive_ = fog_far_ = clampf(float(arg), FAR_MIN, FAR_VIEW);
         return true;
     }
+    if (op == 32) {  // set down at rest arg m in from the land's south end, facing out over the world's rim
+        menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
+        stuck_t_ = summit_view_ = 0, view_off_ = false;
+        truck_.ctl = VehicleControls{};
+        truck_.place({0, world_.ground(0, float(arg)) + 1.2f, float(arg)}, PI);
+        truck_.v = truck_.w = V3{0, 0, 0};
+        eye_set_ = false, vista_cam_ = 0, rest_t_ = 0;
+        return true;
+    }
     if (op != 1 || world_.landform_count() == 0) {
         return false;
     }
