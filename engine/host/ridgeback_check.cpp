@@ -4363,17 +4363,21 @@ void land_card_back()
           "the land's card closes back to the passport when opened from it, to the drive at the top");
 }
 
-// A clock for the game's frame timing: each reading step_us on from the last (0: frames that take no time at all).
-int64_t clock_at = 0, clock_step_us = 0;
-int64_t stepped_clock()
+// A clock for the game's frame timing, by the frame: a frame's drawing takes frame_us, however often it is read (its
+// first two readings, the profile's and the drawing's own start, the frame's start; every other frame_us on). Read
+// otherwise, the frames take no time and the check fails.
+int64_t frame_at = 0, frame_us = 0;
+int frame_reads = 0;
+int64_t frame_clock()
 {
-    return clock_at += clock_step_us;
+    return ++frame_reads <= 2 ? frame_at : frame_at + frame_us;
 }
 
 // The far land's trees in outline are the first of its detail to go while frames run slow (they cost about what 30 m of
-// its reach does, and went last): with the reach at its most, all of them within a second of slow frames (each 40 ms
-// and more by the clock); off then while the truck stays where it got slow, even as frames are quick again (no coming and
-// going); back once it has moved on (a summit).
+// its reach does, and went last): with the reach at its most, all of them within a second of slow frames (40 ms by the
+// clock), the reach kept whole meanwhile; off then while the truck stays where it got slow, even as frames are quick
+// again (10 ms: no coming and going), the reach still whole; back once it has moved on (a summit). Slow frames that go
+// on without them: the reach steps back then, a second after the last of them went.
 void outlines_go_first()
 {
     auto g = games::make_ridgeback();
@@ -4383,6 +4387,7 @@ void outlines_go_first()
     auto outlines = [&]() {  // (a frame's, as debug op 30 says)
         g->step(DT, {});
         g->take_events();
+        frame_at += 100000, frame_reads = 0;  // (a frame begun)
         g->render(fb);
         g->debug(30, 0);
         Hud h;
@@ -4391,31 +4396,52 @@ void outlines_go_first()
         sscanf(h.toast, "outlines %d", &n);
         return n;
     };
-    games::clock_us = stepped_clock;
-    clock_step_us = 0;
+    auto far = [&]() {  // (the far land's reach, as the profile line says it)
+        char line[1024];
+        g->profile(line, sizeof(line));
+        const char *f = strstr(line, " items; far ");
+        return f ? atof(f + strlen(" items; far ")) : -1.0;
+    };
+    games::clock_us = frame_clock;
+    frame_us = 10000;
     g->debug(31, 112);
-    int quick = 0, gone = -1, again = 0, moved = 0;
+    int quick = 0, gone = -1, again = 0, moved = 0, gone2 = -1, back = -1;
     for (int i = 0; i < 30; ++i) {
         quick = outlines();
     }
-    clock_step_us = 40000;
+    frame_us = 40000;
     for (int i = 0; i < 90 && gone < 0; ++i) {
         gone = outlines() == 0 ? i + 1 : -1;
     }
-    clock_step_us = 0;
+    const double held = far();
+    frame_us = 10000;
     for (int i = 0; i < 90; ++i) {
         again = std::max(again, outlines());
     }
+    const double kept = far();
     g->debug(1, 0);
     g->debug(31, 112);
     for (int i = 0; i < 90; ++i) {
         moved = std::max(moved, outlines());
     }
+    double most = far();  // (on a summit: grown out into its view)
+    const double grown = most;
+    frame_us = 40000;  // (and slow frames that go on without them)
+    for (int i = 0; i < 150 && back < 0; ++i) {
+        const int n = outlines();
+        const double now = far();
+        gone2 = gone2 < 0 && n == 0 ? i + 1 : gone2;
+        back = now < most ? i + 1 : -1;
+        most = std::max(most, now);
+    }
     games::clock_us = nullptr;
-    printf("    reach 112 m, quick frames: %d trees in outline; slow: none after %d frames; quick again there: %d at most; moved on: %d\n", quick, gone, again,
-           moved);
-    check(quick > 0 && gone > 0 && gone <= 30 && again == 0 && moved > 0,
-          "the far land's trees in outline go first while frames run slow, and stay off there till the truck moves on");
+    printf("    reach 112 m, quick frames: %d trees in outline; slow: none after %d frames, the reach %.0f m; quick again there: %d at most, "
+           "the reach %.0f m; moved on: %d (the reach %.0f m); slow on: none after %d frames, the reach back after %d\n",
+           quick, gone, held, again, kept, moved, grown, gone2, back);
+    check(quick > 0 && gone > 0 && gone <= 30 && held == 112 && again == 0 && kept == 112 && moved > 0 && gone2 > 0 && back >= gone2 + 25 &&
+          back <= gone2 + 40,
+          "the far land's trees in outline go first while frames run slow, its reach whole meanwhile, and stay off there till the "
+          "truck moves on");
 }
 
 // The settings card's note (rb_play.cpp's draw_settings: whose the settings are, and the AI key) whole in its two lines

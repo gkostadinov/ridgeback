@@ -709,9 +709,11 @@ private:
     float far_back_ = 12;        // how much more it may step back before it waits for the frames to show the change
     bool far_in_view_ = false;
     // its trees in outline (0..1 of them): the first of its detail to go while frames run slow (they cost about as much
-    // as 30 m of its reach), all in ten frames; then off until the view or the place changes, as the reach's cap
+    // as 30 m of its reach), all in ten frames; then off until the view or the place changes, as the reach's cap. The
+    // reach steps back only once they are gone and the frames' average has had a second to show it (outline_wait_)
     float outline_k_ = 1;
     bool outline_off_ = false;
+    int outline_wait_ = 0;
     float far_seen_ = 0;  // (the log's count of its turns since the last report)
     int far_dir_ = 0, far_turns_ = 0;
     float vista_cam_ = 0, rest_t_ = 0, high_ = 0, drop_ = 0, high_wait_ = 0, summit_view_ = 0;  // the view camera: how far in, how long still, how high above the land round it
