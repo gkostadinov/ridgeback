@@ -470,15 +470,26 @@ private:
     // ---- the trail board: every driver's best time on each trail of a land, and the leader's ghost (the run that set
     // the best of all, a sample a second). The app keeps it (one for all the drivers) and gives it back at the start.
     static constexpr int BOARD_ENTRIES = 16, GHOST_MAX = 240, BOARD_DRIVERS = 4;
-    struct BoardEntry {
+    struct BoardEntry {  // a trail's leading run, kept as its ghost
         uint32_t seed = 0, used = 0;  // the land; when it was last run (the least used goes, for a new one)
         uint8_t trail = 0, leader = 0xFF, ghost_n = 0;
         uint8_t shift = 0;  // the ghost's samples are 1 << shift seconds apart (kept in the leader byte's high bits)
-        uint16_t best[BOARD_DRIVERS] = {};  // tenths of a second (0: none yet)
         int8_t start[2] = {};               // where the leader's run began, off the trailhead (0.5 m)
         int8_t ghost[GHOST_MAX][2] = {};    // and each second's way from the last (0.5 m)
     };
     BoardEntry board_[BOARD_ENTRIES];
+    // The best times, kept apart from the ghosts: each trail run, the latest first. A new one in front pushes the
+    // oldest out once there are BOARD_TIMES, never one of the first land's (every driver's: the family's records).
+    static constexpr int BOARD_TIMES = 96;
+    struct BoardTimes {
+        uint32_t seed = 0;                  // the land
+        uint8_t trail = 0;
+        uint16_t best[BOARD_DRIVERS] = {};  // tenths of a second (0: none yet)
+    };
+    BoardTimes times_[BOARD_TIMES];
+    int times_n_ = 0;
+    int times_find(uint32_t seed, int trail) const;
+    BoardTimes &times_take(uint32_t seed, int trail);
     uint32_t board_seq_ = 0;  // changed (the app saves it)
     int driver_ = 0;          // the app's driver: whose runs these are
     char driver_names_[BOARD_DRIVERS][12] = {"Fox", "Hawk", "Bear", "Elk"};

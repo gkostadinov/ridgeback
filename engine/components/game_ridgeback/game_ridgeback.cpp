@@ -1040,6 +1040,12 @@ bool Ridgeback::debug(int op, int arg)
         open_menu(MenuKind(arg));
         return true;
     }
+    if (op == 8 && arg >= 0 && arg / 100000 < world_.challenge_count()) {  // a run of trail arg / 100000 just ended, in arg % 100000 tenths (the trail board)
+        ch_ = arg / 100000, ch_time_ = float(arg % 100000) / 10, run_n_ = run_shift_ = 0;
+        run_end();
+        ch_ = -1;
+        return true;
+    }
     if (op == 5) {  // a storm now (arg: how long it rages, in tens of seconds; 0 as it would)
         storm_wait_ = 0, storm_t_ = -1;
         storm_step(0);

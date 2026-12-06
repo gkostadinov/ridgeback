@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Ridgeback's achievements, tows and jobs (the class: ridgeback_game.h).
+#include "game_ridgeback.h"
 #include "ridgeback_game.h"
 
 namespace games {
@@ -24,6 +25,43 @@ int Ridgeback::board_find(uint32_t seed, int trail) const
     return -1;
 }
 
+int Ridgeback::times_find(uint32_t seed, int trail) const
+{
+    for (int i = 0; i < times_n_; ++i) {
+        if (times_[i].seed == seed && times_[i].trail == trail) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// A trail's best times brought to the front, as the latest run: a new one there, the oldest going when the table is
+// full (the oldest not of the first land, which other lands' runs never push out).
+Ridgeback::BoardTimes &Ridgeback::times_take(uint32_t seed, int trail)
+{
+    int i = times_find(seed, trail);
+    BoardTimes t;
+    t.seed = seed, t.trail = uint8_t(trail);
+    if (i >= 0) {
+        t = times_[i];
+    } else if (times_n_ < BOARD_TIMES) {
+        i = times_n_++;
+    } else {
+        i = times_n_ - 1;
+        for (int k = times_n_ - 1; k >= 0; --k) {
+            if (times_[k].seed != FIRST_LAND) {
+                i = k;
+                break;
+            }
+        }
+    }
+    for (; i > 0; --i) {
+        times_[i] = times_[i - 1];
+    }
+    times_[0] = t;
+    return times_[0];
+}
+
 // A run begins at a trail's sign: the clock from nought, its way kept a sample a second; the board's times for this
 // trail said, and the leader's ghost set going beside it.
 void Ridgeback::run_begin()
@@ -33,20 +71,20 @@ void Ridgeback::run_begin()
     run_start_[0] = int8_t(std::clamp(int(lroundf((truck_.p.x - head.x) * 2)), -127, 127));
     run_start_[1] = int8_t(std::clamp(int(lroundf((truck_.p.z - head.z) * 2)), -127, 127));
     run_last_ = {head.x + float(run_start_[0]) * 0.5f, 0, head.z + float(run_start_[1]) * 0.5f};
-    const int e = board_find(world_.seed(), ch_);
-    if (e < 0 || demo_ || bot_) {
+    const int e = board_find(world_.seed(), ch_), ti = times_find(world_.seed(), ch_);
+    if (ti < 0 || demo_ || bot_) {  // (never run: nothing on the board; a ghost's times are always kept)
         return;
     }
-    const BoardEntry &b = board_[e];
     char line[96] = "Best: ", t[16];
     for (int d = 0, n = 0; d < BOARD_DRIVERS; ++d) {
-        if (b.best[d]) {
-            say_time(t, sizeof(t), b.best[d]);
+        if (times_[ti].best[d]) {
+            say_time(t, sizeof(t), times_[ti].best[d]);
             const size_t l = strlen(line);
             snprintf(line + l, sizeof(line) - l, "%s%s %s", n++ ? ", " : "", d == driver_ ? "you" : driver_names_[d], t);
         }
     }
-    if (b.ghost_n > 1 && b.leader < BOARD_DRIVERS) {
+    if (e >= 0 && board_[e].ghost_n > 1 && board_[e].leader < BOARD_DRIVERS) {
+        const BoardEntry &b = board_[e];
         ghost_e_ = e, ghost_shift_ = b.shift;
         V3 p{head.x + float(b.start[0]) * 0.5f, 0, head.z + float(b.start[1]) * 0.5f};
         ghost_pts_[0] = p;
@@ -92,7 +130,8 @@ void Ridgeback::run_sample(float dt)
     run_last_ = run_last_ + V3{float(dx) * 0.5f, 0, float(dz) * 0.5f};
 }
 
-// The last flag: the time against the board. The driver's best kept; the best of all keeps its run as the ghost.
+// The last flag: the time against the board. The driver's best kept (with every trail's times); the best of all
+// keeps its run as the ghost.
 void Ridgeback::run_end()
 {
     ghost_e_ = -1;
@@ -100,8 +139,20 @@ void Ridgeback::run_end()
         return;
     }
     const int tenths = std::clamp(int(lroundf(ch_time_ * 10)), 1, 65535), d = std::clamp(driver_, 0, BOARD_DRIVERS - 1);
+    BoardTimes &bt = times_take(world_.seed(), ch_);
+    const uint16_t was = bt.best[d];
+    int lead = 65536, leader = 0;
+    for (int k = 0; k < BOARD_DRIVERS; ++k) {
+        if (bt.best[k] && bt.best[k] < lead) {
+            lead = bt.best[k], leader = k;
+        }
+    }
+    if (!was || tenths < was) {
+        bt.best[d] = uint16_t(tenths);
+    }
+    ++board_seq_;
     int e = board_find(world_.seed(), ch_);
-    if (e < 0) {  // (a new trail on the board: in place of the one least lately run)
+    if (e < 0 && tenths < lead) {  // (a new leader's run to keep: in place of the ghost least lately run)
         e = 0;
         for (int k = 1; k < BOARD_ENTRIES; ++k) {
             if (board_[k].used < board_[e].used) {
@@ -111,26 +162,20 @@ void Ridgeback::run_end()
         board_[e] = BoardEntry{};
         board_[e].seed = world_.seed(), board_[e].trail = uint8_t(ch_);
     }
-    BoardEntry &b = board_[e];
-    b.used = ++board_seq_;
-    const uint16_t was = b.best[d];
-    int lead = 65536;
-    for (int k = 0; k < BOARD_DRIVERS; ++k) {
-        lead = b.best[k] ? std::min(lead, int(b.best[k])) : lead;
+    if (e >= 0) {
+        board_[e].used = board_seq_;
     }
     char t[16], l[16];
     say_time(t, sizeof(t), tenths);
-    if (!was || tenths < was) {
-        b.best[d] = uint16_t(tenths);
-    }
     if (tenths < lead) {
+        BoardEntry &b = board_[e];
         b.leader = uint8_t(d), b.ghost_n = uint8_t(run_n_), b.shift = uint8_t(run_shift_);
         b.start[0] = run_start_[0], b.start[1] = run_start_[1];
         memcpy(b.ghost, run_, sizeof(run_[0]) * size_t(run_n_));
         toast(lead < 65536 ? "%s: the best on the board! Your run is the pale truck now" : "%s: the first time on the board", t);
     } else if (!was || tenths < was) {
         say_time(l, sizeof(l), lead);
-        toast("%s, your best. %s leads with %s", t, driver_names_[b.leader < BOARD_DRIVERS ? b.leader : 0], l);
+        toast("%s, your best. %s leads with %s", t, driver_names_[leader], l);
     } else {
         say_time(l, sizeof(l), was);
         toast("%s (your best: %s)", t, l);
@@ -154,25 +199,58 @@ bool Ridgeback::ghost_at(V3 *p, float *yaw) const
     return int(u) <= n;  // (their run over: no ghost)
 }
 
-// The board as the app keeps it: "RBT1", then each entry in use (its land, trail, leader, times, the ghost's run).
+// The board as the app keeps it: "RBT1", each ghost in use (its land, trail, leader, the trail's best times, the
+// leader's run), then the best times. They go in chunks shaped as entries an older build takes for empty ones (used 0:
+// never looked up, never written back; 0.3.0 reads at most 12 entries, the ghosts first): seed "RBTT", used 0,
+// trail the times' version (1), leader 0xFF, ghost_n their bytes / 2, then how many and three spare in the four times,
+// start 0; then each trail's (land, trail, the four best: 13 B), the latest run first.
+constexpr uint32_t BOARD_TAG = 0x31544252, TIMES_TAG = 0x54544252;
+constexpr int TIMES_CHUNK = 36, TIMES_ITEM = 13;  // (36 times: 468 B, within an entry's 240 ghost samples)
+
 int Ridgeback::board_write(uint8_t *out, int cap) const
 {
+    static_assert(4 + BOARD_ENTRIES * (21 + 2 * GHOST_MAX) + (BOARD_TIMES + TIMES_CHUNK - 1) / TIMES_CHUNK * 21 + BOARD_TIMES * TIMES_ITEM <=
+                  RIDGEBACK_BOARD_CAP, "the board's room");
     Writer w{out, cap};
-    w.put(uint32_t(0x31544252));
+    w.put(BOARD_TAG);
     for (const BoardEntry &b : board_) {
         if (!b.used) {
             continue;
         }
+        const int ti = times_find(b.seed, b.trail);
         w.put(b.seed);
         w.put(b.used);
         w.put(b.trail);
         w.put(uint8_t(b.leader < BOARD_DRIVERS ? b.leader | b.shift << 4 : 0xFF));  // (the ghost's spacing in the high bits)
         w.put(b.ghost_n);
-        for (uint16_t t : b.best) {
-            w.put(t);
+        for (int d = 0; d < BOARD_DRIVERS; ++d) {  // (its trail's times, for a build without the table)
+            w.put(uint16_t(ti >= 0 ? times_[ti].best[d] : 0));
         }
         w.bytes(reinterpret_cast<const uint8_t *>(b.start), 2);
         w.bytes(reinterpret_cast<const uint8_t *>(b.ghost), 2 * b.ghost_n);
+    }
+    for (int at = 0; at < times_n_; at += TIMES_CHUNK) {
+        const int n = std::min(TIMES_CHUNK, times_n_ - at), bytes = (n * TIMES_ITEM + 1) & ~1;
+        w.put(TIMES_TAG);
+        w.put(uint32_t(0));
+        w.put(uint8_t(1));
+        w.put(uint8_t(0xFF));
+        w.put(uint8_t(bytes / 2));
+        w.put(uint16_t(n));
+        w.put(uint16_t(0));
+        w.put(uint16_t(0));
+        w.put(uint16_t(0));
+        w.put(uint16_t(0));  // (start)
+        for (int i = at; i < at + n; ++i) {
+            w.put(times_[i].seed);
+            w.put(times_[i].trail);
+            for (const uint16_t t : times_[i].best) {
+                w.put(t);
+            }
+        }
+        if (n * TIMES_ITEM < bytes) {
+            w.put(uint8_t(0));
+        }
     }
     return w.n <= cap ? w.n : 0;
 }
@@ -182,28 +260,70 @@ void Ridgeback::board_read(const uint8_t *d, int len)
     for (BoardEntry &b : board_) {
         b = BoardEntry{};
     }
+    times_n_ = 0;
     board_seq_ = 0;
     Reader r{d, len};
-    if (!d || len < 4 || r.get<uint32_t>() != 0x31544252) {
+    if (!d || len < 4 || r.get<uint32_t>() != BOARD_TAG) {
         return;
     }
-    for (int e = 0; e < BOARD_ENTRIES && r.size - r.n >= 19; ++e) {
-        BoardEntry &b = board_[e];
+    uint16_t ghost_best[BOARD_ENTRIES][BOARD_DRIVERS] = {};  // (each ghost's times as written with it)
+    int ghosts = 0;
+    while (r.size - r.n >= 21) {
+        BoardEntry b;
+        uint16_t best[BOARD_DRIVERS];
         b.seed = r.get<uint32_t>(), b.used = r.get<uint32_t>(), b.trail = r.get<uint8_t>(), b.leader = r.get<uint8_t>();
         if (b.leader != 0xFF) {
             b.shift = uint8_t(std::min(b.leader >> 4, 5)), b.leader &= 0x0F;
         }
         b.ghost_n = std::min<uint8_t>(r.get<uint8_t>(), GHOST_MAX);
-        for (uint16_t &t : b.best) {
+        for (uint16_t &t : best) {
             t = r.get<uint16_t>();
         }
         r.bytes(reinterpret_cast<uint8_t *>(b.start), 2);
-        r.bytes(reinterpret_cast<uint8_t *>(b.ghost), 2 * b.ghost_n);
+        const uint8_t *ghost = r.skip(2 * b.ghost_n);
         if (!r.ok) {
-            b = BoardEntry{};
             break;
         }
-        board_seq_ = std::max(board_seq_, b.used);
+        if (!b.used) {  // (not a ghost: the best times, when this build knows their version; else passed over)
+            for (int i = 0; b.seed == TIMES_TAG && b.trail == 1 && i < best[0] && (i + 1) * TIMES_ITEM <= 2 * b.ghost_n && times_n_ < BOARD_TIMES; ++i) {
+                const uint8_t *p = ghost + i * TIMES_ITEM;
+                BoardTimes &t = times_[times_n_++];
+                memcpy(&t.seed, p, 4);
+                t.trail = p[4];
+                memcpy(t.best, p + 5, sizeof(t.best));
+            }
+            continue;
+        }
+        if (ghosts < BOARD_ENTRIES) {  // (more than this build keeps: passed over)
+            memcpy(b.ghost, ghost, size_t(2 * b.ghost_n));
+            memcpy(ghost_best[ghosts], best, sizeof(best));
+            board_[ghosts++] = b;
+            board_seq_ = std::max(board_seq_, b.used);
+        }
+    }
+    // the ghosts' times with the table's, each driver's best of the two (a board from before the table, or one an
+    // older build wrote back without it, has only theirs: put in front, the least lately run first, so the latest
+    // end up first)
+    int order[BOARD_ENTRIES];
+    for (int k = 0; k < ghosts; ++k) {
+        int j = k;
+        for (; j > 0 && board_[order[j - 1]].used > board_[k].used; --j) {
+            order[j] = order[j - 1];
+        }
+        order[j] = k;
+    }
+    for (int k = 0; k < ghosts; ++k) {
+        const BoardEntry &b = board_[order[k]];
+        const uint16_t *g = ghost_best[order[k]];
+        const int ti = times_find(b.seed, b.trail);
+        if (ti < 0 && !(g[0] | g[1] | g[2] | g[3])) {
+            continue;  // (none with it, none in the table: none to keep)
+        }
+        BoardTimes &t = ti >= 0 ? times_[ti] : times_take(b.seed, b.trail);
+        for (int i = 0; i < BOARD_DRIVERS; ++i) {
+            const uint16_t a = t.best[i];
+            t.best[i] = a && g[i] ? std::min(a, g[i]) : std::max(a, g[i]);
+        }
     }
 }
 

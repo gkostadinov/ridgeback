@@ -222,6 +222,70 @@ void records()
     check(loaded && na == n && nb == n && !memcmp(plain, skipped, size_t(n)), "a save's records: one from a later build is skipped, the rest kept");
 }
 
+// The trail board keeps each trail's best times apart from the ghosts (16 of them, the least lately run going): runs
+// on later lands never push the first land's times out. Read back, it is written the same; a board from before the
+// times were kept apart (0.3.0's: ghosts only, their times with them) keeps those times.
+void board_times()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    const char *const names[4] = {"Fox", "Hawk", "Bear", "Elk"};
+    games::ridgeback_board_set(*g, nullptr, 0, 0, names);
+    static uint8_t save[2048], board[games::RIDGEBACK_BOARD_CAP], again[games::RIDGEBACK_BOARD_CAP];
+    uint32_t first = 0;
+    if (g->save(save, sizeof(save)) > 12) {
+        memcpy(&first, save + 8, 4);  // (the first land: after the save's magic and version)
+    }
+    struct Seen {
+        int ghosts = 0, times = 0, first = 0, ghosts_end = 0;
+    };
+    auto walk = [&](const uint8_t *b, int n) {  // (the board's entries: ghosts, then the times in chunks with used 0)
+        Seen s;
+        int at = 4;
+        while (at + 21 <= n) {
+            uint32_t seed = 0, used = 0, item = 0;
+            uint16_t count = 0;
+            memcpy(&seed, b + at, 4), memcpy(&used, b + at + 4, 4), memcpy(&count, b + at + 11, 2);
+            for (int i = 0; !used && i < count; ++i) {
+                memcpy(&item, b + at + 21 + 13 * i, 4);
+                ++s.times, s.first += item == first;
+            }
+            s.ghosts += used != 0;
+            at += 21 + 2 * b[at + 10];
+            s.ghosts_end = used ? at : s.ghosts_end;
+        }
+        return s;
+    };
+    Input pick;
+    pick.choice = 0;  // (the new expedition card: a new land)
+    int first_trails = 0, runs = 0;
+    for (int land = 0; land < 8; ++land) {  // (each trail of the first land and seven more, a run of a minute or so)
+        for (int t = 0; g->debug(8, t * 100000 + 600 + t); ++t) {
+            first_trails += land == 0, ++runs;
+        }
+        g->debug(7, 8);
+        g->step(DT, pick);
+        g->take_events();
+    }
+    uint32_t seq = 0;
+    const int n = games::ridgeback_board_get(*g, board, sizeof(board), &seq);
+    const Seen s = walk(board, n);
+    printf("    %d runs on 8 lands: a board of %d bytes, %d ghosts, %d trails' times, %d of the first land's %d\n", runs, n, s.ghosts, s.times, s.first,
+           first_trails);
+    check(first_trails > 0 && s.ghosts == 16 && s.times == 96 && s.first == first_trails, "runs on later lands never push the first land's best times out");
+    auto g2 = games::make_ridgeback();
+    g2->reset(1, false);
+    games::ridgeback_board_set(*g2, board, n, 1, names);
+    seq = 0;
+    const int n2 = games::ridgeback_board_get(*g2, again, sizeof(again), &seq);
+    check(n2 == n && !memcmp(board, again, size_t(n)), "the board read back is written the same");
+    games::ridgeback_board_set(*g2, board, s.ghosts_end, 1, names);  // (0.3.0's: the ghosts alone)
+    seq = 0;
+    const int n3 = games::ridgeback_board_get(*g2, again, sizeof(again), &seq);
+    const Seen s3 = walk(again, n3);
+    check(s3.ghosts == 16 && s3.times == 16 && !memcmp(board, again, size_t(s.ghosts_end)), "a board of ghosts alone (0.3.0's) keeps their times");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -230,6 +294,7 @@ int main()
     scanned();
     lands();
     records();
+    board_times();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

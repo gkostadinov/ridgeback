@@ -17,5 +17,7 @@ int ridgeback_notes(const uint8_t *save, int len, char lines[][64], int max);
 uint32_t ridgeback_board_set(Game &g, const uint8_t *board, int len, int driver, const char *const names[4]);
 // The board when it changed since *seq (its length, *seq brought up to date), else 0. At most RIDGEBACK_BOARD_CAP.
 int ridgeback_board_get(Game &g, uint8_t *out, int cap, uint32_t *seq);
-constexpr int RIDGEBACK_BOARD_CAP = 4 + 16 * (21 + 2 * 240);  // (an entry: seed, used, trail, leader, ghost_n, 4 times, start: 21 B; its ghost)
+// (16 ghosts, an entry each: seed, used, trail, leader, ghost_n, 4 times, start: 21 B, and its ghost; then 96 trails'
+// best times, 13 B each, in chunks of 36 shaped as entries)
+constexpr int RIDGEBACK_BOARD_CAP = 4 + 16 * (21 + 2 * 240) + 3 * 21 + 96 * 13;
 }
