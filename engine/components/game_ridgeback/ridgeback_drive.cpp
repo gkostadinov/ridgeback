@@ -1464,7 +1464,7 @@ void Ridgeback::meteorites(float dt)
             streak_to_ = norm(dir + V3{0, 0.06f, 0});
             static const char *const WAY[8] = {"north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"};
             toast("A falling star came down to the %s!", WAY[int(fmodf(atan2f(dir.x, dir.z) / TAU * 8 + 8.5f, 8))]);
-            events_ |= EV_POWER;
+            events_ |= EV_POWER | EV_STAR;
             break;
         }
     }

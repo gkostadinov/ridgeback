@@ -1961,14 +1961,16 @@ void game_task(void *)
             } ORDER[] = {{games::EV_OVER, RB_SOUND_OVER}, {games::EV_HIT, RB_SOUND_HIT}, {games::EV_FANFARE, RB_SOUND_FANFARE},
                 {games::EV_THUD, RB_SOUND_THUD}, {games::EV_SHIMMER, RB_SOUND_SHIMMER}, {games::EV_SPLASH, RB_SOUND_SPLASH},
                 {games::EV_CLUNK, RB_SOUND_CLUNK}, {games::EV_THUNDER, RB_SOUND_THUNDER}, {games::EV_DISCOVER, RB_SOUND_DISCOVER},
-                {games::EV_LEVEL, RB_SOUND_LEVEL}, {games::EV_WARN, RB_SOUND_WARN}, {games::EV_RUMBLE, RB_SOUND_RUMBLE},
-                {games::EV_POWER, RB_SOUND_POWER}, {games::EV_PICKUP, RB_SOUND_PICKUP}
+                {games::EV_LEVEL, RB_SOUND_LEVEL}, {games::EV_WARN, RB_SOUND_WARN}, {games::EV_RADIO, RB_SOUND_RADIO},
+                {games::EV_RUMBLE, RB_SOUND_RUMBLE}, {games::EV_STAR, RB_SOUND_STAR}, {games::EV_POWER, RB_SOUND_POWER},
+                {games::EV_PICKUP, RB_SOUND_PICKUP}
             };
             int played = 0;
             uint32_t heard = ev & (games::EV_SHIMMER | games::EV_FANFARE | games::EV_DISCOVER)
                              ? ev & ~(games::EV_LEVEL | games::EV_PICKUP)  // (the stinger in place of the plain jingle)
                              : ev;
             heard &= ev & games::EV_RUMBLE ? ~uint32_t(games::EV_THUNDER) : ~0u;  // (thunder far off: its rumble, no crack)
+            heard &= ev & (games::EV_STAR | games::EV_RADIO) ? ~uint32_t(games::EV_POWER) : ~0u;  // (their own, not the flare's)
             for (const auto &o : ORDER) {
                 if ((heard & o.bit) && played < 2) {
                     rb_audio_effect(o.sound);

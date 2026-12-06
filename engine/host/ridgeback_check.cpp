@@ -4,8 +4,8 @@
 // takes a job, keeps the job and the Marks through save() and load() (its progress readable at the save's end), and pays
 // for paint; a save in a new land goes on from the title (resume) as reset() and load() have it, its land made once,
 // and the title keeps the land. Its sound, rendered as the board's audio task would: what a small speaker gives back of
-// the low sounds, the effects by weight, thunder near and far. 30 steps a second with fixed seeds; exits non-zero when a
-// check fails.
+// the low sounds, the effects by weight, thunder near and far, a falling star's and a radio call's own sounds. 30 steps
+// a second with fixed seeds; exits non-zero when a check fails.
 //   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
 #include <math.h>
 #include <stdio.h>
@@ -326,6 +326,43 @@ void thunder()
           "thunder near by cracks; far off it only rumbles (low, still heard on a small speaker)");
 }
 
+// A falling star and a radio call have their own sounds (EV_STAR, EV_RADIO, each with EV_POWER for apps that know only
+// that): the star's whistle falls away before its far thump; the radio's squelch opens on a two-tone call, rising.
+void star_and_radio()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    g->debug(3, 0);  // midnight: falling stars
+    int stars = 0, calls = 0;
+    for (int i = 0; i < 30 * 370; ++i) {  // (the first call some six minutes in)
+        g->step(DT, {});
+        const uint32_t ev = g->take_events();
+        stars += (ev & games::EV_STAR) && (ev & games::EV_POWER), calls += (ev & games::EV_RADIO) && (ev & games::EV_POWER);
+    }
+    static games::Mixer m;
+    static int16_t buf[48000];
+    auto hz = [&](int from_ms, int to_ms) {  // (a tone's pitch, by its zero crossings)
+        int n = 0;
+        for (int i = from_ms * 48 + 1; i < to_ms * 48; ++i) {
+            n += (buf[i - 1] < 0) != (buf[i] < 0);
+        }
+        return double(n) * 1000 / (to_ms - from_ms) / 2;
+    };
+    m = games::Mixer{};
+    m.init(18000);
+    m.play(games::SND_STAR);
+    m.mix(buf, 48000);
+    const double whistle = hz(20, 120), away = hz(800, 900);
+    m = games::Mixer{};
+    m.init(18000);
+    m.play(games::SND_RADIO);
+    m.mix(buf, 24000);
+    const double first = hz(180, 260), second = hz(320, 440);
+    printf("    %d falling stars, %d radio calls; the star's whistle %.0f Hz, falling to %.0f; the call's tones %.0f and %.0f Hz\n", stars, calls,
+           whistle, away, first, second);
+    check(stars > 0 && calls > 0 && whistle > 2 * away && second > 1.2 * first, "a falling star whistles down, a radio call beeps: each its own sound");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -337,6 +374,7 @@ int main()
     low_sounds();
     ranked();
     thunder();
+    star_and_radio();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

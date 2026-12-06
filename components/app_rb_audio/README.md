@@ -12,7 +12,8 @@ mixer (`games_audio.h`, `games::Mixer`). The mixer does the following:
   harmonics, as the mud's suck does: the small speaker gives back little under
   300 Hz, and the ear hears the low note in its harmonics. Thunder near by
   cracks, then rolls; far off (`RB_SOUND_RUMBLE`) it only rumbles, low and
-  dull.
+  dull. A falling star whistles down to a far thump; a radio call opens with
+  a squelch and a two-tone beep.
 - **Engine:** a firing pulse at 70-220 Hz with grit when the tyres spin, and a
   winch motor's whine.
 - **Under the tyres:** a crunch for each surface (stones, dirt, mud with its

@@ -762,7 +762,7 @@ void Ridgeback::radio_call(float dt)
     const V3 dir = norm(V3{stranded_.x - truck_.p.x, 0, stranded_.z - truck_.p.z});
     call_dist_ = int(flat_dist(stranded_, truck_.p) / 10) * 10;
     call_way_ = int(fmodf(atan2f(dir.x, dir.z) / TAU * 8 + 8.5f, 8));
-    events_ |= EV_POWER;
+    events_ |= EV_POWER | EV_RADIO;
     open_menu(M_CALL);
 }
 
