@@ -662,8 +662,8 @@ struct Meteorite {
 };
 constexpr int MAX_METEORS = 3;
 // Wildlife: a few animals about the truck, grazing and wandering, bolting when it comes close (the game
-// moves them; the drawing shows them).
-enum Species : uint8_t { DEER, FOX, BOAR, JACKRABBIT, COYOTE, GOAT, HARE, NSPECIES };
+// moves them; the drawing shows them). The last three the rarer ones, each at its time or weather.
+enum Species : uint8_t { DEER, FOX, BOAR, JACKRABBIT, COYOTE, GOAT, HARE, ELK, LYNX, TORTOISE, NSPECIES };
 struct Animal {
     V3 p{0, 0, 0};
     float yaw = 0, speed = 0, phase = 0, flee = 0, turn_wait = 0;

@@ -196,9 +196,14 @@ void Ridgeback::weather_step(float dt)
         const float r = rng_.f();
         const Temper *t = land_temper(world_.seed(), lands_);
         const float showers = t ? t->showers : 1.f;  // (a later land's: more often, or fewer)
+        desert_shower_ = region_ == DESERT && r > 0.9f;  // (one turn of the mesas' weather in ten: a shower of their own)
         switch (region_) {
         case DESERT:
             weather_goal_.dust = r < 0.3f ? 1.f : 0;
+            weather_goal_.rain = desert_shower_ ? 0.6f : 0.f, weather_goal_.cloud = desert_shower_ ? 1.f : 0.f;
+            if (desert_shower_ && !demo_) {
+                toast("A shower over the mesas: their tortoises come out after rain");
+            }
             break;
         case SNOW:
             weather_goal_.cloud = r < std::min(0.9f, 0.7f * showers) ? 1.f : 0;
@@ -212,7 +217,8 @@ void Ridgeback::weather_step(float dt)
     auto ease = [&](float & v, float goal) {
         v += clampf(goal - v, -dt / 20, dt / 20);
     };
-    ease(weather_.rain, region_ == DESERT || region_ == SNOW ? 0 : weather_goal_.rain);
+    ease(weather_.rain, region_ == SNOW || (region_ == DESERT && !desert_shower_) ? 0 : weather_goal_.rain);
+    dry_t_ = weather_.rain > 0.25f && region_ == DESERT ? 0.f : std::min(dry_t_ + dt, 1e6f);
     ease(weather_.snow, region_ == SNOW ? weather_goal_.snow : 0);
     ease(weather_.dust, region_ == DESERT ? weather_goal_.dust : 0);
     ease(weather_.cloud, std::max(weather_goal_.cloud, std::max(weather_.rain, weather_.snow)));
@@ -1574,6 +1580,8 @@ void Ridgeback::progress(float dt)
     challenges(dt);
     meteorites(dt);
     wildlife(dt);
+    expedition_end(dt);
+    postcards(dt);
     check_feats(dt);
     daily_tell(dt);
     radio_call(dt);
@@ -1830,28 +1838,26 @@ bool Ridgeback::in_sight(const Animal &a, float ahead) const
     return true;
 }
 
-// A kind seen (or photographed) for the first time in this land: the logbook, a reward.
+// A kind seen (or photographed) for the first time in this land: the logbook, a reward; and the album, kept from land
+// to land (one new to it said so).
 void Ridgeback::log_species(const Animal &a, bool photo)
 {
     const bool first_seen = !(species_ >> a.kind & 1);  // (a photo of one never seen: both rewards)
-    species_ = uint8_t(species_ | 1 << a.kind);
+    const bool new_photo = photo && !(album_photos_ >> a.kind & 1);
+    species_ = uint16_t(species_ | 1 << a.kind);
+    album_seen_ = uint16_t(album_seen_ | 1 << a.kind);
     if (photo) {
-        photos_ = uint8_t(photos_ | 1 << a.kind);
+        photos_ = uint16_t(photos_ | 1 << a.kind);
+        album_photos_ = uint16_t(album_photos_ | 1 << a.kind);
         spot_t_ = 0;
     }
     const int pay = int(((photo ? 120 : 90) + (photo && first_seen ? 90 : 0)) * REGION_PAY[region_at(a.p.z)]);
     earn(pay);
     rep_ += 3;
-    int seen = 0;
-    for (int k = 0; k < NSPECIES; ++k) {
-        seen += species_ >> k & 1;
-    }
-    int shot = 0;
-    for (int k = 0; k < NSPECIES; ++k) {
-        shot += photos_ >> k & 1;
-    }
+    const int seen = popcount(album_seen_), shot = popcount(album_photos_);
     if (photo) {
-        toast("A photo of %s! +%d Marks (%d of %d in the album)", species_name(a.kind), pay, shot, int(NSPECIES));
+        toast(new_photo ? "A photo of %s, new in the album! +%d Marks (%d of %d)" : "A photo of %s! +%d Marks (%d of %d in the album)", species_name(a.kind),
+              pay, shot, int(NSPECIES));
     } else {
         toast("You saw %s! +%d Marks (%d of %d kinds; centre one and tap for its photo)", species_name(a.kind), pay, seen, int(NSPECIES));
     }
@@ -1878,8 +1884,10 @@ bool Ridgeback::photo()
 
 // Wildlife: up to four animals out of sight about the truck, a region's kinds (deer and foxes in the
 // pines, boar among the birches, jackrabbits and coyotes on the mesas, goats and hares in the snow; at
-// night only the foxes, coyotes and hares). They graze and wander; close to the truck they bolt away.
-// The first of each kind seen in a land goes in the logbook.
+// night only the foxes, coyotes and hares), and now and then a rarer one at its time: an elk at dawn in
+// the pines, a lynx on the snow by night, a tortoise on the mesas after rain. They graze and wander;
+// close to the truck they bolt away (a tortoise draws into its shell). The first of each kind seen in a
+// land goes in the logbook.
 void Ridgeback::wildlife(float dt)
 {
     const int reg = region_at(truck_.p.z);
@@ -1899,24 +1907,27 @@ void Ridgeback::wildlife(float dt)
             continue;
         }
         ++n;
-        static const float SCARE[NSPECIES] = {16, 10, 13, 7, 12, 15, 6};  // (the small ones sit tight longer)
+        static const float SCARE[NSPECIES] = {16, 10, 13, 7, 12, 15, 6, 20, 12, 5};  // (the small ones sit tight longer)
         const float scare = SCARE[a.kind] * (fabsf(truck_.speed()) > 5 ? 1.6f : 1.f);
         const bool bolting = d < scare && a.flee <= 0;
         if (d < scare) {
             a.flee = 4;
         }
-        // heard: one bolting, a snort and its hooves (a small one's quick feet); now and then a call out to 100 m (a
-        // deer's bark, a boar's grunts, a goat's bleat; a fox's yelps and a coyote's yips mostly by night), as loud
-        // as it is near (the nearest of a step's)
-        static const uint8_t CALL_OF[NSPECIES] = {CALL_DEER, CALL_FOX, CALL_BOAR, CALL_COUNT, CALL_COYOTE, CALL_GOAT, CALL_COUNT};
-        static const float CALL_EVERY[NSPECIES] = {40, 35, 14, 0, 30, 25, 0};  // (about, s: a boar grunts as it roots; 0 never)
-        static const bool HOOVES[NSPECIES] = {true, false, true, false, false, true, false};
+        // heard: one bolting, a snort and its hooves (a small one's quick feet, a tortoise's hiss into its shell); now
+        // and then a call out to 100 m (a deer's bark, a boar's grunts, a goat's bleat, an elk's bugle, a tortoise's
+        // shell knocking on stone; a fox's yelps, a coyote's yips and a lynx's yowl mostly by night), as loud as it is
+        // near (the nearest of a step's)
+        static const uint8_t CALL_OF[NSPECIES] = {CALL_DEER, CALL_FOX, CALL_BOAR, CALL_COUNT, CALL_COYOTE, CALL_GOAT, CALL_COUNT, CALL_ELK, CALL_LYNX, CALL_SHELL};
+        static const float CALL_EVERY[NSPECIES] = {40, 35, 14, 0, 30, 25, 0, 45, 40, 18};  // (about, s: a boar grunts as it roots; 0 never)
+        static const uint8_t BOLT[NSPECIES] = {CALL_HOOVES, CALL_PATTER, CALL_HOOVES, CALL_PATTER, CALL_PATTER, CALL_HOOVES, CALL_PATTER,
+                                               CALL_HOOVES, CALL_PATTER, CALL_HISS
+                                              };
         uint8_t heard = CALL_COUNT;
         if (bolting) {
-            heard = HOOVES[a.kind] ? CALL_HOOVES : CALL_PATTER;
+            heard = BOLT[a.kind];
         } else if (CALL_EVERY[a.kind] > 0 && (a.call -= dt) <= 0) {
             a.call = CALL_EVERY[a.kind] * rng_.range(0.6f, 1.4f);
-            const bool by_night = a.kind == FOX || a.kind == COYOTE;
+            const bool by_night = a.kind == FOX || a.kind == COYOTE || a.kind == LYNX;
             heard = d < 100 && heard_wait_ <= 0 && (night == by_night || rng_.f() < 0.25f) ? CALL_OF[a.kind] : uint8_t(CALL_COUNT);
             heard_wait_ = heard < CALL_COUNT ? rng_.range(12, 30) : heard_wait_;
         }
@@ -1925,17 +1936,19 @@ void Ridgeback::wildlife(float dt)
             heard_ = heard, heard_level_ = near;
             events_ |= EV_CALL;
         }
-        static const float RUN[NSPECIES] = {8.5f, 6.5f, 5.5f, 9.f, 7.5f, 5.5f, 8.f};
+        static const float RUN[NSPECIES] = {8.5f, 6.5f, 5.5f, 9.f, 7.5f, 5.5f, 8.f, 9.5f, 8.f, 0.f};  // (a tortoise stays put, drawn in)
         float want_speed, want_yaw = a.yaw;
         if (a.flee > 0) {
             a.flee -= dt;
             want_speed = RUN[a.kind];
-            want_yaw = atan2f(away.x, away.z) + ((a.kind == JACKRABBIT || a.kind == HARE) ? 0.6f * sinf(a.phase * 0.4f) : 0);  // (the hares zigzag)
+            if (a.kind != TORTOISE) {  // (one drawn in stays as it was, not turning either)
+                want_yaw = atan2f(away.x, away.z) + ((a.kind == JACKRABBIT || a.kind == HARE) ? 0.6f * sinf(a.phase * 0.4f) : 0);  // (the hares zigzag)
+            }
         } else {
             if ((a.turn_wait -= dt) <= 0) {  // graze, then amble a few steps
                 a.turn_wait = rng_.range(2, 6);
                 a.yaw += rng_.range(-1.2f, 1.2f);
-                a.speed = rng_.f() < 0.45f ? 0 : rng_.range(0.5f, 1.2f);
+                a.speed = (rng_.f() < 0.45f ? 0 : rng_.range(0.5f, 1.2f)) * (a.kind == TORTOISE ? 0.2f : 1.f);  // (a tortoise's plod)
             }
             want_speed = a.speed;
         }
@@ -1952,7 +1965,7 @@ void Ridgeback::wildlife(float dt)
         }
         a.phase += dt * (2 + a.speed * 2.2f);
         // seen: near enough the truck to make out (by its size), in front of the camera, nothing of the land between
-        static const float SEE[NSPECIES] = {26, 18, 20, 14, 18, 20, 13};
+        static const float SEE[NSPECIES] = {26, 18, 20, 14, 18, 20, 13, 32, 16, 11};
         if (!(species_ >> a.kind & 1) && !demo_ && d < SEE[a.kind] && in_sight(a, 0.75f)) {
             log_species(a, false);
         } else if (!(photos_ >> a.kind & 1) && !demo_ && !a.hinted && d < 38 && in_sight(a, 0.88f) && hints_[a.kind] < 2 && hint_wait_ <= 0 &&
@@ -1975,6 +1988,16 @@ void Ridgeback::wildlife(float dt)
     if (night) {
         kind = reg == DESERT ? COYOTE : reg == SNOW ? HARE : FOX;
     }
+    {
+        // a rarer one, a third of those met at its time: the sun low of a morning in the pines, night on the snow, the
+        // mesas by day after rain (within five minutes of it)
+        const float sun = sun_elevation();
+        const int rare = reg == PINE && tod_ < 0.5f && sun > -0.35f && sun < 0.5f ? ELK : reg == SNOW && night ? LYNX
+                         : reg == DESERT && !night && dry_t_ < 300 ? TORTOISE : -1;
+        if (rare >= 0 && rng_.below(3) == 0) {
+            kind = uint8_t(rare);
+        }
+    }
     const float ang = atan2f(cam_.fwd.x, cam_.fwd.z) + rng_.range(-1.1f, 1.1f), d = rng_.range(42, 70);  // ahead, out where it will be met
     const V3 at{truck_.p.x + sinf(ang) * d, 0, truck_.p.z + cosf(ang) * d};
     float level;
@@ -1982,7 +2005,7 @@ void Ridgeback::wildlife(float dt)
             world_.trail_distance(at.x, at.z) < 4) {
         return;
     }
-    const int herd = (kind == DEER || kind == GOAT || kind == BOAR) ? 1 + rng_.below(3) : 1;
+    const int herd = (kind == DEER || kind == GOAT || kind == BOAR || kind == ELK) ? 1 + rng_.below(3) : 1;
     for (int h = 0; h < herd; ++h) {
         for (Animal &a : animals_) {
             if (!a.on) {
@@ -1993,6 +2016,213 @@ void Ridgeback::wildlife(float dt)
                 a.yaw = rng_.range(0, TAU), a.turn_wait = rng_.range(0.5f, 3), a.call = rng_.range(1, 8);  // (heard soon: often before seen)
                 break;
             }
+        }
+    }
+}
+
+// ---- the land's end ------------------------------------------------------------------------------
+
+int Ridgeback::frost_top() const
+{
+    int any = -1;
+    for (int i = 0; i < world_.landform_count(); ++i) {
+        const World::Landform &f = world_.landform(i);
+        if (f.region == NREGIONS - 1) {
+            if (f.marked) {
+                return i;
+            }
+            any = any < 0 ? i : any;
+        }
+    }
+    return any;
+}
+
+bool Ridgeback::land_crossed() const  // (a land with no summit on Frost Pass: its pass open is the end)
+{
+    const int top = frost_top();
+    return world_.open_regions >= NREGIONS && (top < 0 || (summits_ >> top & 1));
+}
+
+// The land crossed: Frost Pass open and its summit reached. Its stamp goes in the passport there and then, its card
+// comes up once the view from the top is over and the truck stopped (nothing else up); the stamp turns gold once
+// everything in the land is found. Its counts from where the land began (a land made new: from here).
+void Ridgeback::expedition_end(float dt)
+{
+    if (end_land_ != world_.seed()) {  // (a land begun: its postcards none yet)
+        end_land_ = world_.seed(), end_days0_ = days_, end_m0_ = distance_, end_tows0_ = tows_, end_state_ = 0;
+        cards_ = card_told_ = 0;
+    }
+    if (demo_ || bot_) {
+        return;
+    }
+    if ((end_wait_ -= dt) > 0) {
+        return;
+    }
+    end_wait_ = 0.5f;
+    if (!(end_state_ & END_STAMPED) && land_crossed()) {
+        Stamp s;
+        s.seed = world_.seed(), s.lands = uint8_t(std::min(lands_, 255));
+        s.days = uint16_t(std::min<uint32_t>(days_ - std::min(end_days0_, days_), 65535));
+        s.km10 = uint16_t(std::clamp(int((distance_ - end_m0_) / 100), 0, 65535));
+        s.tows = uint8_t(std::clamp(tows_ - end_tows0_, 0, 255)), s.trails = uint8_t(popcount(ch_done_));
+        for (int i = std::min(stamps_n_, STAMPS - 1); i > 0; --i) {
+            stamps_[i] = stamps_[i - 1];
+        }
+        stamps_[0] = s, stamps_n_ = std::min(stamps_n_ + 1, STAMPS), stamped_ = std::min(stamped_ + 1, 65535);
+        end_state_ |= END_STAMPED;
+        events_ |= EV_SAVE;
+    }
+    if ((end_state_ & END_STAMPED) && !(end_state_ & END_GOLD) && progress() >= 1000) {
+        end_state_ |= END_GOLD, golds_ = std::min(golds_ + 1, stamped_);
+        for (int i = 0; i < stamps_n_; ++i) {
+            if (stamps_[i].seed == world_.seed() && stamps_[i].lands == std::min(lands_, 255)) {
+                stamps_[i].gold = 1;
+                break;
+            }
+        }
+        if (end_state_ & END_SHOWN) {  // (found last, after the card: said; else the card says it)
+            toast("Everything in the land found: its stamp in your passport is gold");
+            events_ |= EV_FANFARE;
+        }
+        events_ |= EV_SAVE;
+    }
+    if ((end_state_ & END_STAMPED) && !(end_state_ & END_SHOWN) && !menu_.open && !map_open_ && summit_view_ <= 0 && ch_ < 0 &&
+            fabsf(truck_.speed()) < 3) {
+        end_state_ |= END_SHOWN;
+        open_menu(M_END);
+        events_ |= EV_FANFARE | EV_LEVEL | EV_SAVE;
+    }
+}
+
+// A stamp's land, as the passport names it: the first, one started afresh, or its number (from the fourth new one, its
+// weather; one of the driver's own, said).
+void Ridgeback::land_label(char *out, int n, const Stamp &s) const
+{
+    const Temper *t = land_temper(s.seed, s.lands);
+    if (s.lands == 0) {
+        snprintf(out, size_t(n), "%s", s.seed == FIRST_LAND ? "The first land" : "A land from scratch");
+    } else {
+        snprintf(out, size_t(n), "Land %d%s%s%s", s.lands + 1, t ? ", " : "", t ? t->name : "", s.seed != family_land(s.lands) ? ", your own" : "");
+    }
+}
+
+// ---- postcards -----------------------------------------------------------------------------------
+
+// A place's moment, by its kind (and where it is): dusk at an arch, a cabin and an overlook; dawn at a giant tree and a
+// cairn (on the snow: fresh snow on it); night at a fire lookout and a hot spring; the weather at a wreck and the falls
+// (the woods' rain or a storm, the mesas' dust, the snow's snowfall).
+Ridgeback::Moment Ridgeback::moment(int s) const
+{
+    const Site &site = world_.site(s);
+    switch (site.kind) {
+    case CAIRN:
+        return site.region == SNOW ? MO_FRESH : MO_DAWN;
+    case GIANT:
+        return MO_DAWN;
+    case TOWER:
+    case SPRING:
+        return MO_NIGHT;
+    case WRECK:
+    case FALLS:
+        return MO_WEATHER;
+    default:  // (an arch, a cabin, an overlook)
+        return MO_DUSK;
+    }
+}
+
+bool Ridgeback::moment_now(int s) const
+{
+    const float sun = sun_elevation();
+    const int region = world_.site(s).region;
+    switch (moment(s)) {
+    case MO_DAWN:
+        return tod_ < 0.5f && sun > -0.25f && sun < 0.4f;
+    case MO_DUSK:
+        return tod_ > 0.5f && sun > -0.25f && sun < 0.4f;
+    case MO_NIGHT:
+        return dusk() > 0.85f;
+    case MO_WEATHER:
+        return storm_t_ >= 0 || (region == SNOW ? weather_.snow > 0.3f : region == DESERT ? weather_.dust > 0.4f || weather_.rain > 0.3f : weather_.rain > 0.3f);
+    default:
+        return world_.fresh > 0.3f;
+    }
+}
+
+const char *Ridgeback::moment_name(int s) const
+{
+    const int region = world_.site(s).region;
+    switch (moment(s)) {
+    case MO_DAWN:
+        return "at dawn";
+    case MO_DUSK:
+        return "at dusk";
+    case MO_NIGHT:
+        return "by night";
+    case MO_WEATHER:
+        return region == SNOW ? "in falling snow" : region == DESERT ? "in the blowing dust" : "in the rain";
+    default:
+        return "in fresh snow";
+    }
+}
+
+int Ridgeback::card_in_view(float far) const
+{
+    const V3 fwd = norm(V3{cam_.fwd.x, 0, cam_.fwd.z} + V3{1e-4f, 0, 0});
+    int best = -1;
+    float bd = far;
+    for (int s = 0; s < world_.site_count(); ++s) {
+        const Site &site = world_.site(s);
+        const V3 to{site.p.x - cam_.pos.x, 0, site.p.z - cam_.pos.z};
+        const float d = flat_dist(site.p, truck_.p);
+        if (site.kind == CAMP || !(found_ >> s & 1) || (cards_ >> s & 1) || d >= bd || dot(norm(to + V3{1e-4f, 0, 0}), fwd) < 0.9f || !moment_now(s)) {
+            continue;
+        }
+        bd = d, best = s;
+    }
+    return best;
+}
+
+// The action's postcard: a place found, in the middle of the view within 70 m, at its moment, stopped (once a land).
+bool Ridgeback::postcard()
+{
+    const int s = demo_ || fabsf(truck_.speed()) > 4 ? -1 : card_in_view(70);
+    if (s < 0) {
+        return false;
+    }
+    const Site &site = world_.site(s);
+    cards_ |= uint64_t(1) << s;
+    postcards_ = std::min(postcards_ + 1, 65535);
+    int all = 0;
+    for (int i = 0; i < world_.site_count(); ++i) {
+        all += world_.site(i).kind != CAMP;
+    }
+    const int pay = int(80 * REGION_PAY[site.region]);
+    earn(pay);
+    rep_ += 2;
+    toast("A postcard: %s %s! +%d Marks (%d of %d here)", site_name(site.name), moment_name(s), pay, popcount(uint32_t(cards_)) + popcount(uint32_t(cards_ >> 32)),
+          all);
+    events_ |= EV_PICKUP | EV_SAVE;
+    return true;
+}
+
+// Stopped by a place found at its moment, its postcard not taken: said, once a visit (till the truck is 120 m off it),
+// one place a second.
+void Ridgeback::postcards(float dt)
+{
+    if (demo_ || bot_ || (card_wait_ -= dt) > 0) {
+        return;
+    }
+    card_wait_ = 1;
+    bool still = !menu_.open && fabsf(truck_.speed()) <= 2 && ch_ < 0;
+    for (int s = 0; s < world_.site_count(); ++s) {
+        const Site &site = world_.site(s);
+        const uint64_t bit = uint64_t(1) << s;
+        const float d = flat_dist(site.p, truck_.p);
+        if (d > 120) {
+            card_told_ &= ~bit;
+        } else if (still && d < 70 && site.kind != CAMP && !(card_told_ & bit) && (found_ & bit) && !(cards_ & bit) && moment_now(s)) {
+            card_told_ |= bit, still = false;
+            toast("%s %s: stop facing it and %s for a postcard", site_name(site.name), moment_name(s), act(false));
         }
     }
 }

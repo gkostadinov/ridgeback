@@ -593,7 +593,7 @@ uint32_t Ridgeback::feats_met() const
     const bool met[NFEATS] = {
         places > 0, regions > 0, explored * 4 >= EXX * EXZ, world_.open_regions >= 2, world_.open_regions >= 3, world_.open_regions >= 4,
         trails > 0, false, n > 0 && trails >= n, popcount(summits_) >= 5, jobs_done_ >= 10, jobs_done_ >= 50, salvaged_ != 0,
-        restored_ != 0, popcount(vehicles_) >= NTRUCKS, kitted, popcount(photos_) >= NSPECIES, distance_ >= 100000, distance_ - tow_at_ >= 30000,
+        restored_ != 0, popcount(vehicles_) >= NTRUCKS, kitted, popcount(album_photos_) >= NSPECIES, distance_ >= 100000, distance_ - tow_at_ >= 30000,
         night_m_ >= 5000, hooks_ >= 10, flips_ > 0, meteors_got_ > 0, popcount(crates_) >= 10, lifetime_ >= 20000, dailies_ >= 5,
     };
     uint32_t m = 0;

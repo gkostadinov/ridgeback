@@ -4186,6 +4186,484 @@ void named_looks()
           "named places look as their names say (a snowcat, a bus, a hay wain, a windpump, an ivy bridge), each land's looks built for it alone");
 }
 
+// ---- albums and the expedition's end
+
+// The rarer animals: each one's call and its bolting heard on a small speaker (a fifth of each above 300 Hz; 100 m off
+// at most a quarter as loud as near by). An elk met at dawn in the pines and not at noon, a lynx on the snow by night
+// and not by day, a tortoise on the mesas in a shower and not when long dry, nor for the next driver after the last
+// one's shower (the truck stopped, those about sent off every ten seconds so others come); each heard as the game says
+// it (EV_CALL, Hud::call): one 40 m off its own call, one close by its bolting (an elk's hooves, a lynx's quick feet, a
+// tortoise's hiss into its shell).
+void rare_animals()
+{
+    using namespace games::rb;
+    static games::Mixer m;
+    static int16_t buf[48000 * 3];
+    bool small = true;
+    double far_ratio = 0;
+    for (int c = games::CALL_ELK; c < games::CALL_COUNT; ++c) {
+        double level[2] = {};
+        for (int k = 0; k < 2; ++k) {
+            m = games::Mixer{};
+            m.init(18000);
+            m.call(games::Call(c), k ? 46 : 256);
+            m.mix(buf, 48000 * 3);
+            level[k] = rms(buf, 48000 * 3);
+            small = small && (k || (level[0] > 200 && above(buf, 48000 * 3) > 0.2));
+        }
+        far_ratio = std::max(far_ratio, level[1] / std::max(level[0], 1.0));
+    }
+    struct Meet {
+        int region, hour, rain, kind, call, bolt, off_hour;
+    };
+    static const Meet MEETS[3] = {{PINE, 26, 0, ELK, games::CALL_ELK, games::CALL_HOOVES, 50}, {SNOW, 2, 0, LYNX, games::CALL_LYNX, games::CALL_PATTER, 50},
+        {DESERT, 45, 1, TORTOISE, games::CALL_SHELL, games::CALL_HISS, 45}
+    };
+    auto about = [](Scene & s, int kind, int seconds) {  // (the seconds one of this kind is about, each one counted)
+        int n = 0;
+        for (int t = 0; t < 30 * seconds; ++t) {
+            s.g->step(DT, {});
+            s.g->take_events();
+            if (t % 30 == 29) {
+                s.g->debug(65, t % 300 == 299);  // (every tenth second: sent off)
+                const Hud h = s.hud();
+                int k = -1, at = 7, used = 0;
+                while (sscanf(h.toast + at, " %d%n", &k, &used) == 1) {
+                    n += k == kind, at += used;
+                }
+            }
+        }
+        return n;
+    };
+    int met[3][2] = {}, called[3] = {}, bolted[3] = {};
+    bool set = true;
+    for (int i = 0; i < 3; ++i) {
+        const Meet &w = MEETS[i];
+        for (int off = 0; off < 2; ++off) {  // (at its time, then not)
+            Scene s;
+            s.blob[AT_OPENED] = 4;
+            if (!s.load() || !s.g->debug(64, w.region)) {
+                set = false;
+                continue;
+            }
+            s.g->debug(3, off ? w.off_hour : w.hour);
+            s.g->debug(63, off ? 0 : w.rain);
+            met[i][off] = about(s, w.kind, 100);
+            if (!off) {  // (one 40 m off: its call; one close by: it bolts)
+                s.g->debug(66, w.kind + 16 * 40);
+                for (int t = 0; t < 60; ++t) {
+                    s.g->step(DT, {});
+                    called[i] += (s.g->take_events() & games::EV_CALL) && s.hud().call == w.call;
+                }
+                s.g->debug(66, w.kind + 16 * 3);
+                for (int t = 0; t < 10; ++t) {
+                    s.g->step(DT, {});
+                    bolted[i] += (s.g->take_events() & games::EV_CALL) && s.hud().call == w.bolt;
+                }
+            }
+        }
+    }
+    int left = -1;
+    {
+        // (the next driver on the same game, as the app has it: a shower over the mesas, the title, then their save, in
+        // the mesas by day with no rain of their own: no tortoise, the last driver's shower not theirs)
+        Scene s;
+        s.blob[AT_OPENED] = 4;
+        if (s.load() && s.g->debug(64, DESERT)) {
+            s.g->debug(63, 1);
+            s.step();
+            s.g->reset(7, true);
+            s.step();
+            s.g->resume(9, s.blob, s.n);
+            s.g->debug(64, DESERT);
+            s.g->debug(3, 45);
+            left = about(s, TORTOISE, 80);
+        }
+    }
+    printf("    the rarer calls on a small speaker: %s; 100 m off at most %.2f of near\n", small ? "each" : "not all", far_ratio);
+    printf("    met (seconds about in 100, at its time and not): an elk at dawn %d, at noon %d; a lynx by night %d, by day %d; a tortoise in a shower %d, "
+           "dry %d (the next driver after a shower, in 80: %d); their calls heard %d, %d, %d; bolting %d, %d, %d\n",
+           met[0][0], met[0][1], met[1][0], met[1][1], met[2][0], met[2][1], left, called[0], called[1], called[2], bolted[0], bolted[1], bolted[2]);
+    check(small && far_ratio < 0.25 && set && met[0][0] > 0 && met[1][0] > 0 && met[2][0] > 0 && !met[0][1] && !met[1][1] && !met[2][1] && !left &&
+          called[0] == 1 && called[1] == 1 && called[2] == 1 && bolted[0] == 1 && bolted[1] == 1 && bolted[2] == 1,
+          "the rarer animals at their times and weather (an elk at dawn, a lynx by night, a tortoise after rain, not the last driver's), heard calling and bolting");
+}
+
+// The message said in the next steps (as the HUD shows each, after those before it) that begins with these words, if
+// one does (else the last said).
+Hud said_next(games::Game &g, const char *words, int steps = 30 * 15)
+{
+    Hud h, said;
+    g.hud(&h);
+    uint32_t seq = h.toast_seq;
+    for (int t = 0; t < steps; ++t) {
+        g.hud(&h);
+        if (h.toast_seq != seq || t == 0) {
+            seq = h.toast_seq, said = h;
+            if (!strncmp(h.toast, words, strlen(words))) {
+                return h;
+            }
+        }
+        g.step(DT, {});
+        g.take_events();
+    }
+    return said;
+}
+
+// The album kept: a rarer animal photographed goes in it (said new), and a new land keeps it (its own logbook afresh:
+// that kind's photo pays there again, not new to the album); the save keeps it, in a record (the fields an older build
+// reads hold the land's first seven kinds); a save without the record (an older build's) gives the land's own.
+void album_kept()
+{
+    using namespace games::rb;
+    constexpr int AT_PHOTOS = SAVE_GEN - 10;  // (the land's kinds photographed, a byte: just before the pin)
+    Scene s;
+    s.blob[AT_OPENED] = 4;
+    Input act, pick;
+    act.action = true, pick.choice = 0;
+    auto photo = [&]() {  // (a tortoise 20 m ahead on the mesas by day, the view settled behind the truck; a tap)
+        s.g->debug(64, DESERT);
+        s.g->debug(3, 45);
+        s.g->debug(66, TORTOISE + 16 * 20);
+        for (int t = 0; t < 30; ++t) {
+            s.step();
+        }
+        s.step(act);
+    };
+    auto album = [](games::Game & g) {  // (the records card's album row: "1 of 10")
+        g.debug(7, M_RECORDS);
+        const int n = atoi(g.menu()->note[1]);
+        Input shut;
+        shut.choice = -2;
+        g.step(DT, shut);
+        g.step(DT, shut);
+        g.take_events();
+        return n;
+    };
+    const bool loaded = s.load();
+    photo();
+    const Hud first = said_next(*s.g, "A photo of");
+    const int one = album(*s.g);
+    s.g->debug(7, M_CONFIRM);  // a new land, the family's next (two taps)
+    s.step(pick);
+    s.step(pick);
+    const int kept = album(*s.g);
+    photo();
+    const Hud again = said_next(*s.g, "A photo of a desert tortoise!");  // (the first's message, put off by a card, may come again first)
+    static uint8_t b[2048];
+    const int n = s.save(b);
+    int at = 0;
+    const bool field = n > 0 && b[AT_PHOTOS] == 0 && save_record(b, n, TAG_ALBUM, &at);  // (the tortoise: the eighth kind on, none in the field)
+    auto back = games::make_ridgeback();
+    back->reset(2, false);
+    const bool reloaded = back->load(b, n);
+    const int after = album(*back);
+    const int n2 = strip_record(b, n, TAG_ALBUM);
+    auto old = games::make_ridgeback();
+    old->reset(2, false);
+    const bool old_loaded = old->load(b, n2);
+    const int older = album(*old);
+    printf("    \"%s\"; in the album %d, after a new land %d; there again: \"%s\"; saved and loaded %d, without the record %d\n", first.toast, one, kept,
+           again.toast, after, older);
+#ifdef APP_FONT
+    const bool whole = note_fits(first.toast) && note_fits(again.toast);
+#else
+    const bool whole = true;
+#endif
+    check(loaded && strstr(first.toast, "new in the album") && one == 1 && kept == 1 && !strncmp(again.toast, "A photo of a desert tortoise!", 29) && field &&
+          reloaded && after == 1 && old_loaded && older == 0 && whole,
+          "the album kept from land to land and in the save (a rarer one in a record an older build skips)");
+}
+
+// The land's end: Frost Pass open is not it, nor a summit short of its own; its summit reached is. The card comes up
+// after the view from the top (its days, km, tows, trails and stamp, its words whole), once; the passport (the
+// records' third row) has its stamp, gold once everything is found (said). Saved and loaded: kept, and not shown again;
+// a save without its records (an older build's) stamps it afresh. The card's next land takes two taps (the expedition
+// ended: the app keeps it aside), the passport going on with it; a new driver's is empty.
+void expedition_complete()
+{
+    using namespace games::rb;
+    auto is_end = [](games::Game & g) {
+        return g.menu() && g.menu()->open && !strcmp(g.menu()->title, "Expedition complete");
+    };
+    auto card_after = [&](games::Game & g, int steps) {  // (the step the card came up at, -1: none)
+        for (int t = 0; t < steps; ++t) {
+            g.step(DT, {});
+            g.take_events();
+            if (is_end(g)) {
+                return t;
+            }
+        }
+        return -1;
+    };
+    auto passport = [](games::Game & g, games::Menu * out) {  // (the records card's third row, then shut: back up to none)
+        g.debug(7, M_RECORDS);
+        Input pick, shut;
+        pick.choice = 2, shut.choice = -2;
+        g.step(DT, pick);
+        *out = *g.menu();
+        for (int k = 0; k < 6 && g.menu()->open; ++k) {
+            g.step(DT, shut);
+        }
+        g.take_events();
+    };
+    Scene s;
+    poke<float>(s.blob, AT_DISTANCE, 52300);  // (the land's counts: 52.3 km driven, three tows)
+    poke<uint16_t>(s.blob, AT_TOWS, 3);
+    const bool loaded = s.load();
+    s.g->debug(60, 1);  // (the passes open, the truck where it was)
+    const int early = card_after(*s.g, 90);
+    s.g->debug(1, 0);  // (a summit, not Frost Pass's)
+    const int other = card_after(*s.g, 300);
+    s.g->debug(60, 0);
+    const int at = card_after(*s.g, 600);
+    const games::Menu end = *s.g->menu();
+    bool whole = true;
+    Input shut;
+    shut.choice = -2;
+    s.step(shut);
+    const int again = card_after(*s.g, 120);
+    games::Menu pass;
+    passport(*s.g, &pass);
+    s.g->debug(61, 0);  // (everything found)
+    const Hud gold = said_next(*s.g, "Everything in the land found");
+    games::Menu pass_gold;
+    passport(*s.g, &pass_gold);
+    {
+        // the best times card (from the card, again by the passport's row): runs on the board, one another driver's
+        // (the longest name, the longest time) and one of this driver's
+        std::unique_ptr<World> w(new World);
+        w->build(FIRST_LAND, 0);
+        static uint8_t blob[8192];
+        const uint32_t tag = 0x31544252;
+        int bn = 4;
+        memcpy(blob, &tag, 4);
+        bn += board_run(blob + bn, FIRST_LAND, 1, 0, w->challenge(0), 0, 1, 65000);
+        bn += board_run(blob + bn, FIRST_LAND, 2, 1, w->challenge(1), 0, 0, 1234);
+        const char *const names[4] = {"Fox", "Abcdefghijk", "Bear", "Elk"};
+        games::ridgeback_board_set(*s.g, blob, bn, 0, names);
+    }
+    s.g->debug(7, M_RECORDS);
+    Input to;
+    for (const int c : {
+                2, 0, 2
+            }) {  // (the passport, this land's stamp: its card; its trails)
+        to.choice = c;
+        s.step(to);
+    }
+    const games::Menu times = *s.g->menu();
+    for (int k = 0; k < 8 && s.g->menu()->open; ++k) {
+        s.step(shut);
+    }
+    static uint8_t b[2048];
+    const int n = s.save(b);
+    int at_end = 0, at_pass = 0;
+    const bool records = save_record(b, n, TAG_LAND_END, &at_end) && save_record(b, n, TAG_PASSPORT, &at_pass);
+    const int bytes = 3 + (b[at_end + 1] | b[at_end + 2] << 8) + 3 + (b[at_pass + 1] | b[at_pass + 2] << 8);
+    auto back = games::make_ridgeback();
+    back->reset(2, false);
+    const bool reloaded = back->load(b, n);
+    const int shown_again = card_after(*back, 120);
+    games::Menu pass_back;
+    passport(*back, &pass_back);
+    // the next land, from the card again (the passport's row for this land): two taps
+    back->debug(7, M_RECORDS);
+    Input pick;
+    pick.choice = 2;
+    back->step(DT, pick);
+    pick.choice = 0;
+    back->step(DT, pick);
+    const bool reopened = is_end(*back);
+    pick.choice = 4;
+    back->step(DT, pick);
+    Hud tap;
+    back->hud(&tap);
+    const bool waits = is_end(*back) && !strcmp(back->menu()->note[4], "Tap again") && !games::ridgeback_ended(*back);
+    back->step(DT, pick);
+    back->take_events();
+    const bool ended = games::ridgeback_ended(*back) && !back->menu()->open;
+    games::Menu pass_next;
+    passport(*back, &pass_next);
+    back->debug(60, 0);  // (the next land crossed at once: its own counts, from nought)
+    const int next_at = card_after(*back, 600);
+    const games::Menu end2 = *back->menu();
+    games::Menu pass2;
+    passport(*back, &pass2);
+    // an older build's save: no records, the land crossed (its stamp afresh, the expedition's counts)
+    const int n2 = strip_record(b, strip_record(b, n, TAG_PASSPORT), TAG_LAND_END);
+    auto old = games::make_ridgeback();
+    old->reset(2, false);
+    const bool old_loaded = old->load(b, n2);
+    const int old_card = card_after(*old, 120);
+    // a new driver
+    auto fresh = games::make_ridgeback();
+    fresh->reset(3, false);
+    games::Menu pass_fresh;
+    passport(*fresh, &pass_fresh);
+    printf("    a summit short of it: card %d; Frost Pass's: up after %.1f s: \"%s\" (%s, %s; %s, %s; %s, %s; %s, %s), whole %d; again %d\n", other,
+           double(at) / 30, end.title, end.row[0], end.note[0], end.row[1], end.note[1], end.row[2], end.note[2], end.row[3], end.note[3], whole, again);
+    printf("    the passport: \"%s\" (%s, %s, %s); everything found: \"%s\", %s; saved (%d bytes of records) and loaded: %s, card %d; next land: "
+           "%d %d %d, \"%s\" (%s); without the records: card %d; a new driver's: \"%s\"\n",
+           pass.title, pass.row[0], pass.note[0], pass.sub[0], gold.toast, pass_gold.note[0], bytes, pass_back.note[0], shown_again, reopened, waits, ended,
+           pass_next.title, pass_next.enabled[0] ? "this land's" : "a land before", old_card, pass_fresh.title);
+#ifdef APP_FONT
+    whole = whole && !card_cut(end) && !card_cut(end2) && !card_cut(times) && !card_cut(pass_gold) && !card_cut(pass2) && note_fits(gold.toast) &&
+            note_fits(tap.toast) && !strncmp(tap.toast, "Tap again", 9);
+#endif
+    printf("    the best times: \"%s\": %s, %s (%s); %s, %s (%s)\n", times.title, times.row[0], times.note[0], times.sub[0], times.row[1], times.note[1],
+           times.sub[1]);
+    printf("    the next land crossed: card %d (%s, %s; %s, %s); the passport: \"%s\" (%s; %s)\n", next_at, end2.row[0], end2.note[0], end2.row[1], end2.note[1],
+           pass2.title, pass2.row[0], pass2.row[1]);
+    check(loaded && early < 0 && other < 0 && at > 0 && !strncmp(times.title, "Best times", 10) && !strcmp(times.note[0], "-") &&
+          !strcmp(times.sub[0], "Abcdefghijk leads: 108:20.0") && !strcmp(times.note[1], "2:03.4") && !strcmp(times.sub[1], "The family's best") && !strcmp(end.row[1], "Tows called") && !strcmp(end.note[0], "52.3 km") && !strcmp(end.note[1], "3") &&
+          !strcmp(end.row[3], "Stamped") && next_at > 0 && !strcmp(end2.note[0], "0.0 km") && !strcmp(end2.note[1], "0") &&
+          !strcmp(pass2.title, "Passport \xC2\xB7 2 lands") && !strcmp(pass2.row[0], "Land 2") && !strcmp(pass2.row[1], "The first land") &&
+          whole && again < 0 && !strcmp(pass.title, "Passport \xC2\xB7 1 land") && !strcmp(pass.row[0], "The first land") && !strcmp(pass.note[0], "stamped") &&
+          !strncmp(gold.toast, "Everything in the land found", 28) && !strcmp(pass_gold.note[0], "gold") && records && bytes < 100 && reloaded &&
+          shown_again < 0 && !strcmp(pass_back.note[0], "gold") && reopened && waits && ended && !strcmp(pass_next.title, "Passport \xC2\xB7 1 land") &&
+          !pass_next.enabled[0] && old_loaded && old_card >= 0 && !strcmp(pass_fresh.title, "Passport \xC2\xB7 0 lands"),
+          "the land's end: Frost Pass's summit, its card once, its stamp in the passport (gold when all is found), kept; the next land in two taps");
+}
+
+// Postcards: every place found in the first land, the truck stopped 30 m off facing it at its moment (each kind's: dusk,
+// dawn, night, the region's weather, fresh snow), is said ("stop facing it and tap up top": the action as the thumbs
+// have it) and a tap takes its postcard, once; at noon in clear weather none (the tap is the usual tap). The album's row
+// counts them, the postcards card (its words whole) has each found place's moment and the taken ones; saved and loaded,
+// kept; a new land's places none taken yet, the album's count kept; a save without the record (an older build's): none.
+void postcards_taken()
+{
+    using namespace games::rb;
+    Scene s;
+    const bool loaded = s.load();
+    Input tap;
+    tap.action = true;
+    auto closed = [](games::Game & g) {
+        Input out;
+        out.choice = -2;
+        for (int k = 0; k < 8 && g.menu()->open; ++k) {
+            g.step(DT, out);
+        }
+        g.take_events();
+    };
+    auto album = [&](games::Game & g, games::Menu * cards) {  // (the album's postcards row; its card's first page)
+        g.debug(7, M_ALBUM);
+        const int n = atoi(g.menu()->note[5]);
+        Input pick;
+        pick.choice = 5;
+        g.step(DT, pick);
+        *cards = *g.menu();
+        closed(g);
+        return n;
+    };
+    // (the messages said in the next steps, in turn, as the HUD shows them: whether one has these words; it, if so)
+    auto told = [](games::Game & g, const char *words, int steps, char *out = nullptr) {
+        Hud h;
+        g.hud(&h);
+        uint32_t seq = h.toast_seq;
+        for (int t = 0; t < steps; ++t) {
+            g.step(DT, {});
+            g.take_events();
+            g.hud(&h);
+            if (h.toast_seq != seq) {
+                seq = h.toast_seq;
+                if (strstr(h.toast, words)) {
+                    if (out) {
+                        snprintf(out, sizeof(Hud{}.toast), "%s", h.toast);
+                    }
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    auto count = [&](games::Game & g) {  // (the postcards taken in all, as the album says)
+        games::Menu m;
+        return album(g, &m);
+    };
+    // (taps, a second apart, till its postcard is said: the first may only end a view out over a drop, the camera turned
+    // from the place; the card a tap opens shut)
+    auto tapped = [&](char *got) {
+        for (int k = 0; k < 3; ++k) {
+            s.step(tap);
+            closed(*s.g);
+            if (told(*s.g, "A postcard: ", k < 2 ? 30 : 600, got)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    static const char *const MOMENTS[] = {"at dawn", "at dusk", "by night", "in the rain", "in the blowing dust", "in falling snow", "in fresh snow"};
+    int places = 0, taken = 0, hinted = 0, again = -1, noon = -1, seen = 0, fits = 1;
+    for (int i = 0; i < 48; ++i) {
+        if (!s.g->debug(67, i)) {
+            continue;
+        }
+        if (noon < 0) {  // (the first at noon first, the sky clear: nothing said, no postcard, the tap the usual tap)
+            s.g->debug(67, i + 64);
+            noon = told(*s.g, "for a postcard", 90);
+            tapped(nullptr);
+            noon += count(*s.g);
+            s.g->debug(67, i);
+        }
+        ++places;
+        char hint[sizeof(Hud{}.toast)] = "", got[sizeof(Hud{}.toast)] = "";
+        hinted += told(*s.g, "stop facing it and tap up top for a postcard", 600, hint);  // (said as it stands there)
+        if (!tapped(got)) {
+            continue;
+        }
+        ++taken;
+        for (int k = 0; k < 7; ++k) {
+            seen |= (strstr(got, MOMENTS[k]) != nullptr) << k;
+        }
+#ifdef APP_FONT
+        fits = fits && note_fits(got) && note_fits(hint);
+#endif
+        if (again < 0) {  // (the same place again at its moment: once a land)
+            const int had = count(*s.g);
+            s.g->debug(67, i);
+            tapped(nullptr);
+            again = count(*s.g) - had;
+        }
+    }
+    games::Menu cards;
+    const int counted = album(*s.g, &cards);
+    bool whole = true;
+#ifdef APP_FONT
+    whole = !card_cut(cards);
+#endif
+    static uint8_t b[2048];
+    const int n = s.save(b);
+    auto back = games::make_ridgeback();
+    back->reset(2, false);
+    const bool reloaded = back->load(b, n);
+    games::Menu cards_back;
+    const int kept = album(*back, &cards_back);
+    back->debug(7, M_CONFIRM);  // (a new land: two taps)
+    Input pick;
+    pick.choice = 0;
+    back->step(DT, pick);
+    back->step(DT, pick);
+    back->take_events();
+    games::Menu cards_next;
+    const int next = album(*back, &cards_next);
+    const int n2 = strip_record(b, n, TAG_POSTCARDS);
+    auto old = games::make_ridgeback();
+    old->reset(2, false);
+    const bool old_loaded = old->load(b, n2);
+    games::Menu cards_old;
+    const int older = album(*old, &cards_old);
+    printf("    %d places, %d said at their moment, %d postcards (", places, hinted, taken);
+    for (int k = 0; k < 7; ++k) {
+        printf("%s%s", seen >> k & 1 ? MOMENTS[k] : "-", k < 6 ? ", " : ")");
+    }
+    printf("; again %d, at noon %d; the album %d, \"%s\" (%s, %s), whole %d; loaded %d \"%s\"; a new land %d \"%s\"; without the record %d\n", again, noon, counted,
+           cards.title, cards.row[0], cards.sub[0], whole, kept, cards_back.title, next, cards_next.title, older);
+    check(loaded && places > 20 && taken == places && hinted == places && seen == 127 && again == 0 && noon == 0 && counted == places && whole && fits &&
+          reloaded && kept == places && strstr(cards_back.title, "Postcards") && next == places && strstr(cards_next.title, "\xC2\xB7 0 of") && old_loaded &&
+          older == 0,
+          "postcards: each place found at its moment (dusk, dawn, night, its weather, fresh snow), once a land, in the album; kept, a new land's afresh");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -4260,6 +4738,10 @@ int main()
     storm_front();
     gale_trunk();
     named_looks();
+    rare_animals();
+    album_kept();
+    expedition_complete();
+    postcards_taken();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
