@@ -873,7 +873,11 @@ void Ridgeback::open_menu(MenuKind k)
             snprintf(note, sizeof(note), "worth %d", part_trade(p));
             row(2, q.camp >= 0 && marks_ + part_trade(p) + room >= q.cost, note, "Hand over the %s", tier_name(p, tiers_[p]));
             char sub[48];
-            snprintf(sub, sizeof(sub), "%s back to %s", PARTS[p].name, tier_name(p, tiers_[p] - 1));
+            if (part_trade(p) > q.cost) {  // (worth more than the tow: the difference back, off the slate first)
+                snprintf(sub, sizeof(sub), "%s back to %s, %d change", PARTS[p].name, tier_name(p, tiers_[p] - 1), part_trade(p) - q.cost);
+            } else {
+                snprintf(sub, sizeof(sub), "%s back to %s", PARTS[p].name, tier_name(p, tiers_[p] - 1));
+            }
             deco(2, PART_ICON[p], sub);
         } else {
             row(2, false, "", "Hand over a part");
@@ -1191,6 +1195,7 @@ void Ridgeback::choose(int c)
             snprintf(part, sizeof(part), "%s", tier_name(p, tiers_[p]));
             const int bill = q.cost - std::min(q.cost, part_trade(p)), paid = std::min(marks_, bill);  // (the part first: the Marks kept)
             marks_ -= paid, owed_ += bill - paid;
+            give_back(part_trade(p) - q.cost);  // (worth more than the tow: the difference back)
             --tiers_[p];
             memcpy(stash_[vehicle_], tiers_, NPARTS);
             apply_parts();

@@ -141,7 +141,7 @@ constexpr FeatInfo FEATS[NFEATS] = {
     {"Fully kitted", "Fit the best of every part to a truck", ICON_COG},
     {"Wildlife album", "Photograph every kind of animal", ICON_CAMERA},
     {"Long haul", "Drive 100 km", ICON_TRUCK},
-    {"Self-reliant", "Drive 30 km with no tow", ICON_STAKE},
+    {"Self-reliant", "Drive 30 km since your last tow", ICON_STAKE},
     {"Night owl", "Drive 5 km by night", ICON_MOON},
     {"Winch hand", "Winch the truck 10 times", ICON_HOOK},
     {"Back on its wheels", "Right a truck that rolled", ICON_WRENCH},
@@ -234,6 +234,7 @@ enum SaveTag : uint8_t {
     // the land and its trails (10-19)
     // driving (20-29)
     // jobs, tows and rewards (30-39)
+    TAG_SINCE_TOW = 30,  // the distance driven since the last tow (m, float)
     // the save itself (40-49)
     // a driver's first steps, the family's lands (50-59)
     // drawing (60-69)
@@ -359,7 +360,8 @@ private:
     uint64_t found_ = 0;
     uint8_t explored_[EXPLORED_BYTES] = {};
     float distance_ = 0;
-    int tows_ = 0;  // tows called (an achievement's: never once)
+    int tows_ = 0;       // tows called
+    float tow_at_ = 0;  // the distance driven when the last one came (Self-reliant counts 30 km from it)
     uint8_t paint_[NTRUCKS] = {0, 3, 5, 1, 6};  // each truck's paint (livery_ is the one driven)
     uint32_t custom_[NTRUCKS] = {};             // and its own colour, from the camera (0xFFRRGGBB; 0: none taken)
     bool camera_ = false, scan_ = false;         // the app has a camera; the paint shop waits for a colour from it
@@ -844,8 +846,15 @@ private:
         return p == P_ENGINE ? ENGINES[vehicle_][t] : PARTS[p].what[t];
     }
     int settle(int bill, bool parts, char *how, int how_n);
+    // Change for a part handed over that was worth more than its bill: off the slate first, the rest in Marks.
+    void give_back(int change)
+    {
+        const int off = std::min(owed_, std::max(0, change));
+        owed_ -= off, marks_ += std::max(0, change) - off;
+    }
 
-    void towed(const TowQuote &q, int paid, int slated, const char *part);
+    // (left: why a tow came as the save was loaded, said before what it cost)
+    void towed(const TowQuote &q, int paid, int slated, const char *part, const char *left = nullptr);
     void passer_by(const TowQuote &q);
 
     void service();

@@ -288,7 +288,7 @@ uint32_t Ridgeback::feats_met() const
     const bool met[NFEATS] = {
         places > 0, regions > 0, explored * 4 >= EXX * EXZ, world_.open_regions >= 2, world_.open_regions >= 3, world_.open_regions >= 4,
         trails > 0, false, n > 0 && trails >= n, popcount(summits_) >= 5, jobs_done_ >= 10, jobs_done_ >= 50, salvaged_ != 0,
-        restored_ != 0, popcount(vehicles_) >= NTRUCKS, kitted, popcount(photos_) >= NSPECIES, distance_ >= 100000, distance_ >= 30000 && tows_ == 0,
+        restored_ != 0, popcount(vehicles_) >= NTRUCKS, kitted, popcount(photos_) >= NSPECIES, distance_ >= 100000, distance_ - tow_at_ >= 30000,
         night_m_ >= 5000, hooks_ >= 10, flips_ > 0, meteors_got_ > 0, popcount(crates_) >= 10, lifetime_ >= 20000, dailies_ >= 5,
     };
     uint32_t m = 0;
@@ -472,8 +472,9 @@ int Ridgeback::part_for(int bill) const
     return best;
 }
 
-// A bill paid as far as it goes: Marks, then the slate, then a part handed over (parts: allowed to). Returns what
-// was left unpaid (let go), and says how in how (a part's name, when one went).
+// A bill paid as far as it goes: Marks, then the slate, then a part handed over (parts: allowed to; worth more than
+// the rest of the bill, the difference back). Returns what was left unpaid (let go), and says how in how (a part's
+// name, when one went).
 int Ridgeback::settle(int bill, bool parts, char *how, int how_n)
 {
     how[0] = 0;
@@ -485,6 +486,7 @@ int Ridgeback::settle(int bill, bool parts, char *how, int how_n)
         const int p = part_for(bill);
         if (p >= 0) {
             snprintf(how, how_n, "%s", tier_name(p, tiers_[p]));
+            give_back(part_trade(p) - bill);  // (worth more than was left to pay: the difference back)
             bill -= std::min(bill, part_trade(p));
             --tiers_[p];
             memcpy(stash_[vehicle_], tiers_, NPARTS);
@@ -494,23 +496,36 @@ int Ridgeback::settle(int bill, bool parts, char *how, int how_n)
     return bill;
 }
 
-// Towed to the quote's base: paid (Marks, slate) and maybe a part handed over.
-void Ridgeback::towed(const TowQuote &q, int paid, int slated, const char *part)
+// Towed to the quote's base: paid (Marks, slate) and maybe a part handed over (its change: Marks back, or the slate
+// down). Said as it went: what was handed over, the Marks, the slate.
+void Ridgeback::towed(const TowQuote &q, int paid, int slated, const char *part, const char *left)
 {
     if (job_.kind == J_DELIVER && job_.value > 0.5f) {
         job_.value *= 0.5f;  // (the cargo rode on the tow truck: half pay, if it is delivered that way)
     }
-    camp_ = q.camp;
+    if (q.camp >= 0) {  // (always one: the first camp's pass is never closed)
+        camp_ = q.camp;
+        spawn_at_camp(q.camp);
+    }
     fuel_ = std::max(fuel_, 5.f), condition_ = std::max(condition_, 0.1f);
-    spawn_at_camp(q.camp);
     ++tows_;
-    const char *to = site_name(world_.site(q.camp).name);
-    if (part[0]) {
-        toast("Towed to %s: they took your %s%s", to, part, paid > 0 ? " and some Marks" : "");
-    } else if (slated > 0) {
-        toast("Towed to %s: -%d Marks, %d on your slate", to, paid, slated);
+    tow_at_ = distance_;  // (Self-reliant counts from here)
+    char marks[24] = "", slate[32] = "", bill[64];
+    if (paid != 0) {
+        snprintf(marks, sizeof(marks), paid > 0 ? "-%d Marks" : "+%d Marks", abs(paid));
+    }
+    if (slated != 0) {
+        snprintf(slate, sizeof(slate), slated > 0 ? "%d on your slate" : "%d off your slate", abs(slated));
+    }
+    // (the slate down: a part's change, which goes there first; then any Marks back)
+    snprintf(bill, sizeof(bill), "%s%s%s", slated < 0 ? slate : marks, marks[0] && slate[0] ? ", " : "", slated < 0 ? marks : slate);
+    const char *to = site_name(world_.site(camp_).name);
+    if (left && part[0]) {  // (on load, why first; with a part, the camp's name left out for room: the truck stands at it)
+        toast("%s. Towed in for your %s%s%s", left, part, bill[0] ? ": " : "", bill);
+    } else if (part[0]) {
+        toast("Towed to %s for your %s%s%s", to, part, bill[0] ? ": " : "", bill);
     } else {
-        toast("Towed to %s: -%d Marks", to, paid);
+        toast("%s%sTowed to %s: %s", left ? left : "", left ? ". " : "", to, bill[0] ? bill : "the bill let go");
     }
     events_ |= EV_SAVE;
 }

@@ -226,6 +226,8 @@ void records()
 // ---- jobs, tows and rewards: a save's fields where SAVE_VERSION 15 put them (they stay put), changed to set a scene
 
 constexpr int AT_MARKS = 12, AT_REP = 20, AT_TIERS = 24, AT_FOUND = 38, AT_DISTANCE = 472, AT_JOBS = 476, AT_OPENED = 515, AT_OWED = 517;
+constexpr int AT_JACKS = 590, AT_ROLLED = 591, AT_FEATS = 677, AT_TOWS = 689, AT_RECORDS = 721;  // (the records: after the fields)
+constexpr int F_SELF = 18, TAG_SINCE_TOW = 30;  // (the game's Feat and SaveTag)
 
 template <class T>
 void poke(uint8_t *b, int at, T v)
@@ -238,6 +240,27 @@ T peek(const uint8_t *b, int at)
     T v;
     memcpy(&v, b + at, sizeof(T));
     return v;
+}
+
+// Where a record's bytes start in a save (-1: none of that tag), and the save without it (as a build before it wrote it).
+int record_at(const uint8_t *b, int n, int tag)
+{
+    for (int at = AT_RECORDS; at + 3 <= n && b[at] != 0; at += 3 + peek<uint16_t>(b, at + 1)) {
+        if (b[at] == tag) {
+            return at + 3;
+        }
+    }
+    return -1;
+}
+int strip_record(uint8_t *b, int n, int tag)
+{
+    const int at = record_at(b, n, tag);
+    if (at < 0) {
+        return n;
+    }
+    const int len = 3 + peek<uint16_t>(b, at - 2);
+    memmove(b + at - 3, b + at - 3 + len, size_t(n - (at - 3 + len)));
+    return n - len;
 }
 
 // A run at the first camp, its save (to change), and a game that loads it (afresh: what the load said is the message).
@@ -341,6 +364,92 @@ void job_slots()
     check(slots == 36 && work == slots, "late in an expedition, every job slot offers work");
 }
 
+// A tow made as a save is loaded (left on its roof, no jack): it says what it took as a tow in play does (here the
+// slate: no Marks), and counts as a tow: one more, and Self-reliant counts from it.
+void tow_on_load()
+{
+    Scene s;
+    s.blob[AT_ROLLED] = 1, s.blob[AT_JACKS] = 0;
+    poke<int32_t>(s.blob, AT_MARKS, 0);
+    poke<float>(s.blob, AT_DISTANCE, 5000);
+    const bool loaded = s.load();
+    const Hud h = s.hud();
+    static uint8_t b[2048];
+    const int n = s.save(b), since = record_at(b, n, TAG_SINCE_TOW);
+    printf("    \"%s\"\n", h.toast);
+    check(loaded && strstr(h.toast, "Left on its roof. Towed to") && strstr(h.toast, "on your slate") && !strstr(h.toast, "Marks") &&
+          peek<uint16_t>(b, AT_TOWS) == 1 && since > 0 && peek<float>(b, since) < 1,
+          "a tow as a save loads: said as it went (the slate), and counted as a tow");
+}
+
+// A part handed over for a tow, worth more than the tow: the difference back, off the slate first, the rest in Marks.
+void tow_change()
+{
+    Scene s;
+    static const uint8_t TIERS[10] = {3};  // (the turbo V6, worth 1300 handed over; nothing else above stock)
+    memcpy(s.blob + AT_TIERS, TIERS, sizeof(TIERS));
+    poke<int32_t>(s.blob, AT_MARKS, 0);
+    poke<int32_t>(s.blob, AT_OWED, 100);
+    s.load();
+    s.g->debug(7, 17);  // the tow card (M_TOW)
+    const games::Menu *m = s.g->menu();
+    const int cost = atoi(m->note[0]);
+    const bool offered = !strcmp(m->row[2], "Hand over the 4.0 V6 turbo") && strstr(m->sub[2], "change");
+    Input pick;
+    pick.choice = 2;
+    s.step(pick);
+    const Hud h = s.hud();
+    static uint8_t b[2048];
+    s.save(b);
+    printf("    a %d-Mark tow for the 1300 turbo, 100 owed: \"%s\"\n", cost, h.toast);
+    check(offered && cost > 0 && h.score == 1300 - cost - 100 && peek<int32_t>(b, AT_OWED) == 0 && b[AT_TIERS] == 2 && strstr(h.toast, "100 off your slate"),
+          "a part worth more than its tow: the difference back, off the slate first");
+}
+
+// Self-reliant: 30 km since the last tow. A save from before the count: never towed, all its distance counts; towed,
+// from then on. With the count, the title says how far, and the last few metres earn it.
+void self_reliant()
+{
+    static uint8_t b[2048];
+    auto earned = [&](Scene & s) {
+        for (int i = 0; i < 30 * 4; ++i) {  // (achievements are looked at once a second)
+            s.step();
+        }
+        s.save(b);
+        return (peek<uint32_t>(b, AT_FEATS) >> F_SELF & 1) != 0;
+    };
+    Scene never, towed, near;
+    never.n = strip_record(never.blob, never.n, TAG_SINCE_TOW);
+    poke<float>(never.blob, AT_DISTANCE, 31000);
+    never.load();
+    const bool never_earns = earned(never);
+    towed.n = strip_record(towed.blob, towed.n, TAG_SINCE_TOW);
+    poke<float>(towed.blob, AT_DISTANCE, 31000);
+    poke<uint16_t>(towed.blob, AT_TOWS, 1);
+    towed.load();
+    const bool towed_earns = earned(towed);
+    const int since = record_at(b, towed.save(b), TAG_SINCE_TOW);
+    const float from = since > 0 ? peek<float>(b, since) : -1;
+    const int at = record_at(near.blob, near.n, TAG_SINCE_TOW);
+    poke<float>(near.blob, AT_DISTANCE, 40000);
+    poke<uint16_t>(near.blob, AT_TOWS, 2);
+    if (at > 0) {
+        poke<float>(near.blob, at, 29995);  // (5 m to go)
+    }
+    near.load();
+    char notes[3][64] = {};
+    games::ridgeback_notes(b, near.save(b), notes, 3);
+    Input go;
+    go.y = 1;
+    for (int i = 0; i < 30 * 5; ++i) {
+        near.step(go);
+    }
+    const bool near_earns = earned(near);
+    printf("    \"%s\"\n", notes[0]);
+    check(never_earns && !towed_earns && from >= 0 && from < 50, "a save from before the count: never towed, all of it counts; towed, from then");
+    check(at > 0 && strstr(notes[0], "Self-reliant: 29 of 30 km since the last tow") && near_earns, "Self-reliant: 30 km since the last tow");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -351,6 +460,9 @@ int main()
     records();
     storm_pay();
     job_slots();
+    tow_on_load();
+    tow_change();
+    self_reliant();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

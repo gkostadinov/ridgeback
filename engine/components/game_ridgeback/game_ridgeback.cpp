@@ -266,21 +266,13 @@ bool Ridgeback::load(const uint8_t *d, int size)
     const bool drowned = have_spot && world_.water(spot_x, spot_z, &spot_level) && spot_level - world_.ground(spot_x, spot_z) > wade();
     const bool spot_ok = have_spot && region_at(spot_z) < world_.open_regions && fabsf(spot_x) < HALF_W - 40 && !world_.water(spot_x, spot_z, &level);
     const bool jack = rolled && !drowned && spot_ok && jacks_ > 0;  // (on its roof with a jack left: righted there, as a tap would)
-    if ((rolled || drowned) && have_spot && !jack) {  // left on its roof or in deep water: the tow it would have needed, then the camp
+    const bool towed_in = (rolled || drowned) && have_spot && !jack;
+    if (towed_in) {  // left on its roof or in deep water: the tow it would have needed, then the camp (a tow, as in play)
         const TowQuote q = tow_quote({spot_x, 0, spot_z}, rolled, 0);
+        const int marks0 = marks_, owed0 = owed_;
         char part[32];
         settle(q.cost, true, part, sizeof(part));  // (Marks, the slate, then a part: the tow firm is paid somehow)
-        if (q.camp >= 0) {
-            camp_ = q.camp;
-            spawn_at_camp(camp_);
-        }
-        fuel_ = std::max(fuel_, 5.f), condition_ = std::max(condition_, 0.1f);
-        if (part[0]) {
-            toast("%s: towed to %s for %d Marks; they kept your %s", rolled ? "Left on its roof" : "Left in deep water", site_name(world_.site(camp_).name),
-                  q.cost, part);
-        } else {
-            toast("%s: towed to %s, -%d Marks", rolled ? "Left on its roof" : "Left in deep water", site_name(world_.site(camp_).name), q.cost);
-        }
+        towed(q, marks0 - marks_, owed_ - owed0, part, rolled ? "Left on its roof" : "Left in deep water");
     } else if (spot_ok) {
         // where it was left, on its wheels (on its roof: righted with a jack near there)
         truck_.place({spot_x, world_.ground(spot_x, spot_z) + 1.2f, spot_z}, spot_yaw);
@@ -312,6 +304,9 @@ bool Ridgeback::load(const uint8_t *d, int size)
     reset_records();
     for (int i = 0; i < n_records; ++i) {
         load_record(records[i].tag, records[i].d, records[i].len);
+    }
+    if (towed_in) {
+        tow_at_ = distance_;  // (Self-reliant from the tow just made: the record was kept before it)
     }
     score_ = marks_;
     refresh_hud_line();
@@ -377,7 +372,7 @@ void Ridgeback::board(char out[NOTES][NOTE_LEN]) const
         {F_WINCH, hooks_, 10, "winch pulls"},
         {F_NIGHT, int(night_m_ / 1000), 5, "km by night"},
         {F_FAR, int(distance_ / 1000), 100, "km driven"},
-        {F_SELF, tows_ == 0 ? int(distance_ / 1000) : -1, 30, "km with no tow"},
+        {F_SELF, int((distance_ - tow_at_) / 1000), 30, tows_ ? "km since the last tow" : "km with no tow"},
         {F_RICH, lifetime_, 20000, "Marks earned"},
         {F_FLEET, popcount(vehicles_), NTRUCKS, "trucks"},
         {F_ALBUM, popcount(photos_), NSPECIES, "animals photographed"},
@@ -528,6 +523,9 @@ void Ridgeback::save_records(Writer &w) const
     // the land and its trails
     // driving
     // jobs, tows and rewards
+    put_record(w, TAG_SINCE_TOW, [&](Writer & rec) {
+        rec.put(distance_ - tow_at_);
+    });
     // the save itself
     // a driver's first steps, the family's lands
     // drawing
@@ -547,6 +545,11 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
     // the land and its trails
     // driving
     // jobs, tows and rewards
+    case TAG_SINCE_TOW: {
+        const float since = r.get<float>();
+        tow_at_ = r.ok ? distance_ - clampf(since, 0, distance_) : tow_at_;
+        break;
+    }
     // the save itself
     // a driver's first steps, the family's lands
     // drawing
@@ -565,6 +568,7 @@ void Ridgeback::reset_records()
     // the land and its trails
     // driving
     // jobs, tows and rewards
+    tow_at_ = tows_ ? distance_ : 0;  // (never towed: all of it counts; towed: from here, when is not known)
     // the save itself
     // a driver's first steps, the family's lands
     // drawing
@@ -1129,7 +1133,7 @@ void Ridgeback::new_expedition(uint32_t land,  float rough)
     }
     found_ = 0;
     memset(explored_, 0, sizeof(explored_));
-    distance_ = 0, tows_ = 0;
+    distance_ = 0, tows_ = 0, tow_at_ = 0;
     salvaged_ = 0, tow_ = -1, tow_free_ = false;
     job_ = Job{};
     pin_on_ = false;
