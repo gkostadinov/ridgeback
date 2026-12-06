@@ -18,6 +18,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "mosaico_module_interact.h"
+#include "mosaico_module_joystick.h"
 #include "mosaico_module_mgr.h"
 #include "touch_sensor_lowlevel.h"
 #include "freertos/FreeRTOS.h"
@@ -50,6 +51,7 @@ struct {
     int skip_run = 0;  // such polls in a row (past 150 ms of them the fingers are taken as lifted: a lost release report)
     rb_motion_t motion = {};
     std::atomic<int> key_clicks{0};  // the AI key's clicks the game hasn't taken
+    rb_stick_t stick = {};           // the Joystick module as last read (its own task: under the lock)
     // the scripted touch
     Key keys[32];
     int count = 0;
@@ -195,6 +197,75 @@ void module_task(void *)
             }
         }
         vTaskDelay(pdMS_TO_TICKS(15));
+    }
+}
+
+// The Joystick module in the left slot and the Interaction module in the right both need the ADC's first unit (the
+// stick's x on GPIO 48, the light sensor on GPIO 46), and only one driver can hold a unit: the Interaction module keeps
+// it (its pedals and sensors), the joystick is let go (the other way round, they share nothing).
+bool stick_clash()
+{
+    const auto is = [](mosaico_module_mgr_slot_t slot, mosaico_board_type_t type) {
+        mosaico_module_mgr_info_t m = {};
+        return mosaico_module_mgr_get_info(slot, &m) == ESP_OK && m.presence == MOSAICO_MODULE_PRESENCE_PRESENT &&
+               m.descriptor_state == MOSAICO_MODULE_DESCRIPTOR_VALID && m.eeprom.board_type == type;
+    };
+    return is(MOSAICO_MODULE_MGR_SLOT_RIGHT, MOSAICO_BOARD_TYPE_INTERACT) && is(MOSAICO_MODULE_MGR_SLOT_LEFT, MOSAICO_BOARD_TYPE_HANDLE);
+}
+
+// The Joystick module (either slot): looked for now and then, claimed (as the Interaction module is), read every 10 ms
+// while it is fitted (its own calibration runs as it is read: circle the stick, then let it go).
+void stick_task(void *)
+{
+    mosaico_module_mgr_init(nullptr);  // (idempotent)
+    mosaico_joystick_handle_t stick = nullptr;
+    int reads = 0, misses = 0;
+    bool told = false;  // (the clash: said once)
+    const auto show = [](const rb_stick_t &s) {
+        taskENTER_CRITICAL(&I.lock);
+        I.stick = s;
+        taskEXIT_CRITICAL(&I.lock);
+    };
+    for (;;) {
+        rb_stick_t now = {};
+        if (!stick) {
+            now.clash = stick_clash();
+            if (now.clash && !told) {
+                ESP_LOGW(TAG, "Joystick module (left) left alone: the Interaction module (right) needs its ADC; swap them round to use both");
+            }
+            told = now.clash;
+            mosaico_joystick_config_t cfg = MOSAICO_JOYSTICK_DEFAULT_CONFIG();
+            cfg.discovery_timeout_ms = 300;
+            if (now.clash || mosaico_joystick_new(&cfg, &stick) != ESP_OK) {
+                stick = nullptr;
+                show(now);
+                vTaskDelay(pdMS_TO_TICKS(5000));  // a short look now and then
+                continue;
+            }
+            ESP_LOGI(TAG, "Joystick module: it steers and drives (circle the stick to calibrate it)");
+            reads = misses = 0;
+        }
+        mosaico_joystick_data_t d = {};
+        const esp_err_t err = mosaico_joystick_read(stick, &d);
+        if (err != ESP_OK && err != ESP_ERR_NOT_FOUND && ++misses < 100) {
+            vTaskDelay(pdMS_TO_TICKS(10));  // (a sample missed, its ADC busy a moment: the last one stands)
+            continue;
+        }
+        if (err != ESP_OK || (++reads % 100 == 0 && stick_clash())) {
+            // removed (ESP_ERR_NOT_FOUND), unread for a second, or the Interaction module fitted beside it: let go
+            mosaico_joystick_del(stick);
+            stick = nullptr;
+            ESP_LOGI(TAG, "Joystick module %s", err == ESP_ERR_NOT_FOUND ? "removed" : err != ESP_OK ? "unread for a second: looked for again" : "let go");
+        } else {
+            misses = 0;
+            now.fitted = true, now.stage = d.state == MOSAICO_JOYSTICK_CAL_CIRCLE ? 0 : d.state == MOSAICO_JOYSTICK_CAL_CENTER ? 1 : 2;
+            now.x = now.stage == 2 ? std::clamp(d.x, -1.0f, 1.0f) : 0, now.y = now.stage == 2 ? std::clamp(d.y, -1.0f, 1.0f) : 0;
+            for (int k = 0; k < RB_STICK_KEYS && k < int(MOSAICO_JOYSTICK_BUTTON_COUNT); ++k) {
+                now.keys[k] = d.buttons[k];
+            }
+        }
+        show(now);
+        vTaskDelay(pdMS_TO_TICKS(stick ? 10 : 0));
     }
 }
 
@@ -406,6 +477,9 @@ esp_err_t rb_input_start(void)
     if (xTaskCreatePinnedToCore(module_task, "rb_module", 4096, nullptr, 4, nullptr, 0) != pdPASS) {
         ESP_LOGW(TAG, "no Interaction module support");
     }
+    if (xTaskCreatePinnedToCoreWithCaps(stick_task, "rb_stick", 4096, nullptr, 4, nullptr, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+        ESP_LOGW(TAG, "no Joystick module support");
+    }
     button_handle_t keys[BSP_BUTTON_NUM] = {};
     int keys_n = 0;
     if (bsp_iot_button_create(keys, &keys_n, BSP_BUTTON_NUM) != ESP_OK || keys_n < 1 ||
@@ -423,6 +497,14 @@ esp_err_t rb_input_start(void)
         I.haptics = esp_timer_start_periodic(I.motor_tick, 10000) == ESP_OK;
     }
     return ESP_OK;
+}
+
+bool rb_input_stick(rb_stick_t *out)
+{
+    taskENTER_CRITICAL(&I.lock);
+    *out = I.stick;
+    taskEXIT_CRITICAL(&I.lock);
+    return out->fitted;
 }
 
 int rb_input_key_clicks(void)

@@ -267,6 +267,8 @@ struct {
     int ctl_driver = -1;                    // whose controls are in use (prefs.controls: each driver's own)
     int64_t vibe_at = 0;                    // Vibe Mode tapped once: a second tap within CONFIRM_US leaves for it
     bool low_paused = false;                // the battery nearly empty: the game saved and paused (once, until charged)
+    rb_stick_t stick = {};                  // the Joystick module this frame (rb_input_stick), and its keys last frame
+    uint8_t stick_prev = 0;
     // a slow change asked for (seconds of making a land): its button is drawn pressed and the card says what comes
     // first, then (once that frame is out) it is made
     int busy = BUSY_NONE;
@@ -1077,6 +1079,12 @@ void draw_title(rb_overlay_t *o)
     raised(o, SET_X, SET_Y, SET_W, SET_H + 4, SET_H / 2, PAPER_L, PAPER_E, 255, false);
     icon(o, games::ICON_COG, SET_X + 16, SET_Y + (SET_H - 24) / 2, INK, INK3, 255);
     rb_text(o, RB_TEXT_16, SET_X + 46, SET_Y + (SET_H - rb_text_height(RB_TEXT_16)) / 2, SET_W - 56, RB_ALIGN_LEFT, INK, 255, 0, 1, "Settings");
+    if (S.stick.fitted || S.stick.clash) {  // the Joystick module: how it plays (learning its stick: its card in the hint's place)
+        rb_text(o, RB_TEXT_13, 50, 414, PW - 100, RB_ALIGN_CENTER, CREAM2, 255, 1, 2, S.stick.fitted && S.stick.stage < 2 ? ""
+                : S.stick.fitted ? "The joystick steers and drives  \xC2\xB7  its keys 1 to 4 press the buttons, B is the tap  \xC2\xB7  drag to turn the view"
+                : "The joystick needs the right slot beside the Interaction module: swap them round to use both");
+        return;
+    }
     rb_text(o, RB_TEXT_13, 50, 414, PW - 100, RB_ALIGN_CENTER, CREAM2, 255, 1, 2,
             S.prefs.tilt ? (S.prefs.pedals && S.module ? "Tilt to steer, the module's buttons drive and brake  \xC2\xB7  drag to turn the view  \xC2\xB7  tap for the menu"
                             : "Tilt to steer and drive  \xC2\xB7  drag to turn the view  \xC2\xB7  tap for the menu, the minimap for the map")
@@ -1496,8 +1504,9 @@ bool update_hud(int64_t now)
         // new ones, Vibe Mode tapped once; the battery)
         const size_t n = strlen(key);
         const bool vibe = S.vibe_at && now - S.vibe_at < CONFIRM_US;
-        snprintf(key + n, sizeof(key) - n, "|%d|%d|%d|%d", int(S.set_down) + 2 * int(S.lift_wait) + 4 * S.set_page + 8 * int(vibe) + 16 * int(S.low_paused),
-                 S.prefs.right_thumb + 2 * S.prefs.music + 4 * S.prefs.haptics + 16 * S.prefs.bright, S.bat_soc, S.bat_ma > 0);
+        snprintf(key + n, sizeof(key) - n, "|%d|%d|%d|%d|%d", int(S.set_down) + 2 * int(S.lift_wait) + 4 * S.set_page + 8 * int(vibe) + 16 * int(S.low_paused),
+                 S.prefs.right_thumb + 2 * S.prefs.music + 4 * S.prefs.haptics + 16 * S.prefs.bright, S.bat_soc, S.bat_ma > 0,
+                 S.stick.fitted ? S.stick.stage : S.stick.clash ? -2 : -1);  // (and the Joystick module's calibration)
     }
     if (!strcmp(key, S.drawn)) {
         return false;
@@ -1535,6 +1544,15 @@ bool update_hud(int64_t now)
         draw_play_hud(o, h, now);
         draw_paused(o);
         break;
+    }
+    if (S.stick.fitted && S.stick.stage < 2) {  // the Joystick module learning its stick: what to do, over whatever is up
+        const int y = S.mode == Mode::Title ? 398 : 100;  // (the title: in its hint's place)
+        rb_fill_round(o, 63, y + 3, 360, 58, 14, BLACK, 90);
+        rb_fill_round(o, 60, y, 360, 58, 14, LEATHER, 245);
+        stitch(o, 64, y + 4, 352, 50, LEATHER_L, 10);
+        rb_text(o, RB_TEXT_16, 70, y + 6, 340, RB_ALIGN_CENTER, CREAM, 255, 0, 1, S.stick.stage == 0 ? "Circle the joystick round its edge" : "Now let the joystick go");
+        rb_text(o, RB_TEXT_13, 70, y + 30, 340, RB_ALIGN_CENTER, CREAM2, 255, 0, 1,
+                S.stick.stage == 0 ? "a few times: it learns how far it reaches" : "it learns where its middle is");
     }
     return true;
 }
@@ -1775,6 +1793,27 @@ games::Input read_controls(const rb_touch_t &t, int64_t now, bool *pause_tap, in
         }
     }
     return in;
+}
+
+// The Joystick module's part of the input, once it has learned its stick: it steers and drives (with tilt steering
+// always, in the tilt's place; with two thumbs, while it is pushed), its keys 1 to 4 press the HUD's buttons and B is
+// the tap.
+void stick_input(games::Input &in, uint8_t pressed)
+{
+    if (!S.stick.fitted || S.stick.stage != 2) {
+        return;
+    }
+    if (fabsf(S.stick.x) > 0.1f || fabsf(S.stick.y) > 0.1f || S.prefs.tilt) {  // (a stick a hair off its middle: the thumbs drive)
+        in.x = S.stick.x, in.y = S.stick.y, in.absolute = true;
+    }
+    if (S.mode == Mode::Play && !S.menu.open) {
+        for (int k = 1; k < RB_STICK_KEYS; ++k) {
+            if (pressed & (1 << k)) {
+                in.button = k - 1;
+            }
+        }
+        in.action = in.action || (pressed & 1);
+    }
 }
 
 // A tap's position on the menu card (rows, close) or the title screen.
@@ -2429,16 +2468,27 @@ void game_task(void *)
         bool left = false, right = false;
         S.module = rb_input_buttons(&left, &right);
         int key = rb_input_key_clicks();  // the AI key: a click pauses, and resumes
+        // the Joystick module: its stick steers and drives once it has learned it, its keys 1 to 4 press the HUD's
+        // buttons and B is the tap
+        rb_input_stick(&S.stick);
+        uint8_t stick_keys = 0;
+        for (int k = 0; k < RB_STICK_KEYS; ++k) {
+            stick_keys = uint8_t(stick_keys | (S.stick.keys[k] ? 1 << k : 0));
+        }
+        uint8_t stick_pressed = uint8_t(stick_keys & ~S.stick_prev);
+        S.stick_prev = stick_keys;
+        const bool stick_on = S.stick.fitted && S.stick.stage == 2;
+        const bool stick_moved = stick_on && (fabsf(S.stick.x) > 0.3f || fabsf(S.stick.y) > 0.3f);
         // someone there: a finger, a button, a stick; asleep, it wakes (and that touch or button does nothing more)
         const bool sticks = pad.connected && (fabsf(pad.lx) > 0.3f || fabsf(pad.ly) > 0.3f || fabsf(pad.rx) > 0.3f || fabsf(pad.ry) > 0.3f ||
                                               pad.lt > 0.3f || pad.rt > 0.3f);
         const bool was_asleep = S.asleep;
-        update_room(now, dt, touch.n > 0 || pressed || sticks || left || right || key);
-        if (touch.n > 0 || pressed || sticks || left || right || key) {
+        update_room(now, dt, touch.n > 0 || pressed || sticks || left || right || key || stick_moved || stick_pressed);
+        if (touch.n > 0 || pressed || sticks || left || right || key || stick_moved || stick_pressed) {
             S.still.quiet_at = now;  // (someone there: not a board set down)
         }
         if (was_asleep || S.swallow) {
-            in = games::Input{}, pressed = 0, title_tap = -1, pause_tap = false, key = 0;
+            in = games::Input{}, pressed = 0, title_tap = -1, pause_tap = false, key = 0, stick_pressed = 0;
             S.swallow = S.swallow && touch.n > 0;  // (until that finger lifts)
         }
         if (pad.connected) {
@@ -2497,10 +2547,11 @@ void game_task(void *)
                 S.busy = BUSY_TITLE;
             }
         }
+        stick_input(in, stick_pressed);
         if (S.module) {  // the Interaction module: pedals (the game asks for them)
             in.module = true, in.module_left = left, in.module_right = right;
             in.left = in.left || left, in.right = in.right || right;
-            if (S.prefs.pedals && S.prefs.tilt && !pad.connected) {  // (its buttons drive and brake; tilting forward and back does
+            if (S.prefs.pedals && S.prefs.tilt && !pad.connected && !stick_on) {  // (its buttons drive and brake; tilting forward and back does
                 in.y = 0;                                             // nothing, so the board can be set down without the truck rolling off)
             }
         }
@@ -2538,7 +2589,7 @@ void game_task(void *)
             break;
         case Mode::Play:
             log_still(now);
-            if ((pause_tap && !S.menu.open) || (key && !S.scanning) || empty || set_down_now(asked, pad.connected, now)) {
+            if ((pause_tap && !S.menu.open) || (key && !S.scanning) || empty || set_down_now(asked, pad.connected || stick_on, now)) {
                 S.set_down = !pause_tap && !key && !empty;  // (set down: the pause card says so)
                 if (empty) {
                     S.low_paused = true;

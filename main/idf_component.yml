@@ -7,6 +7,10 @@ dependencies:
   mosaico_module_interact:
     version: "*"
     override_path: "../../../submodule/esp-mosaico-bsp/components/mosaico_module_interact"
+  # The Joystick module (either slot): its stick steers and drives, its keys press the HUD's.
+  mosaico_module_joystick:
+    version: "*"
+    override_path: "../../../submodule/esp-mosaico-bsp/components/mosaico_module_joystick"
   # The camera module (the left slot): a driver's badge photo, a colour for the paint shop.
   mosaico_module_camera:
     version: "*"
