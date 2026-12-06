@@ -297,7 +297,8 @@ public:
 
     int progress() const override;
 
-    void board(char out[NOTES][NOTE_LEN]) const;
+    void board(char out[NOTES][NOTE_LEN], char *next = nullptr, int next_cap = 0) const;  // next: the nearest achievement, as goal()
+    void goal(char *out, int cap) const;  // the nearest goal, for the pause card
 
     int save(uint8_t *out, int cap) const override;
     void save_records(Writer &w) const;                       // the save's records (SaveTag), ended by TAG_END

@@ -17,5 +17,8 @@ int ridgeback_notes(const uint8_t *save, int len, char lines[][64], int max);
 uint32_t ridgeback_board_set(Game &g, const uint8_t *board, int len, int driver, const char *const names[4]);
 // The board when it changed since *seq (its length, *seq brought up to date), else 0. At most RIDGEBACK_BOARD_CAP.
 int ridgeback_board_get(Game &g, uint8_t *out, int cap, uint32_t *seq);
+// The nearest goal of the expedition under way, for the pause card ("Next: Summiteer, 3 of 5 summits"; with all of
+// them earned, the next truck or pass). Up to cap bytes; empty when there is none.
+void ridgeback_goal(Game &g, char *out, int cap);
 constexpr int RIDGEBACK_BOARD_CAP = 4 + 16 * (21 + 2 * 240);  // (an entry: seed, used, trail, leader, ghost_n, 4 times, start: 21 B; its ghost)
 }

@@ -410,6 +410,29 @@ void compass_hints()
     check(bright[2] > 10 && !dim[2], "a job: the compass points at it");
 }
 
+// The pause card's goal (the game's words): the achievement nearest done, as the title's notes have it.
+void goal_line()
+{
+    auto g = games::make_ridgeback();
+    g->set_bot(true);
+    g->reset(1, false);
+    for (int i = 0; i < 30 * 120; ++i) {  // (the pilot's two minutes: some progress)
+        g->step(DT, {});
+        g->take_events();
+    }
+    char goal[64], notes[3][64], want[64] = "";
+    games::ridgeback_goal(*g, goal, sizeof(goal));
+    static uint8_t blob[2048];
+    const int n = g->save(blob, sizeof(blob));
+    const int k = games::ridgeback_notes(blob, n, notes, 3);
+    const char *colon = k > 0 && !strncmp(notes[0], "Next achievement, ", 18) ? strchr(notes[0], ':') : nullptr;
+    if (colon) {  // ("Next achievement, Summiteer: 3 of 5 summits": "Next: Summiteer, 3 of 5 summits")
+        snprintf(want, sizeof(want), "Next: %.*s,%s", int(colon - notes[0] - 18), notes[0] + 18, colon + 1);
+    }
+    printf("    the pause card's goal: \"%s\" (the title's note: \"%s\")\n", goal, k > 0 ? notes[0] : "");
+    check(want[0] && !strcmp(goal, want), "the pause card's goal: the achievement nearest done");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -422,6 +445,7 @@ int main()
     daily_held();
     first_steps();
     compass_hints();
+    goal_line();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

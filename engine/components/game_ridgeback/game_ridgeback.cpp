@@ -360,10 +360,13 @@ int Ridgeback::progress() const
 
 // The title's message board: the achievement nearest to earned, the next truck or pass, where the expedition
 // was left (a line each, empty when there is nothing to say).
-void Ridgeback::board(char out[NOTES][NOTE_LEN]) const
+void Ridgeback::board(char out[NOTES][NOTE_LEN], char *next, int next_cap) const
 {
     for (int i = 0; i < NOTES; ++i) {
         out[i][0] = 0;
+    }
+    if (next && next_cap > 0) {
+        next[0] = 0;
     }
     int explored = 0;
     for (int i = 0; i < EXPLORED_BYTES; ++i) {
@@ -405,6 +408,9 @@ void Ridgeback::board(char out[NOTES][NOTE_LEN]) const
         if (!(feats_ >> c.feat & 1) && k < 1 && k > best) {
             best = k;
             snprintf(out[0], NOTE_LEN, "Next achievement, %s: %s of %s %s", FEATS[c.feat].name, Num(c.have).s, Num(c.need).s, c.what);
+            if (next && next_cap > 0) {
+                snprintf(next, size_t(next_cap), "Next: %s, %s of %s %s", FEATS[c.feat].name, Num(c.have).s, Num(c.need).s, c.what);
+            }
         }
     }
     for (int t = 1; t < NTRUCKS && !out[1][0]; ++t) {  // the next truck, else the next pass
@@ -424,6 +430,17 @@ void Ridgeback::board(char out[NOTES][NOTE_LEN]) const
     }
     if (!out[2][0]) {
         snprintf(out[2], NOTE_LEN, "Left in %s with %s Marks%s", region_name(region_at(truck_.p.z)), Num(marks_).s, job_.kind != J_NONE ? ", a job under way" : "");
+    }
+}
+
+// The nearest goal, for the pause card: the achievement nearest done ("Next: Summiteer, 3 of 5 summits"), else the
+// next truck or pass, as the title's notes have them.
+void Ridgeback::goal(char *out, int cap) const
+{
+    char notes[NOTES][NOTE_LEN];
+    board(notes, out, cap);
+    if (cap > 0 && !out[0]) {
+        snprintf(out, size_t(cap), "%s", notes[1]);
     }
 }
 
@@ -1454,6 +1471,11 @@ uint32_t ridgeback_board_set(Game &g, const uint8_t *board, int len, int driver,
 int ridgeback_board_get(Game &g, uint8_t *out, int cap, uint32_t *seq)
 {
     return static_cast<rb::Ridgeback &>(g).get_board(out, cap, seq);
+}
+
+void ridgeback_goal(Game &g, char *out, int cap)
+{
+    static_cast<const rb::Ridgeback &>(g).goal(out, cap);
 }
 
 int ridgeback_progress(const uint8_t *save, int len)

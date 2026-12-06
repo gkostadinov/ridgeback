@@ -188,6 +188,7 @@ struct {
     float bat_c = -100;                     // the battery's own temperature (-100: not known), its charge and current
     int bat_soc = -1, bat_ma = 0;
     char hot_note[96] = "";                 // the board too hot (BAT_ALARM_C): said on the title's ribbon and the pause card
+    char goal[64] = "";                     // the expedition's nearest goal as the game says it, on the pause card
     uint8_t *board = nullptr;               // the trail board the drivers share (PSRAM), its length, and the game's seq of it
     int board_len = 0;
     uint32_t board_seq = 0;
@@ -1051,6 +1052,7 @@ void draw_paused(rb_overlay_t *o)
 {
     rb_fill_fade(o, 0, PH, 150, 150);
     card(o, 40, 108, 400, 342, "Paused", games::ICON_NONE, 380);
+    rb_text(o, RB_TEXT_13, 60, 168, PW - 120, RB_ALIGN_CENTER, INK2, 255, 1, 1, S.goal);  // (what is next: under the band)
     raised(o, 140, 196, 200, 58, 27, RUST, RUST_D, 255, false);
     rb_text(o, RB_TEXT_20, 140, 196 + (54 - rb_text_height(RB_TEXT_20)) / 2, 200, RB_ALIGN_CENTER, CREAM, 255, 0, 1, "Resume");
     const bool leaving = S.busy == BUSY_TITLE;  // (tapped: pressed in while the title's land is made)
@@ -1829,6 +1831,7 @@ void game_task(void *)
             if (pause_tap && !S.menu.open) {
                 S.mode = Mode::Paused;
                 keep_save();
+                games::ridgeback_goal(*S.game, S.goal, sizeof(S.goal));
                 break;
             }
             if (S.scanning) {  // the scan's card takes the taps (and a controller's B1, B2): the colour, or put away
