@@ -5,6 +5,7 @@
 // for paint; a save in a new land goes on from the title (resume) as reset() and load() have it, its land made once,
 // and the title keeps the land. 30 steps a second with fixed seeds; exits non-zero when a check fails.
 //   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -250,6 +251,119 @@ void trucks()
     check(compared && told && fitted, "a new truck: how it compares, and its own part at the second tier (the Burro's tyres)");
 }
 
+// Driving, each set up by the debug ops (20: the truck and its tiers, 21: set down on a steady grade, 22: where it is,
+// 23: the fuel, 24: rolling, 25: rolled over): a dry truck holds on a steep slope with the pedal held, a climb lost
+// stops soon after the pedal is let go, the winch reels the truck up a slope, a kitted truck at full lock slides wide
+// rather than rolls, and rolled with no jack left, the tap is a tow.
+struct Where {
+    float x = 0, y = 0, z = 0, speed = 0, up = 0, nose = 0, fuel = 0;  // (up, nose: the heights of its up and its forward)
+    int off = 0;                                                       // (wheels off the ground)
+    float to(const Where &o) const
+    {
+        return sqrtf((x - o.x) * (x - o.x) + (y - o.y) * (y - o.y) + (z - o.z) * (z - o.z));
+    }
+};
+
+Where where(games::Game &g)
+{
+    Where w;
+    g.debug(22, 0);
+    Hud h;
+    g.hud(&h);
+    sscanf(h.toast, "%f %f %f %f %f %f %f %d", &w.x, &w.y, &w.z, &w.speed, &w.up, &w.nose, &w.fuel, &w.off);
+    return w;
+}
+
+void driving()
+{
+    std::unique_ptr<games::Game> g;
+    auto run = [&](float s, Input in) {
+        for (int i = 0; i < int(s * 30 + 0.5f); ++i) {
+            g->step(DT, in);
+            g->take_events();
+        }
+    };
+    auto fresh = [&](int truck, int grade) {  // a new run's truck, set down on that grade
+        g = games::make_ridgeback();
+        g->reset(1, false);
+        run(1, {});
+        g->debug(20, truck);
+        const bool found = g->debug(21, grade);
+        run(0.5f, {});
+        return found;
+    };
+    Input pedal;
+    pedal.y = 1;
+    float held[2] = {99, 99}, grade[2] = {};  // (a stock Ridgeback on a steady 38% grade, facing up it and down it)
+    for (int d = 0; d < 2; ++d) {
+        if (fresh(0, d ? -38 : 38)) {
+            g->debug(23, 0);
+            const Where a = where(*g);
+            run(10, pedal);
+            held[d] = where(*g).to(a), grade[d] = 100 * fabsf(a.nose) / sqrtf(1 - a.nose * a.nose);
+        }
+    }
+    printf("    dry on a 38%% grade, the pedal held 10 s: moved %.2f m facing up it, %.2f m facing down (the body pitched %.0f%%, %.0f%%)\n", double(held[0]),
+           double(held[1]), double(grade[0]), double(grade[1]));
+    check(held[0] < 0.5f && held[1] < 0.5f, "a dry truck holds on a steep slope, the pedal held");
+    float back = 0, stop = 99;  // (a stock Ridgeback up a steady 45% grade, a climb lost: rolling back at 10 km/h, the pedal held, then let go)
+    if (fresh(0, 45)) {
+        run(1, pedal);
+        g->debug(24, -10);
+        run(0.3f, pedal);
+        const Where b = where(*g);
+        run(5, {});
+        back = -b.speed * 3.6f, stop = where(*g).to(b);
+    }
+    printf("    a climb lost on a 45%% grade: rolling back at %.1f km/h, %.2f m from letting the pedal go to a stop\n", double(back), double(stop));
+    check(back > 5 && stop < 3, "a climb lost stops within 3 m of letting the pedal go");
+    float reeled = 0;  // (a stock Ridgeback on a steady 15% grade, a stake 12 m up it, the winch reeling it in)
+    if (fresh(0, 15)) {
+        const Where a = where(*g);
+        g->debug(7, 7);  // the field card (M_FIELD)
+        Input stake;
+        stake.choice = 3;  // (a stake where the view points, 12 m out, and the winch to it)
+        g->step(DT, stake);
+        run(10, {});
+        reeled = where(*g).to(a);
+    }
+    printf("    the winch on a 15%% grade: reeled %.1f m up it in 10 s\n", double(reeled));
+    check(reeled > 5, "the winch reels the truck up a slope, its own brakes off");
+    float upright = 1;  // (the Jackal, kitted, at 40 km/h up a gentle 5% grade: full lock and the pedal down for 2 s)
+    int lifted = 9;
+    if (fresh(3 + 8 * 3, 5)) {
+        g->debug(24, 40);
+        Input lock;
+        lock.x = 1, lock.y = 1;
+        lifted = 0;
+        for (int i = 0; i < 60; ++i) {
+            g->step(DT, lock);
+            g->take_events();
+            const Where w = where(*g);
+            upright = std::min(upright, w.up), lifted = std::max(lifted, w.off);
+        }
+    }
+    printf("    a kitted Jackal at full lock at 40 km/h: its up at least %.2f high, %d wheels up at most\n", double(upright), lifted);
+    check(upright > 0.6f && lifted < 2, "a kitted truck at full lock slides wide, its wheels down");
+    bool told = false, towed = false;  // (rolled over on a gentle 5% grade, no jack left)
+    if (fresh(0, 5)) {
+        g->debug(25, 0);
+        for (int i = 0; i < 90 && !told; ++i) {
+            g->step(DT, {});
+            g->take_events();
+            Hud h;
+            g->hud(&h);
+            told = strstr(h.toast, "No jack left") != nullptr;
+        }
+        Input tap;
+        tap.action = true;
+        g->step(DT, tap);
+        const games::Menu *m = g->menu();
+        towed = m && m->open && !strcmp(m->title, "Call for help");
+    }
+    check(told && towed, "rolled with no jack left: the prompt and the tap are a tow");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -259,6 +373,7 @@ int main()
     lands();
     records();
     trucks();
+    driving();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
