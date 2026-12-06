@@ -5952,6 +5952,75 @@ void set_downs_short_of_passes()
     check(done > 50 && past == 0, "the set-downs by a wreck, a falls and a fallen trunk never put the truck past a closed pass");
 }
 
+// A truck saved where it stands on a slope loads as it stood: on a steady 60% grade (31 deg), facing up it and down it,
+// in each region past the first (debug 21, the passes open), and on a 40 deg hillside of the first land where a drive
+// parked one (its spot put in a new game's save), each resumed as the app resumes a save. It was set down level and
+// thrown as it settled: up to 64 deg over on the grades and a metre or more off; on its roof from the hillside.
+void parked_on_slopes()
+{
+    static uint8_t blob[2048];
+    Input shut;
+    shut.choice = -2;
+    auto hands_off = [&](games::Game & g, float s) {
+        for (int i = 0; i < int(s * 30); ++i) {
+            g.step(DT, {});
+            g.take_events();
+            if (const games::Menu *m = g.menu(); m && m->open) {
+                g.step(DT, shut);
+            }
+        }
+    };
+    auto resumed = [&](int n) {  // (a game that ran the title's demo, the driver's level, then the save)
+        auto h = games::make_ridgeback();
+        h->reset(7, true);
+        hands_off(*h, 2);
+        games::ridgeback_level(*h, 1);
+        h->resume(3, blob, n);
+        h->take_events();
+        return h;
+    };
+    auto off = [](const Where & a, const Where & b) {
+        return sqrtf((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z));
+    };
+    constexpr int GRADES[2] = {60, -60};  // (facing up it, and down it)
+    int parks = 0, as_stood = 0;
+    float most_off = 0, most_tipped = 0;
+    for (int region = 1; region < 4; ++region) {
+        for (const int grade : GRADES) {
+            auto g = games::make_ridgeback();
+            g->reset(1, false);
+            welcomed(*g);
+            g->debug(64, region);
+            if (!g->debug(21, grade)) {
+                continue;
+            }
+            hands_off(*g, 2);
+            const Where at = where(*g);
+            auto h = resumed(g->save(blob, sizeof(blob)));
+            const Where loaded = where(*h);
+            hands_off(*h, 3);
+            const Where later = where(*h);
+            const float o = std::max(off(loaded, at), off(later, at)), tip = std::max(fabsf(loaded.up - at.up), fabsf(later.up - at.up));
+            ++parks, as_stood += o < 0.5f && tip < 0.05f;
+            most_off = std::max(most_off, o), most_tipped = std::max(most_tipped, acosf(std::min(loaded.up, later.up)) * 57.3f);
+        }
+    }
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    const int n = g->save(blob, sizeof(blob));
+    constexpr int AT_SPOT_X = 522, AT_SPOT_Z = 526, AT_SPOT_YAW = 530;  // (SAVE_VERSION 15's)
+    poke<float>(blob, AT_SPOT_X, -108.15f), poke<float>(blob, AT_SPOT_Z, 10.0f), poke<float>(blob, AT_SPOT_YAW, -2.754f);
+    auto h = resumed(n);
+    const Where spot{-108.15f, 0, 10.0f}, loaded = where(*h);
+    hands_off(*h, 3);
+    const Where later = where(*h);
+    printf("    %d parks on a 60%% grade: %d loaded as they stood (the most %.1f m off, %.0f deg over); the hillside: up %.2f as loaded, %.2f 3 s on, %.1f m off\n", parks,
+           as_stood, double(most_off), double(most_tipped), double(loaded.up), double(later.up), double(off(later, spot)));
+    check(parks == 6 && as_stood == parks, "a truck saved on a steady 60% grade, facing up it or down it, loads as it stood: as tilted, within 0.5 m");
+    check(std::min(loaded.up, later.up) > 0.7f && loaded.up < 0.82f && off(later, spot) < 1, "a truck saved on a 40 deg hillside loads on its wheels, where it stood");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -6051,6 +6120,7 @@ int main()
     summits_in_the_land();
     trail_ends_past_passes();
     set_downs_short_of_passes();
+    parked_on_slopes();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

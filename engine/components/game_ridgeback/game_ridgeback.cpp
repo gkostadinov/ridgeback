@@ -316,6 +316,13 @@ bool Ridgeback::load(const uint8_t *d, int size)
         if (jack) {
             right_with_jack();
         } else {
+            // (on the ground's slope where it stood, 1.2 m off it, and braked as it settles: set down level on a steep
+            // one, its uphill wheels started in the ground and it was thrown over)
+            const V3 n = world_.terrain(spot_x, spot_z).n;
+            truck_.by = n, truck_.bz = norm(truck_.bz - n * dot(truck_.bz, n)), truck_.bx = cross(truck_.by, truck_.bz);
+            truck_.p.y = world_.ground(spot_x, spot_z) + 1.2f / n.y;
+            truck_.ctl = VehicleControls{};
+            truck_.ctl.brake = 1;
             for (int k = 0; k < 90; ++k) {
                 truck_.step(STEP, world_);
             }
