@@ -79,7 +79,7 @@ const PlaceName NAMES[] = {
     {"Cinder Flats Camp", "A camp on black cinder, far out on the flats."},
     {"Sunset Arch", "At dusk the sun sits right in it. People drive for days to see that."},
     {"Eagle Rim", "The mesa ends in a sheer drop. On a clear day you can see the pass."},
-    {"The Prospector's Wagon", "Its owner went looking for copper and never came back for it."},
+    {"The Prospector's Cart", "Its owner went looking for copper and never came back for it."},
     {"Dry Wash Cairn", "It marks the only safe way down when the flash floods come."},
     {"Old Windpump", "It still turns, pumping water nobody comes for."},
     {"The Needle's Eye", "A hole in the rock you can just fit a truck through. Can you?"},

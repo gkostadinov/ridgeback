@@ -97,6 +97,11 @@ constexpr TruckInfo TRUCKS[NTRUCKS] = {
     {"Jackal", "A low desert runner on tall tyres, a cage over its bed: the quickest, with the clearance to roll over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, JACKAL, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f, 1},
     {"Ox", "An old flatbed crawler on low gears and limited slips: climbs what stops others; hardy, a winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, OX, 1.08f, 1.5f, 0.65f, 1.06f, 1.3f, -0.02f, 0.9f},
 };
+// Each in a line, for its row on the trucks card (47 letters at most: tapped, the card's words say the rest, what).
+constexpr const char *TRUCK_ROW[NTRUCKS] = {
+    "The pickup: a bit of everything", "Light and low: climbs well, carries little", "A big wagon: strong, steady and tough",
+    "The quickest: a desert runner on tall tyres", "A flatbed crawler: climbs what stops others",
+};
 
 // Each truck's engines by the garage's tier: its own, ported, a bigger one, that one with a turbo (as they sound:
 // games_audio's layouts, Ridgeback::hud's engine_kind).

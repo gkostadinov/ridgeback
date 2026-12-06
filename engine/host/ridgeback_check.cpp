@@ -12,6 +12,11 @@
 
 #include "game_ridgeback.h"
 #include "games_fx.h"
+#include "ridgeback.h"
+#if __has_include("../../components/app_rb_hud/rb_font_data.h")  // the app's font, beside the engine in Ridgeback's repo
+#include "../../components/app_rb_hud/rb_font_data.h"
+#define APP_FONT 1
+#endif
 
 namespace {
 
@@ -348,6 +353,166 @@ void mapped()
     check(first > 0 && again >= 0 && again * 4 < first && !memcmp(a, b, sizeof(a)), "the map's land is made once: opened again at once, the same");
 }
 
+#ifdef APP_FONT
+// How wide the app draws s (to end) in its font: size 0 is its 13 px, 1 its 16, 2 its 20 (UTF-8: its few marks past
+// ASCII).
+int text_width(int size, const char *s, const char *end)
+{
+    const rb_font_t &f = RB_FONTS[size];
+    int w = 0;
+    while (s < end && *s) {
+        uint32_t cp = uint8_t(*s++);
+        if (cp >= 0x80) {
+            const int n = cp >= 0xF0 ? 3 : cp >= 0xE0 ? 2 : 1;
+            cp &= 0x3Fu >> n;
+            for (int k = 0; k < n && (uint8_t(*s) & 0xC0) == 0x80; ++k) {
+                cp = cp << 6 | (uint8_t(*s++) & 0x3F);
+            }
+        }
+        int g = cp >= RB_FONT_FIRST && cp < RB_FONT_ASCII_END ? int(cp - RB_FONT_FIRST) : -1;
+        for (int k = 0; g < 0 && k < int(sizeof(RB_FONT_EXTRA) / sizeof(RB_FONT_EXTRA[0])); ++k) {
+            g = RB_FONT_EXTRA[k] == cp ? RB_FONT_ASCII_END - RB_FONT_FIRST + k : -1;
+        }
+        w += g < 0 ? f.space : int(f.glyphs[g][1]);
+    }
+    return w;
+}
+
+// Whether the app draws all of s in lines w pixels wide, at most lines of them (as rb_text breaks them: at the last
+// space that fits, and at a newline; else an ellipsis, or a word split).
+bool fits(int size, int w, int lines, const char *s)
+{
+    for (int n = 0; *s; ++n) {
+        const char *end = s + strcspn(s, "\n"), *stop = nullptr;
+        for (const char *q = s; q <= end && text_width(size, s, q) <= w; ++q) {
+            if (q == end || *q == ' ') {
+                stop = q;
+            }
+        }
+        if (n >= lines || !stop) {
+            return false;
+        }
+        for (s = stop; *s == ' ' || *s == '\n'; ++s) {
+        }
+    }
+    return true;
+}
+
+// A card's first words cut, as the app lays a card out (rb_play.cpp's draw_menu): the title up to the close tab, the
+// words in three lines, a row's line beside its picture and note, the line under it, a note in 150 pixels; a title, a
+// row or the line under it that fills its buffer was cut there, mid-word. Null: none.
+const char *card_cut(const games::Menu &m)
+{
+    constexpr int CARD_X = 18, CARD_W = 444, CLOSE_W = 150, ROW_W = 408;  // (the app's)
+    auto wide = [](int size, const char *s) {
+        return text_width(size, s, s + strlen(s));
+    };
+    const int cw = std::min(CLOSE_W - 14, wide(1, m.close) + 50), cx = CARD_X + CARD_W - 16 - cw;
+    const int tx = CARD_X + (m.title_icon > games::ICON_NONE ? 54 : 22);
+    if (strlen(m.title) + 1 >= sizeof(m.title) || !fits(2, cx - 10 - tx, 1, m.title)) {
+        return m.title;
+    }
+    if (wide(1, m.close) > cw - 44) {
+        return m.close;
+    }
+    if (!fits(0, ROW_W - 8, 3, m.body)) {
+        return m.body;
+    }
+    for (int i = 0; i < games::MENU_ROWS; ++i) {
+        const int pic = (m.swatch[i] >> 24) || m.icon[i] > games::ICON_NONE ? 52 : 14;
+        const int nw = m.note[i][0] ? std::min(150, wide(0, m.note[i])) + 36 : 0;
+        if (strlen(m.row[i]) + 1 >= sizeof(m.row[i]) || !fits(1, ROW_W - pic - nw - 12, 1, m.row[i])) {
+            return m.row[i];
+        }
+        if (strlen(m.sub[i]) + 1 >= sizeof(m.sub[i]) || !fits(0, ROW_W - pic - 14 - (m.pips[i] ? 52 : 0), 1, m.sub[i])) {
+            return m.sub[i];
+        }
+        if (wide(0, m.note[i]) > 150) {
+            return m.note[i];
+        }
+    }
+    return nullptr;
+}
+#endif
+
+// Every card's words, and the status line, as the app draws them (its font, its card), in eight lands made anew (their
+// places' names on the job board, the logbook, the camp's card), and every place's name on its own card: none cut, at
+// its buffer's end or by the app (no ellipsis, no word split).
+void words()
+{
+#ifdef APP_FONT
+    int names = 0, cards = 0, cut = 0;
+    char first[200] = "";
+    auto look = [&](const games::Menu & m, const char *where) {
+        const char *c = card_cut(m);
+        ++cards, cut += c != nullptr;
+        if (c && !first[0]) {
+            snprintf(first, sizeof(first), "%s: \"%s\"", where, c);
+        }
+    };
+    for (int i = 0; i == 0 || games::rb::site_name(i) != games::rb::site_name(i - 1); ++i, ++names) {  // (past the last, the last again)
+        games::Menu m;  // every place's own card: its pin, "Drive on" beside it
+        m.open = true, m.title_icon = games::ICON_PIN;
+        snprintf(m.title, sizeof(m.title), "%s", games::rb::site_name(i));
+        snprintf(m.close, sizeof(m.close), "Drive on");
+        look(m, "a place's card");
+    }
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    auto step = [&](Input in) {
+        g->step(DT, in);
+        g->take_events();
+    };
+    Input pick;
+    pick.choice = 0;
+    int lines = 0, lines_cut = 0;
+    for (int land = 0; land < 8; ++land) {
+        for (int i = 0; i < 10; ++i) {
+            step({});
+        }
+        for (int k = 1; k <= 20; ++k) {  // every card by its kind (the camp's first: it puts up the board's jobs)
+            g->debug(7, k);
+            look(*g->menu(), "a card");
+        }
+        for (int k = 1; k <= 4; k *= 2) {  // (a finished job's card: a delivery, a scouting, a recovery)
+            g->debug(4, k);
+            look(*g->menu(), "a finished job's card");
+        }
+        g->debug(7, 19);  // the achievements, page by page
+        for (int p = 0; p < 6; ++p) {
+            Input next;
+            next.choice = 5;
+            step(next);
+            look(*g->menu(), "the achievements");
+        }
+        g->debug(7, 1), g->debug(7, 2);  // a job from the board: the status line, and the truck's card, name it
+        step(pick);
+        Hud h;
+        g->hud(&h);
+        ++lines;
+        if (strlen(h.line) + 1 >= sizeof(h.line) || !fits(0, 480 - 120 - 28, 1, h.line)) {
+            ++lines_cut;
+            if (!first[0]) {
+                snprintf(first, sizeof(first), "the status line: \"%s\"", h.line);
+            }
+        }
+        g->debug(7, 7);
+        look(*g->menu(), "the truck's card, with a job");
+        g->debug(7, 2);
+        Input drop;
+        drop.choice = 4;  // (abandoned)
+        step(drop);
+        g->debug(7, 8);  // a new land, same trucks
+        step(pick);
+    }
+    printf("    %d places' names, %d cards in 8 lands, %d status lines with a job: %d cut%s%s\n", names, cards - names, lines, cut + lines_cut,
+           first[0] ? ", the first " : "", first);
+    check(names > 100 && cut + lines_cut == 0, "no card's words are cut, nor the status line (as the app draws them)");
+#else
+    printf("    (the app's font is not beside the engine: the words not measured)\n");
+#endif
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -359,6 +524,7 @@ int main()
     held();
     puffs();
     mapped();
+    words();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

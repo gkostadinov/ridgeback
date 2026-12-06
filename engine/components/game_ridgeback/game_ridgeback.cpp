@@ -278,8 +278,8 @@ bool Ridgeback::load(const uint8_t *d, int size)
         }
         fuel_ = std::max(fuel_, 5.f), condition_ = std::max(condition_, 0.1f);
         if (part[0]) {
-            toast("%s: towed to %s for %d Marks; they kept your %s", rolled ? "Left on its roof" : "Left in deep water", site_name(world_.site(camp_).name),
-                  q.cost, part);
+            toast("%s: towed to %s for %d Marks and your %s", rolled ? "Left on its roof" : "Left in deep water", site_name(world_.site(camp_).name), q.cost,
+                  part);  // (at most 91 letters: a message holds 95)
         } else {
             toast("%s: towed to %s, -%d Marks", rolled ? "Left on its roof" : "Left in deep water", site_name(world_.site(camp_).name), q.cost);
         }
