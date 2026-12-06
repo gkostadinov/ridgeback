@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 
+#include "bsp/button.h"
 #include "bsp/esp_mosaico.h"
 #include "bsp/imu.h"
 #include "esp_iris.h"
@@ -19,7 +20,6 @@
 #include "mosaico_module_interact.h"
 #include "mosaico_module_mgr.h"
 #include "touch_sensor_lowlevel.h"
-#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -49,6 +49,7 @@ struct {
     uint32_t skipped = 0;
     int skip_run = 0;  // such polls in a row (past 150 ms of them the fingers are taken as lifted: a lost release report)
     rb_motion_t motion = {};
+    std::atomic<int> key_clicks{0};  // the AI key's clicks the game hasn't taken
     // the scripted touch
     Key keys[32];
     int count = 0;
@@ -376,6 +377,11 @@ void rb_input_rest(bool rest)
     I.rest = rest;
 }
 
+static void key_clicked(void *, void *)
+{
+    I.key_clicks.fetch_add(1, std::memory_order_relaxed);
+}
+
 esp_err_t rb_input_start(void)
 {
     if (bsp_touch_new(BSP_LCD_ROTATION_DEFAULT, &I.touch) != ESP_OK) {
@@ -400,23 +406,28 @@ esp_err_t rb_input_start(void)
     if (xTaskCreatePinnedToCore(module_task, "rb_module", 4096, nullptr, 4, nullptr, 0) != pdPASS) {
         ESP_LOGW(TAG, "no Interaction module support");
     }
-    // The vibration motor, if Glimdock's setting allows (mshell/haptics; on by default).
-    uint8_t on = 1;
-    nvs_handle_t h;
-    if (nvs_open("mshell", NVS_READONLY, &h) == ESP_OK) {
-        nvs_get_u8(h, "haptics", &on);
-        nvs_close(h);
+    button_handle_t keys[BSP_BUTTON_NUM] = {};
+    int keys_n = 0;
+    if (bsp_iot_button_create(keys, &keys_n, BSP_BUTTON_NUM) != ESP_OK || keys_n < 1 ||
+            iot_button_register_cb(keys[BSP_BUTTON_AI], BUTTON_SINGLE_CLICK, nullptr, key_clicked, nullptr) != ESP_OK) {
+        ESP_LOGW(TAG, "the AI key unavailable");
     }
+    // The vibration motor: how strong, the game's own setting (rb_input_haptic_level: Glimdock's until it is set).
     const esp_timer_create_args_t args = {.callback = motor_tick, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "rb_motor",
                                           .skip_unhandled_events = true
                                          };
-    I.haptics = on && bsp_motor_init() == ESP_OK && esp_timer_create(&args, &I.motor_tick) == ESP_OK;
+    I.haptics = bsp_motor_init() == ESP_OK && esp_timer_create(&args, &I.motor_tick) == ESP_OK;
     if (I.haptics) {
         bsp_motor_set_strength(0);
         I.motor_pct = 0;
         I.haptics = esp_timer_start_periodic(I.motor_tick, 10000) == ESP_OK;
     }
     return ESP_OK;
+}
+
+int rb_input_key_clicks(void)
+{
+    return I.key_clicks.exchange(0, std::memory_order_relaxed);
 }
 
 bool rb_input_buttons(bool *left, bool *right)

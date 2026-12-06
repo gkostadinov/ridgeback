@@ -34,7 +34,19 @@ typedef struct {
     uint32_t best;           // the best score kept
     uint8_t level[RB_DRIVERS];  // each driver's level: 0 Easy, 1 Normal, 2 Hard (games::Input::level)
     char news[RB_DRIVERS][48];  // a line for each driver's title, said once there ("Hawk beat your time on Red Steps"); "": none
+    // Each driver's own controls (RB_CTL_* bits; 0: none kept yet, they take the ones in use): the driving one's are
+    // tilt, flip, pedals and right_thumb.
+    uint8_t controls[RB_DRIVERS];
+    bool right_thumb;        // two thumbs: the right one steers, the left drives (else the other way round)
+    uint8_t haptics;         // the vibration motor: 0 off, 1 light, 2 full (rb_input_haptic_level)
+    bool music;              // the music (rb_audio_music; off: the engine, the land and the effects play on)
+    uint8_t bright;          // the panel: 0 auto (Glimdock's, dimmed in a dark room by the room sensors), 1..4 a fixed level
 } rb_prefs_t;
+#define RB_CTL_TILT 1
+#define RB_CTL_FLIP 2
+#define RB_CTL_PEDALS 4
+#define RB_CTL_RIGHT 8   // (the right thumb steers)
+#define RB_CTL_KEPT 0x80  // (kept: the bits are theirs)
 
 // What app_main's flash writes came to (rb_play_written): a save, the trail board, a save set aside, a driver's last
 // expedition kept.

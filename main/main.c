@@ -38,6 +38,10 @@ static const char *TAG = "ridgeback";
 #define LEVELS_KEY "rb_levels"  // (each driver's level: a byte each)
 #define BOARD_KEY "rb_board"    // (the trail board the drivers share)
 #define NEWS_KEY "rb_news"      // (a line for each driver's title: another beat their time)
+#define CONTROLS_KEY "rb_ctl"   // (each driver's own controls: a byte each, RB_CTL_*)
+#define HAPTICS_KEY "rb_haptics"
+#define MUSIC_KEY "rb_music"
+#define BRIGHT_KEY "rb_bright"
 static const char *const PHOTO_KEYS[RB_DRIVERS] = {"rb_photo1", "rb_photo2", "rb_photo3", "rb_photo4"};
 static const char *const SAVE_KEYS[RB_DRIVERS] = {"save9", "rb_save2", "rb_save3", "rb_save4"};
 // (each driver's last expedition, kept as they end it for a new one; and a save this build couldn't read, copied
@@ -84,11 +88,18 @@ static void load_saved(rb_prefs_t *prefs)
     for (int d = 0; d < RB_DRIVERS; ++d) {
         prefs->level[d] = 1;  // (Normal)
     }
+    prefs->music = true, prefs->bright = 0, prefs->haptics = 1, prefs->right_thumb = false;
     nvs_handle_t h;
+    uint8_t v;
+    if (nvs_open("mshell", NVS_READONLY, &h) == ESP_OK) {  // (the vibration: as Glimdock had it until the game's is set)
+        if (nvs_get_u8(h, "haptics", &v) == ESP_OK) {
+            prefs->haptics = v ? 1 : 0;
+        }
+        nvs_close(h);
+    }
     if (nvs_open(GAMES_NS, NVS_READONLY, &h) != ESP_OK) {
         return;
     }
-    uint8_t v;
     if (nvs_get_u8(h, "tilt", &v) == ESP_OK) {
         prefs->tilt = v;
     }
@@ -109,6 +120,19 @@ static void load_saved(rb_prefs_t *prefs)
     }
     if (nvs_get_u8(h, CAMERA_KEY, &v) == ESP_OK) {
         prefs->camera = v;
+    }
+    if (nvs_get_u8(h, HAPTICS_KEY, &v) == ESP_OK) {
+        prefs->haptics = v > 2 ? 1 : v;
+    }
+    if (nvs_get_u8(h, MUSIC_KEY, &v) == ESP_OK) {
+        prefs->music = v;
+    }
+    if (nvs_get_u8(h, BRIGHT_KEY, &v) == ESP_OK) {
+        prefs->bright = v > 4 ? 0 : v;
+    }
+    size_t controls_len = sizeof(prefs->controls);  // (none kept: each driver takes the switches as they were)
+    if (nvs_get_blob(h, CONTROLS_KEY, prefs->controls, &controls_len) != ESP_OK || controls_len != sizeof(prefs->controls)) {
+        memset(prefs->controls, 0, sizeof(prefs->controls));
     }
     if (nvs_get_u8(h, VOLUME_KEY, &v) == ESP_OK) {
         prefs->volume = v > 100 ? 100 : v;
@@ -461,6 +485,10 @@ static void write_prefs(void)
         nvs_set_u32(h, BEST_KEY, p.best);
         nvs_set_blob(h, LEVELS_KEY, p.level, sizeof(p.level));
         nvs_set_blob(h, NEWS_KEY, p.news, sizeof(p.news));
+        nvs_set_blob(h, CONTROLS_KEY, p.controls, sizeof(p.controls));
+        nvs_set_u8(h, HAPTICS_KEY, p.haptics);
+        nvs_set_u8(h, MUSIC_KEY, p.music);
+        nvs_set_u8(h, BRIGHT_KEY, p.bright);
         nvs_commit(h);
         nvs_close(h);
     }

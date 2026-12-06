@@ -36,6 +36,9 @@ uint32_t rb_input_skipped(void);
 // at once; the core idles the rest).
 void rb_input_rest(bool rest);
 void rb_input_motion(rb_motion_t *out);
+// The AI key (the board's own, beside the screen): its clicks since the last call (a click: pressed and let go, not
+// held; the game pauses and resumes by it).
+int rb_input_key_clicks(void);
 // The Interaction module's two buttons (the game's pedals), when one is fitted
 // in either slot: false when none is.
 bool rb_input_buttons(bool *left, bool *right);
@@ -49,7 +52,7 @@ void rb_input_lights(const uint32_t rgb[4]);
 // The colours the LEDs under its keys light while each is held (0xRRGGBB; 0: their own, the brake red and the
 // throttle amber). A key lights the moment it goes down, in the colour last given.
 void rb_input_key_lights(uint32_t left, uint32_t right);
-// The vibration motor, unless haptics are off (Glimdock's setting, or the game's level): a pattern played (a weightier
+// The vibration motor, unless the game's level is off: a pattern played (a weightier
 // one cuts in on a lighter one, not the other way), over a rumble the caller holds (0..1; it dies away 250 ms after it
 // was last given).
 typedef enum {
