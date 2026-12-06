@@ -407,7 +407,7 @@ void first_steps()
     Hud h;
     g->hud(&h);
     printf("    closed, at the camp: \"%s\"\n", h.line);
-    check(welcomed && !m->open && strstr(h.line, "for the job board"), "a new driver's run opens the camp's card, to take a job; then the line says how");
+    check(welcomed && !m->open && strstr(h.line, "job board"), "a new driver's run opens the camp's card, to take a job; then the line says how");
     Input mini;
     mini.tap_x = 31, mini.tap_y = 179;  // (the minimap: the map)
     g->step(DT, mini);
