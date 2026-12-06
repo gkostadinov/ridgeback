@@ -50,6 +50,11 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   error, and each taken is answered by its log line (`debug N ...`). The app's
   own (50, 51, 90, 91) act in any mode; the game's (`Game::debug`, 92 to 94
   and the rest) only while driving, else `debug N A: not taken: drive first`.
+- **The log:** the game's lines (and the speaker's) wait in main.c and go out
+  from app_main's task, so none holds a frame on the console (UART0 at
+  115,200 baud: the line every ten seconds, about 450 bytes, takes 40 ms to
+  send). They read as ever (`rb_play: game: N fps, chip N C, ...`,
+  `rb_audio: mix: worst ...`), with the time they were said.
 - **The battery:** its charge (the gauge's) on the title and the pause card.
   At 15% they say it is low; at 5% while playing, the game is saved and
   paused (once, until it charges).

@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <chrono>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "game_ridgeback.h"
 #include "games_audio.h"
@@ -30,6 +32,10 @@
 #endif
 #if __has_include("../../components/app_rb_play/rb_settings_note.h")  // (and the settings card's note, RB_SETTINGS_NOTE)
 #include "../../components/app_rb_play/rb_settings_note.h"
+#endif
+#if __has_include("../../main/rb_log_ring.h")  // (and main.c's ring, where the game's log lines wait for app_main)
+#include "../../main/rb_log_ring.h"
+#define APP_LOG_RING 1
 #endif
 
 namespace {
@@ -4587,6 +4593,71 @@ void unsaved_lines()
 #endif
 }
 
+// main.c's ring, where the game's and the speaker's log lines wait for app_main to print them: lines of every length,
+// put and taken out over many turns of a small ring (an odd size: each line and its two length bytes split over its end
+// in every way), come out whole, byte for byte and in order; one there's no room for isn't kept, none of it, and is
+// counted; a line longer than its buffer is cut, still ending its line.
+void log_ring()
+{
+#ifdef APP_LOG_RING
+    char buf[61];
+    rb_log_ring_t r = {buf, sizeof(buf), 0, 0, 0};
+    std::vector<std::string> waiting;  // (what the ring should hold, oldest first)
+    unsigned seed = 12345, lost = 0;
+    int put = 0, taken = 0, wrong = 0, splits = 0, len_splits = 0;
+    auto next = [&seed](int n) {
+        seed = seed * 1103515245u + 12345u;
+        return int(seed >> 16) % n;
+    };
+    size_t used = 0;  // (the bytes the lines waiting take, their lengths with them)
+    for (int i = 0; i < 20000; ++i) {
+        if (next(3) > 0) {
+            std::string line;
+            const int n = 1 + next(40);
+            for (int k = 0; k < n; ++k) {
+                line += char('a' + (put + k) % 26);
+            }
+            const size_t end = (r.at + r.used) % r.cap;
+            const bool room = used + 2 + line.size() <= r.cap;
+            if (rb_log_ring_put(&r, line.data(), line.size()) != room) {
+                ++wrong;
+            }
+            if (room) {
+                waiting.push_back(line), used += 2 + line.size(), ++put;
+                len_splits += end == r.cap - 1;
+                splits += end + 2 < r.cap && end + 2 + line.size() > r.cap;
+            } else {
+                ++lost;
+            }
+        } else {
+            char out[64];
+            const size_t n = rb_log_ring_take(&r, out, sizeof(out));
+            if (waiting.empty()) {
+                wrong += n != 0;
+                continue;
+            }
+            wrong += std::string(out, n) != waiting.front();
+            used -= 2 + waiting.front().size();
+            waiting.erase(waiting.begin());
+            ++taken;
+        }
+    }
+    wrong += r.used != used || r.lost != lost;
+    const std::string longer = "a line longer than its buffer\n";
+    char line[16], small[16];  // (as vsnprintf leaves them)
+    const size_t cut = rb_log_line_len(line, snprintf(line, sizeof(line), "%s", longer.c_str()), sizeof(line));
+    const size_t whole = rb_log_line_len(small, snprintf(small, sizeof(small), "%s", "short\n"), sizeof(small));
+    const bool cut_ok = cut == sizeof(line) - 1 && !strcmp(line, "a line longer \n") && whole == 6 && !strcmp(small, "short\n");
+    printf("    the log's ring (61 bytes): %d lines put and %d taken out whole, %u with no room counted, %d wrong; %d split over its "
+           "end, %d with their length split; a line too long %s\n",
+           put, taken, lost, wrong, splits, len_splits, cut_ok ? "cut to its buffer, ending its line" : "not cut as it should be");
+    check(wrong == 0 && taken > 1000 && lost > 100 && splits > 100 && len_splits > 10 && cut_ok,
+          "the log's waiting lines come out whole and in order, through the ring's end; one with no room is counted, a long one cut");
+#else
+    printf("    (main.c's ring for the log's lines is not beside the engine: not checked)\n");
+#endif
+}
+
 // Places that look as their names say: The Snowcat, The Lost Bus and The Hay Wain each their own (all three were the
 // same teal pickup), Old Windpump a windpump (a fire lookout), Ivy Bridge its own bridge (the desert's red arch), a
 // lookout still a lookout; every look some name's. In the first land and 24 more (half of mixed places) each place's
@@ -5783,6 +5854,7 @@ int main()
     vibe_button();
     photo_lines();
     unsaved_lines();
+    log_ring();
     falls_trail_ends();
     wreck_hauled_card();
     animals_as_drawn();

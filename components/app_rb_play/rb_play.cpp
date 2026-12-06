@@ -1708,8 +1708,8 @@ void measure_still(const rb_motion_t &m, float dt, int64_t now)
 
 // The stillness numbers, a line every few seconds while playing: what SET_DOWN_S's marks are set by, from a desk's log.
 // Still s / by gravity alone s, gravity turned deg / most, gyro dps / most / a sample's most, g, the gyro's offset (a
-// "?" while it is learned). Short (about 95 bytes with its prefix, 120 at its widest): it goes into the console's
-// empty 128 B FIFO at once, where a longer line held the game's task about 5 ms on the UART for the bytes past it.
+// "?" while it is learned). About 95 bytes with its prefix, 120 at its widest; app_main prints it, as it does all the
+// game's lines (main.c), so the game's task never waits on the console.
 void log_still(int64_t now)
 {
     Stillness &k = S.still;
@@ -3026,7 +3026,7 @@ void game_task(void *)
             }
         }
         ++frames;
-        if (now >= log_at) {
+        if (now >= log_at) {  // (about 450 bytes, up to 620: app_main prints it, never this task: main.c)
             prof[0] = 0;
             S.game->profile(prof, sizeof(prof));
             char cpu[112], bat[48] = "battery ?";

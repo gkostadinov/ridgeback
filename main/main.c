@@ -4,7 +4,11 @@
 // and the game. app_main stays as the owner of everything that writes flash
 // (confirming the install, the saved game and settings, handing the board to
 // Vibe Mode): a flash write freezes the caches, so it needs app_main's
-// internal stack, never the game task's PSRAM one.
+// internal stack, never the game task's PSRAM one. It also prints the game's
+// and the speaker's log lines, which wait for it: a print holds its task while
+// the console's UART takes it in.
+#include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_heap_caps.h"
@@ -19,6 +23,7 @@
 #include "rb_camera.h"
 #include "rb_display.h"
 #include "rb_input.h"
+#include "rb_log_ring.h"
 #include "rb_net.h"
 #include "rb_pad.h"
 #include "rb_play.h"
@@ -50,7 +55,7 @@ static const char *const LAST_KEYS[RB_DRIVERS] = {"rb_last1", "rb_last2", "rb_la
 static const char *const ASIDE_KEYS[RB_DRIVERS] = {"rb_aside1", "rb_aside2", "rb_aside3", "rb_aside4"};
 enum { SAVE_CAP = RB_SAVE_READ_CAP };  // (a save read or written: this build's own stay under RB_SAVE_CAP)
 enum { ASK_HEALTHY = 1 << 0, ASK_BACK = 1 << 1, ASK_SAVE = 1 << 2, ASK_PREFS = 1 << 3, ASK_PHOTO = 1 << 4, ASK_BOARD = 1 << 5, ASK_ASIDE = 1 << 6, ASK_LAST = 1 << 7,
-       ASK_COPY = 1 << 8, ASK_RELOAD = 1 << 9
+       ASK_COPY = 1 << 8, ASK_RELOAD = 1 << 9, ASK_PRINT = 1 << 10
      };
 
 // What the game asks to have written waits in a place of each driver's own (PSRAM), so one driver's never takes the
@@ -90,6 +95,88 @@ static struct {
     // test; the game task's, where the want_ functions run)
     uint32_t drop_test, drop_said;
 } M = {.lock = portMUX_INITIALIZER_UNLOCKED};
+
+// ---- the log: the game's and the speaker's lines, printed on app_main ---------------------------------------------
+// The console is UART0 at 115,200 baud, 86.8 us a byte. A print goes out as it is made: its task spins on the UART's
+// 128-byte FIFO for each byte past it, holding the console (the C library's stdout, ESP-Iris's copy of it, the UART's
+// lock) until the last is in. The game's line every ten seconds (about 450 bytes) held the game's task 28 ms (34 at its
+// longest: a frame), and a short line of the game's or the speaker's waited out any other task's long one. So those
+// two never print: their lines are copied whole as they are said (the time and the start as ever) into a ring, and
+// app_main prints them, oldest first, as soon as it is free to. (Lines said just before a crash may not get out.)
+enum { LOG_RING = 4096, LOG_LINE = 768 };  // (the game's line at its longest: about 620 bytes)
+static struct {
+    vprintf_like_t print;  // the console's own: every other task's lines, and these as app_main prints them
+    TaskHandle_t from[2];  // the game's task, the speaker's
+    char *line[2];         // each one's line as it is made (its own: no lock while it is formatted)
+    char *out;             // app_main's, the one it prints
+    rb_log_ring_t ring;    // the lines waiting (PSRAM, as the lines are)
+    portMUX_TYPE lock;
+} L = {.print = vprintf, .lock = portMUX_INITIALIZER_UNLOCKED};
+
+// (esp_log's vprintf: ESP-IDF's own log lock is held only while the line's tag is looked up, never while it prints)
+static int log_vprintf(const char *format, va_list args)
+{
+    const TaskHandle_t self = xTaskGetCurrentTaskHandle();
+    const int k = self == L.from[0] ? 0 : self == L.from[1] ? 1 : -1;
+    if (k < 0) {
+        return L.print(format, args);
+    }
+    const size_t n = rb_log_line_len(L.line[k], vsnprintf(L.line[k], LOG_LINE, format, args), LOG_LINE);
+    if (n > 0) {
+        taskENTER_CRITICAL(&L.lock);  // (a copy: never held while anything prints)
+        rb_log_ring_put(&L.ring, L.line[k], n);
+        taskEXIT_CRITICAL(&L.lock);
+        xTaskNotify(M.main_task, ASK_PRINT, eSetBits);
+    }
+    return (int)n;
+}
+
+static int print_with(const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    const int n = L.print(format, args);
+    va_end(args);
+    return n;
+}
+
+// app_main: the lines waiting, printed oldest first (each taken out under the lock, printed after it is let go); then
+// how many found no room, if any did
+static void print_waiting(void)
+{
+    for (;;) {
+        taskENTER_CRITICAL(&L.lock);
+        const size_t n = rb_log_ring_take(&L.ring, L.out, LOG_LINE);
+        const unsigned lost = n > 0 ? 0 : L.ring.lost;
+        L.ring.lost -= lost;
+        taskEXIT_CRITICAL(&L.lock);
+        if (n == 0) {
+            if (lost > 0) {
+                ESP_LOGW(TAG, "%u of the game's or the speaker's log lines lost: no room for them to wait", lost);
+            }
+            return;
+        }
+        L.out[n] = 0;
+        print_with("%s", L.out);
+    }
+}
+
+// From here on the game's and the speaker's lines wait for app_main (their tasks are up). Without the memory for them,
+// they print as they are said, as before.
+static void quiet_log(void)
+{
+    char *const mem = heap_caps_malloc(LOG_RING + 3 * LOG_LINE + 1, MALLOC_CAP_SPIRAM);  // (the ring, the three lines)
+    if (!mem) {
+        ESP_LOGW(TAG, "no memory for the log's waiting lines: the game and the speaker print theirs as they are said");
+        return;
+    }
+    L.ring.buf = mem, L.ring.cap = LOG_RING;
+    L.line[0] = mem + LOG_RING, L.line[1] = L.line[0] + LOG_LINE, L.out = L.line[1] + LOG_LINE;
+    L.from[0] = xTaskGetHandle("rb_game");
+    L.from[1] = xTaskGetHandle("rb_audio");  // (none if the speaker didn't start)
+    L.print = esp_log_set_vprintf(vprintf);  // (the console's own, kept before ours takes its place)
+    esp_log_set_vprintf(log_vprintf);
+}
 
 static void load_saved(rb_prefs_t *prefs)
 {
@@ -861,18 +948,27 @@ void app_main(void)
         ESP_LOGE(TAG, "the game didn't start; Recovery remains active");
         return;
     }
+    quiet_log();
     // Accept this install once the game is drawing and the network is up (at most 20 s): the
-    // installer hears the HEALTHY event over ESP-Iris's TCP transport.
+    // installer hears the HEALTHY event over ESP-Iris's TCP transport. (The game's lines meanwhile
+    // printed each tenth of a second.)
     for (int i = 0; i < 200 && !rb_net_up(); ++i) {
         vTaskDelay(pdMS_TO_TICKS(100));
+        print_waiting();
     }
-    vTaskDelay(pdMS_TO_TICKS(1500));
+    for (int i = 0; i < 15; ++i) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        print_waiting();
+    }
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_iris_mark_healthy());
     ESP_LOGI(TAG, "running, network %s: healthy; internal RAM free %u (least %u)", rb_net_up() ? "up" : "down",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     for (;;) {  // app_main's internal stack: everything that writes flash
         uint32_t asks = 0;
         xTaskNotifyWait(0, UINT32_MAX, &asks, portMAX_DELAY);
+        if (asks & ASK_PRINT) {  // (first: what the game said before it asked for a write goes out before the write's)
+            print_waiting();
+        }
         // (what each write came to goes back to the game; a save set aside, or the last expedition kept, before one is
         // written in its place: a copy of another build's or a last expedition not kept yet, before each save, the
         // settings and a photo after it)
