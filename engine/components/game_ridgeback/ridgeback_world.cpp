@@ -2164,7 +2164,10 @@ const char *World::summit_name(int i) const
     for (int k = 0; k < i; ++k) {
         nth += landforms_[k].region == f.region;
     }
-    return NAMES[f.region][(nth + (salt_ % 4)) % 6];
+    // (a later land turns each region's list by bits of its own: the land's low two were all it took before, and
+    // with the salt odd that put Windmill Rise in every land and never a region's first name; the first land: no turn)
+    const int turn = salt_ == 0 ? 0 : int((salt_ >> (8 + 5 * f.region)) % 6);
+    return NAMES[f.region][(nth + turn) % 6];
 }
 
 // ---- land --------------------------------------------------------------------------------------

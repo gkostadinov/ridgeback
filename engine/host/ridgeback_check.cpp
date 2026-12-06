@@ -8,9 +8,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <chrono>
+#include <memory>
 
 #include "game_ridgeback.h"
+#include "ridgeback.h"
 
 namespace {
 
@@ -222,6 +225,61 @@ void records()
     check(loaded && na == n && nb == n && !memcmp(plain, skipped, size_t(n)), "a save's records: one from a later build is skipped, the rest kept");
 }
 
+// A later land's seed as new_land() makes it: the k-th of a few chains from the first land, with jobs done and
+// distance driven between; *lands: how many lands on from the first (its roughness).
+uint32_t later_land(int k, int *lands)
+{
+    uint32_t seed = games::rb::FIRST_LAND, r = 2166136261u ^ uint32_t(k) * 16777619u;
+    *lands = 1 + k % 4;
+    for (int i = 1; i <= *lands; ++i) {
+        r = r * 1664525u + 1013904223u;
+        const uint32_t jobs = r >> 27, dist = (r >> 8) % 40000;
+        seed ^= (jobs + 7) * 2654435761u ^ dist ^ uint32_t(i) * 0x9E3779B9u;
+    }
+    return seed;
+}
+
+float land_rough(int lands)
+{
+    return std::min(1.f, float(lands) * 0.34f);
+}
+
+// Summit names: the first land's as they always were; a later land's each region turns its list by its own, so all
+// 24 turn up (the land's low two bits once put Windmill Rise in every new land and never four of the names).
+void summit_names()
+{
+    using games::rb::World;
+    std::unique_ptr<World> w(new World);
+    w->build(games::rb::FIRST_LAND, 0);
+    static const char *const FIRST[] = {"Bald Knob", "Harvest Hill", "Copper Knoll", "Fiddler's Hill", "Table Mesa", "Anvil Butte", "Red Altar", "Whitecap", "Frost Dome", "Cloud Shoulder", "Lookout Ridge"};
+    bool first = w->landform_count() == int(sizeof(FIRST) / sizeof(FIRST[0]));
+    for (int i = 0; first && i < w->landform_count(); ++i) {
+        first = !strcmp(w->summit_name(i), FIRST[i]);
+    }
+    char seen[24][24] = {};
+    int names = 0, most = 0, count[24] = {};
+    constexpr int LANDS = 16;
+    for (int k = 0; k < LANDS; ++k) {
+        int lands = 0;
+        const uint32_t seed = later_land(k, &lands);
+        w->build(seed, land_rough(lands));
+        for (int i = 0; i < w->landform_count(); ++i) {
+            int at = 0;
+            while (at < names && strcmp(seen[at], w->summit_name(i))) {
+                ++at;
+            }
+            if (at == names && names < 24) {
+                snprintf(seen[names++], sizeof(seen[0]), "%s", w->summit_name(i));
+            }
+            if (at < 24) {
+                most = std::max(most, ++count[at]);
+            }
+        }
+    }
+    printf("    %d of 24 summit names over %d later lands, the most often in %d\n", names, LANDS, most);
+    check(first && names == 24 && most <= LANDS * 3 / 4, "summit names: the first land's as they were, every name in later lands");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -230,6 +288,7 @@ int main()
     scanned();
     lands();
     records();
+    summit_names();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
