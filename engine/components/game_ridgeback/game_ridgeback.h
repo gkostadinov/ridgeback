@@ -21,6 +21,9 @@ int ridgeback_save_state(const uint8_t *save, int len);
 // An expedition the player ended for a new one (a new land, start over) since the last call: the app keeps its last
 // save of it (made as the card asked for the second tap) aside before it saves the new one.
 bool ridgeback_ended(Game &g);
+// The save the last resume() took was written by another build than this one (an older one, or a newer one): the
+// app keeps it aside as it was before this build first writes over it, so a bad upgrade can be undone.
+bool ridgeback_other_build(Game &g);
 // The driver's level (0 Easy, 1 Normal, 2 Hard), given before their save is loaded (resume()): a tow made as it loads
 // (left on its roof or in deep water) is priced and put on the slate by it, as each step's Input has it from then on.
 void ridgeback_level(Game &g, int level);
@@ -29,6 +32,9 @@ void ridgeback_level(Game &g, int level);
 uint32_t ridgeback_board_set(Game &g, const uint8_t *board, int len, int driver, const char *const names[4]);
 // The board when it changed since *seq (its length, *seq brought up to date), else 0. At most RIDGEBACK_BOARD_CAP.
 int ridgeback_board_get(Game &g, uint8_t *out, int cap, uint32_t *seq);
+// What a kept board is to this build, as a save is (RIDGEBACK_SAVE_*): none, one it reads, or one it can't keep whole
+// (another build's kind, or longer than RIDGEBACK_BOARD_CAP): that one is never given to the game nor written over.
+int ridgeback_board_state(const uint8_t *board, int len);
 // The nearest goal of the expedition under way, for the pause card ("Next: Summiteer, 3 of 5 summits"; with all of
 // them earned, the next truck or pass). Up to cap bytes; empty when there is none.
 void ridgeback_goal(Game &g, char *out, int cap);

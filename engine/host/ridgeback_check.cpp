@@ -3267,6 +3267,77 @@ void new_land_messages()
     check(old[0] && shown > 0 && again == 0, "a new land: messages still waiting from the last land never show there");
 }
 
+// A save says which build wrote it (TAG_BUILD): one from another build (an older one, with no such record or none at
+// all, or its land laid out by older rules; a newer one) is known as such as it loads, so the app keeps it aside
+// before this build first writes over it; this build's own, a new run and the title's are not. Kept again, it is
+// this build's.
+void other_build()
+{
+    using games::rb::TAG_BUILD;
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    for (int i = 0; i < 30; ++i) {
+        g->step(DT, {});
+        g->take_events();
+    }
+    const bool fresh = games::ridgeback_other_build(*g);
+    static uint8_t own[2048], older[2048], none[2048], newer[2048], gen[2048], again[2048];
+    const int n = g->save(own, sizeof(own)), at = record_at(own, n, TAG_BUILD);
+    memcpy(older, own, size_t(n)), memcpy(newer, own, size_t(n)), memcpy(gen, own, size_t(n));
+    const int n_older = strip_record(older, n, TAG_BUILD);  // (as the build before this one wrote it)
+    const int notes_at = n - 5 - own[n - 5];
+    memcpy(none, own, size_t(RECORDS));  // (no records at all: as 0.3.0 wrote it)
+    memcpy(none + RECORDS, own + notes_at - 1, size_t(n - notes_at + 1));
+    const int n_none = RECORDS + n - notes_at + 1;
+    if (at >= 0) {
+        poke<uint16_t>(newer, at, uint16_t(peek<uint16_t>(own, at) + 1));
+    }
+    set16(gen, SAVE_GEN, uint16_t(games::rb::WORLD_GEN - 1));
+    int loaded = 0;
+    auto other = [&](const uint8_t *b, int len) {
+        auto h = games::make_ridgeback();
+        h->reset(1, true);  // (the title's run first, as the board has it)
+        const bool title = games::ridgeback_other_build(*h);
+        loaded += h->resume(2, b, len);
+        return !title && games::ridgeback_other_build(*h);
+    };
+    const bool o_own = other(own, n), o_older = other(older, n_older), o_none = other(none, n_none), o_newer = other(newer, n), o_gen = other(gen, n);
+    auto h = games::make_ridgeback();
+    h->reset(1, false);
+    h->load(older, n_older);
+    const int m = h->save(again, sizeof(again));
+    auto k = games::make_ridgeback();
+    k->reset(1, false);
+    k->load(again, m);
+    printf("    the record %d bytes; other builds' saves: own %d, the build before %d, none of the records %d, a newer one %d, older land "
+           "rules %d (%d of 5 loaded); kept again here: %d\n", at >= 0 ? 3 + peek<uint16_t>(own, at - 2) : 0, int(o_own), int(o_older), int(o_none),
+           int(o_newer), int(o_gen), loaded, int(games::ridgeback_other_build(*k)));
+    check(at >= 0 && !fresh && !o_own && o_older && o_none && o_newer && o_gen && loaded == 5 && !games::ridgeback_other_build(*k),
+          "a save from another build (older or newer) is known as one as it loads; this build's own and a new run's are not");
+}
+
+// A trail board this build can't keep whole (another build's kind, or longer than it keeps) is known as one, so the app
+// keeps it as it is (never given to the game, never written over), as it keeps a newer build's save.
+void board_kept()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    static uint8_t b[games::RIDGEBACK_BOARD_CAP + 64];
+    uint32_t seq = 0xFFFFFFFF;
+    games::ridgeback_board_set(*g, nullptr, 0, 0, nullptr);
+    const int n = games::ridgeback_board_get(*g, b, games::RIDGEBACK_BOARD_CAP, &seq);
+    const int own = games::ridgeback_board_state(b, n), empty = games::ridgeback_board_state(nullptr, 0);
+    b[3] = '2';  // ("RBT2": a kind this build doesn't know)
+    const int kind = games::ridgeback_board_state(b, n);
+    b[3] = '1';
+    const int longer = games::ridgeback_board_state(b, games::RIDGEBACK_BOARD_CAP + 1);
+    printf("    boards: this build's %d, none %d, another kind %d, longer than %d bytes %d (0 none, 1 read, 2 kept as it is)\n", own, empty, kind,
+           games::RIDGEBACK_BOARD_CAP, longer);
+    check(n >= 4 && own == games::RIDGEBACK_SAVE_READABLE && empty == games::RIDGEBACK_SAVE_NONE && kind == games::RIDGEBACK_SAVE_NEWER &&
+          longer == games::RIDGEBACK_SAVE_NEWER, "a trail board of another kind, or longer than this build keeps, is known as one to keep as it is");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3328,6 +3399,8 @@ int main()
     damaged_numbers();
     crank_waits();
     new_land_messages();
+    other_build();
+    board_kept();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

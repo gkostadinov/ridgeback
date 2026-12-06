@@ -208,6 +208,7 @@ struct {
     uint8_t *board = nullptr;               // the trail board the drivers share (PSRAM), its length, and the game's seq of it
     int board_len = 0;
     uint32_t board_seq = 0;
+    bool board_locked = false;              // the one there is another build's (rb_play_config_t): kept as it is, unwritten
     int heat = 0, heat_test = 0;            // 0 cool, 1 warm, 2 hot (HEAT_FRAME_US)
     int64_t heat_at = 0;
     int title_card = TC_NONE;               // a card over the title: the drivers, or the settings
@@ -872,6 +873,9 @@ const char *ribbon_line()
     if (S.state[d] >= RB_SAVE_NEWER) {
         return unread_line(d);
     }
+    if (S.board_locked && S.ribbon % 3 == 1) {  // (another build's trail board: every third line)
+        return "The trail board is another Ridgeback's: kept as it is, so the times set here aren't kept on it.";
+    }
     if (S.store_len[d] <= 0) {
         return TAGLINE;
     }
@@ -1533,6 +1537,10 @@ void start_play(bool fresh)
                 return;
             }
             S.done[d] = S.game->progress();  // (a save from before progress was kept: known from here)
+            if (games::ridgeback_other_build(*S.game) && S.cfg.want_copy) {  // (another build's: kept aside as it was first)
+                S.cfg.want_copy(d, S.store[d], S.store_len[d]);
+                ESP_LOGI(TAG, "%s's save is another build's: a copy kept aside", DRIVER_NAMES[d]);
+            }
         } else {
             S.game->reset(seed, false);
         }
@@ -1582,7 +1590,7 @@ void bring_back(int d)
 // The trail board, if a run changed it: kept for all the drivers.
 void keep_board()
 {
-    if (!S.board) {
+    if (!S.board || S.board_locked) {  // (another build's there: kept as it is, these runs' times not kept)
         return;
     }
     const int n = games::ridgeback_board_get(*S.game, S.board, RB_BOARD_CAP, &S.board_seq);
@@ -2424,7 +2432,8 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
     S.prefs.driver = std::min<uint8_t>(S.prefs.driver, RB_DRIVERS - 1);
     S.cam = static_cast<uint16_t *>(heap_caps_malloc(size_t(RB_CAMERA_SIDE) * RB_CAMERA_SIDE * 2, MALLOC_CAP_SPIRAM));
     S.board = static_cast<uint8_t *>(heap_caps_malloc(RB_BOARD_CAP, MALLOC_CAP_SPIRAM));
-    if (S.board && config->board && config->board_len > 0) {
+    S.board_locked = config->board_locked || games::ridgeback_board_state(config->board, config->board_len) >= RB_SAVE_NEWER;
+    if (S.board && config->board && config->board_len > 0 && !S.board_locked) {
         S.board_len = std::min(config->board_len, int(RB_BOARD_CAP));
         memcpy(S.board, config->board, size_t(S.board_len));
     }
@@ -2490,4 +2499,9 @@ void rb_play_written(rb_write_t what, esp_err_t err)
 int rb_play_save_state(const uint8_t *save, int len)
 {
     return games::ridgeback_save_state(save, len);
+}
+
+int rb_play_board_state(const uint8_t *board, int len)
+{
+    return games::ridgeback_board_state(board, len);
 }

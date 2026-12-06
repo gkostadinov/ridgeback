@@ -1288,4 +1288,18 @@ void Ridgeback::salvage(float dt)
 }
 
 }  // namespace rb
+
+// (another build's kind of board, or longer than this build keeps whole: kept as it is, as a save this build can't read)
+int ridgeback_board_state(const uint8_t *board, int len)
+{
+    uint32_t tag = 0;
+    if (!board || len <= 0) {
+        return RIDGEBACK_SAVE_NONE;
+    }
+    if (len >= 4) {
+        memcpy(&tag, board, 4);
+    }
+    return tag == rb::BOARD_TAG && len <= RIDGEBACK_BOARD_CAP ? RIDGEBACK_SAVE_READABLE : RIDGEBACK_SAVE_NEWER;
+}
+
 }  // namespace games

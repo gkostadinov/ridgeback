@@ -51,6 +51,7 @@ typedef struct {
     int volume;           // the volume the speaker started at, 0..100 (as prefs.volume)
     const uint8_t *board;  // the trail board the drivers share (their best times, the leader's ghost), or NULL
     int board_len;
+    bool board_locked;     // one there this build can't keep whole (past RB_BOARD_CAP, another build's kind): kept as it is
     // Called from the game task; copy what you need and return at once.
     void (*want_save)(int driver, const uint8_t *data, int len);
     void (*want_prefs)(const rb_prefs_t *prefs);
@@ -60,6 +61,9 @@ typedef struct {
     // The driver's save, one this build can't read (a newer build's, or damaged): copy it aside, as it is in flash,
     // before a new expedition is saved in its place. Answered by rb_play_written(RB_WRITE_ASIDE, ...).
     void (*want_aside)(int driver);
+    // The driver's save as it was loaded, another build's: kept aside all the same before this build first writes over
+    // it (so a bad upgrade can be undone), unless the copy aside there now is one this build can't read.
+    void (*want_copy)(int driver, const uint8_t *data, int len);
     void (*want_last)(int driver, const uint8_t *data, int len);  // keep this as the driver's last expedition (NULL: none)
 } rb_play_config_t;
 
@@ -72,6 +76,8 @@ void rb_play_written(rb_write_t what, esp_err_t err);
 // can't read. For main.c: a save this build can't read is never written over before it is copied aside.
 typedef enum { RB_SAVE_NONE, RB_SAVE_READABLE, RB_SAVE_NEWER, RB_SAVE_DAMAGED } rb_save_state_t;
 int rb_play_save_state(const uint8_t *save, int len);
+// And a kept trail board (games::ridgeback_board_state): one this build can't keep whole is never written over.
+int rb_play_board_state(const uint8_t *board, int len);
 
 #ifdef __cplusplus
 }
