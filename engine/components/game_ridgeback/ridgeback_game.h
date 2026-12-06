@@ -450,6 +450,7 @@ private:
     // autumn woods, a sandstorm on the mesas, a blizzard in the snow): building for a minute, raging for two to four,
     // clearing for one. Driven through while it rages, it pays.
     float storm_wait_ = DAY, storm_t_ = -1, storm_len_ = 0, storm_run_ = 0, flash_wait_ = 0, thunder_in_ = -1;
+    bool thunder_far_ = false;  // (the last flash's thunder: far off, a rumble)
     float gust_ = 0, gust_to_ = 0, gust_wait_ = 0;  // the wind's gusts (0..1), eased
     uint8_t ground_told_ = 0;                       // the ground's changes said (bits: soaked, drifted, snowed in)
     float sheet_due_ = 0;                           // a sandstorm's or a blizzard's next sheet of sand or snow

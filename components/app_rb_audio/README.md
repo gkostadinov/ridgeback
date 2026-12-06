@@ -3,10 +3,16 @@
 The speaker (ES8311 at 48 kHz, through the BSP), playing the games engine's
 mixer (`games_audio.h`, `games::Mixer`). The mixer does the following:
 
-- **Effects:** short tunes of gliding notes and noise, two at once. The low
-  ones (a landing, a knock) start with a mid-range hit and ring through their
-  2nd to 4th harmonics, as the mud's suck does: the small speaker gives back
-  little under 300 Hz, and the ear hears the low note in its harmonics.
+- **Effects:** short tunes of gliding notes and noise, two at once. Each has a
+  weight (`RANK` in `games_audio.cpp`: the run over, a knock, a big step, a
+  landing first; chimes last). A weightier one cuts a lighter one short (a
+  4 ms fade). A lighter one never takes the turn of a weightier one waiting,
+  and one left waiting over 0.6 s is dropped. The low ones (a landing, a
+  knock) start with a mid-range hit and ring through their 2nd to 4th
+  harmonics, as the mud's suck does: the small speaker gives back little under
+  300 Hz, and the ear hears the low note in its harmonics. Thunder near by
+  cracks, then rolls; far off (`RB_SOUND_RUMBLE`) it only rumbles, low and
+  dull.
 - **Engine:** a firing pulse at 70-220 Hz with grit when the tyres spin, and a
   winch motor's whine.
 - **Under the tyres:** a crunch for each surface (stones, dirt, mud with its

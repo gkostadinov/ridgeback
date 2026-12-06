@@ -17,6 +17,7 @@ extern "C" {
 typedef enum {
     RB_SOUND_PICKUP, RB_SOUND_HIT, RB_SOUND_LEVEL, RB_SOUND_OVER, RB_SOUND_POWER, RB_SOUND_WARN, RB_SOUND_START, RB_SOUND_SPLASH,
     RB_SOUND_CLUNK, RB_SOUND_THUD, RB_SOUND_DISCOVER, RB_SOUND_FANFARE, RB_SOUND_SHIMMER, RB_SOUND_THUNDER,  // (games::Sound order)
+    RB_SOUND_RUMBLE,  // thunder far off
     RB_SOUND_COUNT
 } rb_sound_t;
 
@@ -24,6 +25,7 @@ typedef enum {
 esp_err_t rb_audio_start(int volume);
 // A new volume (0..100) while it plays (the title's and the pause card's volume row).
 void rb_audio_volume(int volume);
+// An effect: two at once; a weightier one cuts a lighter one short, a lighter one waits (games_audio.cpp's RANK).
 void rb_audio_effect(rb_sound_t sound);
 // The engine's revs, load, a winch's whine and the tyres' slip, 0..1: call about
 // every frame while it runs; the hum fades out ~0.3 s after the last call.

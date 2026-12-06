@@ -51,11 +51,13 @@ void Ridgeback::storm_step(float dt)
     if (s > 0.6f && !menu_.open && !map_open_) {
         storm_run_ += fabsf(truck_.speed()) * dt;  // (driven while it raged)
     }
-    // lightning in a thunderstorm and a gale's rain: a flash now and then, its thunder after (later, further off)
+    // lightning in a thunderstorm and a gale's rain: a flash now and then, its thunder after (later, further off:
+    // past ~500 m, 1.4 s, only a low rumble)
     if (s > 0.5f && (region_ == PINE || region_ == AUTUMN) && (flash_wait_ -= dt) <= 0) {
         flash_wait_ = rng_.range(5, 14);
         weather_.flash = 1;
         thunder_in_ = rng_.range(0.3f, 3.f);
+        thunder_far_ = thunder_in_ > 1.4f;
     }
     if (storm_t_ >= storm_len_) {
         storm_t_ = -1, storm_wait_ = rng_.range(1.f, 3.f) * DAY;
@@ -93,7 +95,7 @@ void Ridgeback::weather_step(float dt)
     storm_step(dt);
     weather_.flash = std::max(0.f, weather_.flash - dt * 5);
     if (thunder_in_ >= 0 && (thunder_in_ -= dt) < 0) {
-        events_ |= EV_THUNDER;
+        events_ |= EV_THUNDER | (thunder_far_ ? uint32_t(EV_RUMBLE) : 0u);
     }
     // the ground as the weather leaves it: rain soaks it (a storm's in seconds, a shower's in minutes) and it dries
     // over minutes; a sandstorm drifts loose sand over it, a snowfall leaves it deep; both settle after

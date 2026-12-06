@@ -3,7 +3,9 @@
 // progress): the pilot drives the trails for minutes and finds places that pay; a played run opens its camp's menu,
 // takes a job, keeps the job and the Marks through save() and load() (its progress readable at the save's end), and pays
 // for paint; a save in a new land goes on from the title (resume) as reset() and load() have it, its land made once,
-// and the title keeps the land. 30 steps a second with fixed seeds; exits non-zero when a check fails.
+// and the title keeps the land. Its sound, rendered as the board's audio task would: what a small speaker gives back of
+// the low sounds, the effects by weight, thunder near and far. 30 steps a second with fixed seeds; exits non-zero when a
+// check fails.
 //   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
 #include <math.h>
 #include <stdio.h>
@@ -227,10 +229,10 @@ void records()
 
 // ---- the sound (the mixer, rendered here as the board's audio task would) ----
 
-// The share of a sound's energy above 300 Hz (a second-order high-pass): what a small speaker gives back of it.
-double above_300(const int16_t *x, int n)
+// The share of a sound's energy above hz (a second-order high-pass): above 300 Hz, what a small speaker gives back.
+double above(const int16_t *x, int n, double hz = 300)
 {
-    const double w = 2 * 3.14159265358979 * 300 / 48000, al = sin(w) / (2 * 0.7071), c = cos(w), a0 = 1 + al;
+    const double w = 2 * 3.14159265358979 * hz / 48000, al = sin(w) / (2 * 0.7071), c = cos(w), a0 = 1 + al;
     const double b0 = (1 + c) / 2 / a0, b1 = -(1 + c) / a0, a1 = -2 * c / a0, a2 = (1 - al) / a0;
     double x1 = 0, x2 = 0, y1 = 0, y2 = 0, all = 0, high = 0;
     for (int i = 0; i < n; ++i) {
@@ -252,7 +254,7 @@ void low_sounds()
         m.init(18000);
         m.play(s);
         m.mix(buf, 24000);
-        return above_300(buf, 24000);
+        return above(buf, 24000);
     };
     const double thud = effect(games::SND_THUD), hit = effect(games::SND_HIT);
     m = games::Mixer{};
@@ -263,9 +265,65 @@ void low_sounds()
         m.set(mud);
         m.mix(buf + at, std::min(256, 48000 - at));
     }
-    const double sucks = above_300(buf, 48000);
+    const double sucks = above(buf, 48000);
     printf("    above 300 Hz: a landing %.0f%%, a knock %.0f%%, mud %.0f%%\n", thud * 100, hit * 100, sucks * 100);
     check(thud > 0.2 && hit > 0.2 && sucks > 0.2, "a landing, a knock and the mud are heard on a small speaker (a fifth of each above 300 Hz)");
+}
+
+// The effects by weight: a weightier one cuts a lighter one short (a knock over the thunder), a lighter one never
+// takes the turn of a weightier one waiting (a pickup after a landing), and the one waiting plays when a voice is free.
+void ranked()
+{
+    static games::Mixer m;
+    static int16_t buf[12000];
+    m = games::Mixer{};
+    m.init(18000);
+    m.play(games::SND_FANFARE), m.play(games::SND_THUNDER);
+    m.mix(buf, 480);
+    m.play(games::SND_HIT);
+    m.mix(buf, 480);  // (the thunder's 4 ms fade, then the knock in its voice)
+    const bool cut = m.sounding(games::SND_HIT) && m.sounding(games::SND_FANFARE) && !m.sounding(games::SND_THUNDER);
+    m.play(games::SND_THUD), m.play(games::SND_PICKUP);
+    const bool kept = m.sounding(games::SND_THUD) && !m.sounding(games::SND_PICKUP);
+    m.mix(buf, 12000);  // (250 ms: the knock done)
+    const bool turn = m.sounding(games::SND_THUD) && !m.sounding(games::SND_HIT);
+    printf("    a knock over the thunder: %s; a pickup after a landing waiting: %s; the landing's turn: %s\n", cut ? "cut in" : "waited",
+           kept ? "dropped" : "in its place", turn ? "taken" : "lost");
+    check(cut && kept && turn, "the effects by weight: a knock cuts the thunder short, a pickup never takes a landing's turn");
+}
+
+// A storm's thunder: near by, a crack then the roll; far off (a late one), only a low rumble, dull but heard.
+void thunder()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    for (int i = 0; i < 30; ++i) {
+        g->step(DT, {});
+        g->take_events();
+    }
+    g->debug(5, 18);  // a storm now, raging three minutes
+    int near = 0, far = 0;
+    for (int i = 0; i < 30 * 240; ++i) {
+        g->step(DT, {});
+        const uint32_t ev = g->take_events();
+        near += (ev & games::EV_THUNDER) && !(ev & games::EV_RUMBLE), far += (ev & games::EV_THUNDER) && (ev & games::EV_RUMBLE);
+    }
+    static games::Mixer m;
+    static int16_t buf[96000];
+    auto render = [&](games::Sound s, int16_t *peak) {
+        m = games::Mixer{};
+        m.init(18000);
+        m.play(s);
+        m.mix(buf, 96000);
+        *peak = *std::max_element(buf, buf + 1920);  // (its first 40 ms: a crack or not)
+        return std::pair<double, double>(above(buf, 96000), above(buf, 96000, 1200));
+    };
+    int16_t crack = 0, soft = 0;
+    const auto n = render(games::SND_THUNDER, &crack), f = render(games::SND_RUMBLE, &soft);
+    printf("    a storm: %d near, %d far; near: a crack of %d, %.0f%% over 1.2 kHz; far: %d at first, %.0f%% over 300 Hz, %.0f%% over 1.2 kHz\n", near,
+           far, crack, n.second * 100, soft, f.first * 100, f.second * 100);
+    check(near > 0 && far > 0 && crack > 4 * soft && n.second > 3 * f.second && f.first > 0.2,
+          "thunder near by cracks; far off it only rumbles (low, still heard on a small speaker)");
 }
 
 int main()
@@ -277,6 +335,8 @@ int main()
     lands();
     records();
     low_sounds();
+    ranked();
+    thunder();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

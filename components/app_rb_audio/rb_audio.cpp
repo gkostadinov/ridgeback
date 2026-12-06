@@ -24,6 +24,7 @@ const char *TAG = "rb_audio";
 constexpr int RATE = 48000, BLOCK = 128;  // (2.7 ms a block: short bursts over the panel's sender, which runs below it)
 constexpr uint8_t WAKE = 0x60, SWEEP = 0x61;  // queue items: something started, the speaker's sweep (else an effect's index)
 constexpr float SWEEP_LOW = 60, SWEEP_HIGH = 2000, SWEEP_S = 16;
+static_assert(int(RB_SOUND_COUNT) == int(games::SND_COUNT), "rb_sound_t is games::Sound");
 
 uint32_t byte(float v)
 {
