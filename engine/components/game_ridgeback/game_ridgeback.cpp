@@ -1392,6 +1392,11 @@ bool Ridgeback::debug(int op, int arg)
         jacks_ = std::clamp(arg, 0, 2);
         return true;
     }
+    if (op == 41) {  // a storm due in arg s (its front up the sky from two minutes before; said as it shows)
+        storm_t_ = -1, storm_wait_ = float(std::max(arg, 1)), storm_told_ = false;
+        weather_.storm = weather_.front = 0;
+        return true;
+    }
     if (op == 40) {  // set down at rest arg m out from the nearest falls in an open region, down its stream, facing it
         int f = -1;
         for (int s = 0; s < world_.site_count(); ++s) {
@@ -1521,7 +1526,7 @@ void Ridgeback::new_expedition(uint32_t land, float rough, bool mixed)
     {
         // (the first a little sooner: within half a day to a day, at a time of its own each time the game starts)
         const float k = clock_us ? float(uint32_t(clock_us()) % 997) / 997.f : rng_.f();
-        storm_t_ = -1, storm_wait_ = (0.5f + 0.7f * k) * DAY;
+        storm_t_ = -1, storm_wait_ = (0.5f + 0.7f * k) * DAY, storm_told_ = false;
     }
     menu_ = Menu{};
     menu_kind_ = M_NONE;

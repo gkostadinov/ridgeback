@@ -47,25 +47,45 @@ void Ridgeback::forecast(char *out, int n) const
 
 void Ridgeback::storm_step(float dt)
 {
+    static const char *const COMING[NREGIONS] = {
+        "A thunderstorm is coming in. Ride it out for a bonus, or wait at a camp",
+        "A gale is rising: the gusts will shove the truck. Ride it out for a bonus",
+        "A sandstorm is coming: the land will vanish. Keep to the trail lamps",
+        "A blizzard is coming: a white-out. Keep to the trail lamps",
+    };
     if (storm_t_ < 0) {
         if (demo_ || (storm_wait_ -= dt) > 0) {
             weather_.storm = std::max(0.f, weather_.storm - dt / 20);
+            // its last two minutes: its front coming up the sky upwind, said as it shows; in a thunderstorm or a gale,
+            // lightning far off in it now and then (more often as it comes), a soft rumble some seconds after
+            weather_.front = demo_ ? 0.f : smoothstep(120, 0, storm_wait_);
+            if (weather_.front <= 0) {
+                storm_told_ = false;  // (put off by a rest or a new land: said again as it shows)
+            } else if (!storm_told_) {
+                storm_told_ = true;
+                toast("%s", COMING[std::clamp(region_, 0, NREGIONS - 1)]);
+                events_ |= EV_WARN;
+            }
+            if (weather_.front > 0.3f && (region_ == PINE || region_ == AUTUMN) && (flash_wait_ -= dt) <= 0) {
+                const int at = int(storm_wait_ * 8);  // (its own dice: the game's stream left as it was)
+                flash_wait_ = (7 + 11 * hash2(at, 5, 93)) * (1.4f - weather_.front);
+                weather_.far_flash = 1;
+                thunder_in_ = 3 + 4 * hash2(at, 6, 94), thunder_far_ = true;
+            }
             return;
         }
         storm_t_ = 0, storm_len_ = rng_.range(240, 360), storm_run_ = 0, flash_wait_ = rng_.range(2, 6);
-        static const char *const COMING[NREGIONS] = {
-            "A thunderstorm is coming in. Ride it out for a bonus, or wait at a camp",
-            "A gale is rising: the gusts will shove the truck. Ride it out for a bonus",
-            "A sandstorm is coming: the land will vanish. Keep to the trail lamps",
-            "A blizzard is coming: a white-out. Keep to the trail lamps",
-        };
-        toast("%s", COMING[std::clamp(region_, 0, NREGIONS - 1)]);
-        events_ |= EV_WARN;
+        if (!storm_told_) {  // (one come at once, unseen: said now)
+            toast("%s", COMING[std::clamp(region_, 0, NREGIONS - 1)]);
+            events_ |= EV_WARN;
+        }
+        storm_told_ = false;
     }
     storm_t_ += dt;
-    // building a minute, raging, clearing a minute
+    // building a minute, raging, clearing a minute; its front gone into it as it builds
     const float s = std::min(smoothstep(0, 60, storm_t_), smoothstep(storm_len_, storm_len_ - 60, storm_t_));
     weather_.storm = s;
+    weather_.front = std::min(weather_.front, storm_t_ < 60 ? 1 - s : 0.f);
     if (s > 0.6f && !menu_.open && !map_open_) {
         storm_run_ += fabsf(truck_.speed()) * dt;  // (driven while it raged)
     }
@@ -113,8 +133,9 @@ void Ridgeback::weather_step(float dt)
 {
     storm_step(dt);
     weather_.flash = std::max(0.f, weather_.flash - dt * 5);
-    if (thunder_in_ >= 0 && (thunder_in_ -= dt) < 0) {
-        events_ |= EV_THUNDER | (thunder_far_ ? uint32_t(EV_RUMBLE) : 0u);
+    weather_.far_flash = std::max(0.f, weather_.far_flash - dt * 4);
+    if (thunder_in_ >= 0 && (thunder_in_ -= dt) < 0) {  // (a storm still coming: only its rumble, no crack, no shake)
+        events_ |= storm_t_ < 0 ? uint32_t(EV_RUMBLE) : EV_THUNDER | (thunder_far_ ? uint32_t(EV_RUMBLE) : 0u);
     }
     // the ground as the weather leaves it: rain soaks it (a storm's in seconds, a shower's in minutes) and it dries
     // over minutes; a sandstorm drifts loose sand over it, a snowfall leaves it deep; both settle after
@@ -229,6 +250,13 @@ void Ridgeback::set_light(View *v) const
     l.sun_k = mixf(a.sun_k, b.sun_k, B.k) * (1 - overcast) * (1 - 0.7f * night + 0.45f * moon);
     l.amb_k = mixf(a.amb_k, b.amb_k, B.k) * (1 + overcast * 0.25f) * (1 - 0.45f * night + 0.35f * moon) * (1 - 0.25f * storm) + 1.2f * flash;
     l.amb_col = mixc(l.amb_col, C3{215, 222, 255}, flash);
+    // (the sun gone behind a storm front coming up the sky: the land in its shadow)
+    const V3 upwind = wind_in(0.5f, 0, 0) * -1.f, front_dir = norm(V3{upwind.x, 0, upwind.z});
+    if (weather_.front > 0) {
+        const float c = (l.sun.x * front_dir.x + l.sun.z * front_dir.z) / (sqrtf(l.sun.x * l.sun.x + l.sun.z * l.sun.z) + 1e-4f);
+        const float top = 0.03f + 0.24f * weather_.front;  // (as high as the sky draws it)
+        l.sun_k *= 1 - 0.75f * weather_.front * smoothstep(0.55f, 0.9f, c) * smoothstep(top + 0.05f, top - 0.05f, l.sun.y);
+    }
     uint32_t haze = mixp(a.haze, b.haze);
     haze = mixhex(haze, 0xF0A070, golden * 0.45f);
     haze = mixhex(haze, 0xA8B0BA, overcast * 0.6f);
@@ -272,6 +300,13 @@ void Ridgeback::set_light(View *v) const
         s.zenith = mixc(s.zenith, s.haze, lost), s.cloud = mixc(s.cloud, s.haze, lost);
         s.far_hills = mixc(s.far_hills, s.haze, lost), s.near_hills = mixc(s.near_hills, s.haze, lost * 0.9f);
     }
+    // a storm coming: its front on the skyline upwind (a thunderstorm's slate, a gale's grey-brown, a sandstorm's wall
+    // of rust, a blizzard's grey-white), lit now and then by lightning in it
+    static const uint32_t FRONT[NREGIONS] = {0x3A4250, 0x524E48, 0x9A6038, 0xB4BCC8};
+    // (each step of its flash makes the sky's colour tables again: while frames run long, only on and off)
+    s.front_k = weather_.front, s.front_flash = render_avg_ > FAR_SLOW_MS + 2 ? float(weather_.far_flash > 0.5f) : weather_.far_flash;
+    s.front = mixc(c3(FRONT[std::clamp(region_, 0, NREGIONS - 1)]), c3(0x141A2A), night * 0.85f);
+    s.front_dir = front_dir;
     s.stars = smoothstep(0.55f, 0.95f, night) * (1 - overcast);
     s.moon = smoothstep(0.35f, 0.8f, night) * (1 - 0.7f * overcast);
     s.moon_dir = l.sun;  // (the moonlight comes from it)

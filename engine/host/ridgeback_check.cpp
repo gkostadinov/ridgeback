@@ -3357,6 +3357,73 @@ void falls_heard()
           hi < 1.2 * lo && high > 0.2 && none == 0, "a falls is heard as near as it is: a steady roar over the wind, silent without one");
 }
 
+// A storm coming: in its last two minutes its front comes up the sky upwind (west-southwest, where the wind comes from),
+// the sky dark that way and not the other; it is said once, as the front shows (not again as it breaks), and in a
+// thunderstorm its far lightning is heard as soft rumbles (no crack) before it breaks.
+void storm_front()
+{
+    constexpr int TRUCK_AT = TRAIL_BITS + 17;
+    static uint16_t fb[games::W * games::H];
+    auto sky = [&](games::Game & g) { // (the frame's top third: how bright)
+        g.render(fb);
+        double sum = 0;
+        for (int i = 0; i < games::W * games::H / 3; ++i) {
+            sum += double((fb[i] >> 11) & 31) * 2 + double((fb[i] >> 5) & 63) * 2 + double(fb[i] & 31);
+        }
+        return sum / (games::W * games::H / 3);
+    };
+    double drop[2] = {};
+    for (int way = 0; way < 2; ++way) {  // facing it, then away
+        auto g = games::make_ridgeback();
+        g->reset(1, false);
+        static uint8_t blob[2048];
+        const int n = g->save(blob, sizeof(blob));
+        const float yaw = atan2f(-1.1f, -0.35f) + (way ? games::PI : 0.f);
+        memcpy(blob + TRUCK_AT + 8, &yaw, 4);
+        if (n <= TRUCK_AT + 12 || !g->load(blob, n)) {
+            break;
+        }
+        welcomed(*g);
+        g->debug(3, 50);    // noon
+        g->debug(41, 600);  // a storm due in ten minutes: no front yet
+        for (int i = 0; i < 30; ++i) {
+            g->step(DT, {});
+            g->take_events();
+        }
+        const double clear = sky(*g);
+        g->debug(41, 8);  // due in eight seconds: its front all but up
+        for (int i = 0; i < 15; ++i) {
+            g->step(DT, {});
+            g->take_events();
+        }
+        drop[way] = 1 - sky(*g) / clear;
+    }
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    g->debug(41, 125);
+    int said = 0, said_late = 0, rumbles = 0, cracks = 0;
+    uint32_t seq = 0;
+    for (int i = 0; i < 30 * 130; ++i) {  // (to five seconds after it breaks)
+        g->step(DT, {});
+        const uint32_t ev = g->take_events();
+        games::Hud h;
+        g->hud(&h);
+        if (h.toast_seq != seq) {
+            seq = h.toast_seq;
+            const bool coming = strstr(h.toast, "storm is coming") != nullptr;
+            said += coming, said_late += coming && i > 30 * 20;
+        }
+        if (i < 30 * 124) {
+            rumbles += (ev & games::EV_RUMBLE) && !(ev & games::EV_THUNDER), cracks += (ev & games::EV_THUNDER) != 0;
+        }
+    }
+    printf("    the sky's top third %.0f%% darker facing a storm's front, %.0f%% facing away; said %d time(s) (%d late), %d rumbles "
+           "and %d cracks before it broke\n", drop[0] * 100, drop[1] * 100, said, said_late, rumbles, cracks);
+    check(drop[0] > 0.12 && fabs(drop[1]) < 0.04 && said == 1 && said_late == 0 && rumbles >= 3 && cracks == 0,
+          "a storm's front comes up the sky upwind before it breaks, said as it shows, its lightning far off rumbling");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3419,6 +3486,7 @@ int main()
     flag_set_downs_in_storms();
     falls_by_their_rivers();
     falls_heard();
+    storm_front();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

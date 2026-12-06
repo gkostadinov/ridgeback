@@ -649,6 +649,8 @@ struct Weather {
     float rain = 0, snow = 0, dust = 0, cloud = 0;  // 0..1 each
     float storm = 0;  // a storm's strength (0..1: building, raging, clearing)
     float flash = 0;  // lightning now (1 at the strike, gone in a fifth of a second)
+    float front = 0;      // a storm coming: its front on the skyline upwind (0..1 over its last two minutes; gone as it breaks)
+    float far_flash = 0;  // lightning in that front, far off (1 at the strike, gone in a quarter second)
 };
 // What a frame shows, set by the game.
 // A meteorite: a fallen star, glowing, to be winched out of the ground.
