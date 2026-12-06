@@ -113,6 +113,9 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   a photo refused for room, or a photo that doesn't go through, the first
   time, then again only once more room is free than it said.
   The saves go ahead while a copy waits: until it is kept, it is only in RAM.
+  Leaving for Vibe Mode tries each that waits once more first, the trail
+  board too. None of it waits for the network at switch-on: app_main writes
+  what is asked as it comes, and Vibe Mode leaves at once.
 - **Test mode:** `debug 50` (in any mode) keeps the driver's game as it
   stands (their expedition while it is up: driving, counting in or paused; on
   the title, whose land isn't theirs, their save as it was last kept), then
