@@ -28,6 +28,9 @@
 #include "../../components/app_rb_hud/rb_font_data.h"
 #define APP_FONT 1
 #endif
+#if __has_include("../../components/app_rb_play/rb_settings_note.h")  // (and the settings card's note, RB_SETTINGS_NOTE)
+#include "../../components/app_rb_play/rb_settings_note.h"
+#endif
 
 namespace {
 
@@ -4415,6 +4418,24 @@ void outlines_go_first()
           "the far land's trees in outline go first while frames run slow, and stay off there till the truck moves on");
 }
 
+// The settings card's note (rb_play.cpp's draw_settings: whose the settings are, and the AI key) whole in its two lines
+// of the app's 13 px, 352 pixels wide, with each driver's name (Hawk's lost the note's last word).
+void settings_note()
+{
+#if defined(APP_FONT) && defined(RB_SETTINGS_NOTE)
+    static const char *const names[4] = {"Fox", "Hawk", "Bear", "Elk"};  // (the app's)
+    int whole = 0;
+    for (const char *name : names) {
+        char note[112];  // (the app's buffer)
+        whole += snprintf(note, sizeof(note), RB_SETTINGS_NOTE, name) < int(sizeof(note)) && fits(0, 400 - 48, 2, note);
+    }
+    printf("    the settings card's note: whole for %d of the 4 drivers\n", whole);
+    check(whole == 4, "the settings card's note is whole in its two lines with every driver's name");
+#else
+    printf("    (the app's font or its settings note is not beside the engine: the note not measured)\n");
+#endif
+}
+
 // Places that look as their names say: The Snowcat, The Lost Bus and The Hay Wain each their own (all three were the
 // same teal pickup), Old Windpump a windpump (a fire lookout), Ivy Bridge its own bridge (the desert's red arch), a
 // lookout still a lookout; every look some name's. In the first land and 24 more (half of mixed places) each place's
@@ -5146,6 +5167,7 @@ int main()
     passport_rows();
     land_card_back();
     outlines_go_first();
+    settings_note();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

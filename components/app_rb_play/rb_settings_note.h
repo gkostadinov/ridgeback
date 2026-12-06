@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+// The note on the settings card's first page (rb_play.cpp's draw_settings): whose the settings are (%s the driver's
+// name), and the AI key. Apart from rb_play.cpp so the host check (engine/host/ridgeback_check.cpp) measures the words
+// the app draws: two lines of its 13 px, 352 pixels wide, with each driver's name.
+#pragma once
+
+#define RB_SETTINGS_NOTE "These are %s's: each driver keeps their own. The AI key pauses and resumes the game."

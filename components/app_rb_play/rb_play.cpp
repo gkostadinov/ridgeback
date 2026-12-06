@@ -33,6 +33,7 @@
 #include "rb_icons.h"
 #include "rb_input.h"
 #include "rb_pad.h"
+#include "rb_settings_note.h"
 
 namespace {
 const char *TAG = "rb_play";
@@ -1238,7 +1239,7 @@ void draw_settings(rb_overlay_t *o)
         }
         if (page == 0 && i == SET_NOTE) {  // (whose these are, and the AI key)
             char note[112];
-            snprintf(note, sizeof(note), "These are %s's own: each driver keeps theirs. The AI key pauses and resumes the game.", DRIVER_NAMES[S.prefs.driver]);
+            snprintf(note, sizeof(note), RB_SETTINGS_NOTE, DRIVER_NAMES[S.prefs.driver]);
             rb_text(o, RB_TEXT_13, TC_X + 24, y + 3, TC_W - 48, RB_ALIGN_CENTER, INK2, 255, 1, 2, note);
             continue;
         }
