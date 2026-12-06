@@ -1074,11 +1074,14 @@ void Ridgeback::open_menu(MenuKind k)
         menu_.title_icon = ICON_FLAG;
         // (the land each row makes, the family's next or one of your own: from the fourth new land on its weather
         // named, as rough as it gets; before, rougher)
+        // (past the family's last land, the next is the driver's own whichever row makes it)
         const Temper *fam = land_temper(next_land(false), lands_ + 1), *own = land_temper(next_land(true), lands_ + 1);
         char sub[48];
         row(0, true, "", "A new land, same trucks");
-        if (fam) {
+        if (fam && lands_ + 1 < 200) {
             snprintf(sub, sizeof(sub), "%c%s weather; the family's, times shared", toupper(fam->name[0]), fam->name + 1);
+        } else if (fam) {
+            snprintf(sub, sizeof(sub), "%c%s weather; your own from here on", toupper(fam->name[0]), fam->name + 1);
         }
         deco(0, fam ? ICON_WATER : ICON_PEAK, fam ? sub : "Rougher; the family's next, their times shared");
         row(1, true, "", "Start over from scratch");

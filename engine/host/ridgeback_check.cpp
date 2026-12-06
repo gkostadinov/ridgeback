@@ -2908,6 +2908,31 @@ void salvage()
     check(hooked && freed > 0 && freed < 6 && moved < 2, "an old wreck reeled in is dragged free, the truck held, the pedal left alone");
 }
 
+// The family's lands end at the 200th: on the 199th, the new-land card's first row makes the driver's own land (the
+// same as "A land of your own") and says so, not the family's.
+void family_end()
+{
+    static uint8_t blob[2048];
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    for (int i = 0; i < 30; ++i) {
+        g->step(DT, {});
+    }
+    const int n = g->save(blob, sizeof(blob));
+    char line[2][48] = {};
+    for (int k = 0; k < 2; ++k) {
+        blob[SAVE_GEN + 2] = uint8_t(198 + k);  // (198, then 199 new lands crossed to)
+        auto c = games::make_ridgeback();
+        c->reset(2, false);
+        c->load(blob, n);
+        c->debug(7, 8);  // the new expedition card (M_CONFIRM)
+        snprintf(line[k], sizeof(line[k]), "%s", c->menu()->sub[0]);
+    }
+    printf("    the new-land card's first row, 198 lands on: \"%s\"; 199: \"%s\"\n", line[0], line[1]);
+    check(strstr(line[0], "the family's") && strstr(line[1], "your own") && !strstr(line[1], "family"),
+          "the family's lands end at the 200th: the card's first row says the next is the driver's own");
+}
+
 // A record's bytes in a save (the records start at RECORDS: tag, length, bytes), or nullptr; *at: where its tag sits.
 const uint8_t *save_record(const uint8_t *b, int n, int tag, int *at)
 {
@@ -3142,6 +3167,7 @@ int main()
     land_weather_and_places();
     one_sun();
     salvage();
+    family_end();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
