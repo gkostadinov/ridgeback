@@ -161,7 +161,9 @@ public:
             if (t->wet > 0) {  // wet: darker and richer, the sky in what faces up, a sharp shine
                 c = c * (1 - 0.17f * t->wet);
                 c = mixc(c, l.amb_col * 0.95f, t->wet * 0.22f * std::max(0.f, up) * (glass ? 0.5f : 1));
-                c = c + l.sun_col * ((ipow(std::max(0.f, dot(in.n, h)), 40) * 1.6f + ipow(1 - fabsf(dot(in.n, view)), 4) * 0.25f) * t->wet * l.sun_k);
+                // (at most 0.3 of the sun's light a face: driving into a low sun, a bed floor or a bonnet glared white whole)
+                const float shine = (ipow(std::max(0.f, dot(in.n, h)), 40) * 1.6f + ipow(1 - fabsf(dot(in.n, view)), 4) * 0.25f) * t->wet * l.sun_k;
+                c = c + l.sun_col * std::min(shine, 0.3f);
             }
             if (t->dust > 0) {  // a film of dust, thickest on top
                 c = mixc(c, modulate(t->dust_col, lc) * ao, t->dust * (glass ? 0.3f : 0.32f + 0.3f * std::max(0.f, up)));
