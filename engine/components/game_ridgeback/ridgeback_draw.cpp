@@ -1396,6 +1396,18 @@ void Scenery::draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v
             q[k] = {p.x + 2.0f * cosf(a), w.hf.ground(p.x + 2.0f * cosf(a), p.z + 2.0f * sinf(a)).h + 0.06f, p.z + 2.0f * sinf(a)};
         }
         cam.poly_world(fb, q, 12, v.light.px(0x7FC8C0, {0, 1, 0}, p, cam.pos, 1.0f));
+        // steam off it, rising from all over it and drifting downwind, thinning as it goes
+        const V3 side = norm(cross(V3{0, 1, 0}, cam.fwd)), up{0, 1, 0};
+        const float dist = length(p - cam.pos);
+        const uint16_t steam = to565(mixc(modulate(C3{210, 218, 230}, v.light.light_at({0, 1, 0})), c3(v.light.haze), v.light.fog(dist)));
+        for (int k = 0; k < 7; ++k) {
+            const float t = fmodf(v.time * 0.18f + float(k) / 7, 1.f), r = 0.5f + 1.3f * t, a = float(k) * 2.4f;
+            const V3 c = p + V3{1.2f * cosf(a) * (1 - 0.6f * t), 0.3f + 4.6f * t, 1.2f * sinf(a) * (1 - 0.6f * t)} + v.wind * (1.8f * t);
+            for (int i = 0; i < 6; ++i) {
+                q[i] = c + side * (r * cosf(float(i) * TAU / 6)) + up * (r * 0.75f * sinf(float(i) * TAU / 6));
+            }
+            cam.tint_world(fb, q, 6, steam, int(20 * (1 - t) * std::min(1.f, t * 6) + 0.5f));
+        }
     }
     Xf xf{p, {cosf(yaw), 0, -sinf(yaw)}, {0, 1, 0}, {sinf(yaw), 0, cosf(yaw)}};
     if (site.kind == WRECK) {  // down on the corner that lost its wheel
@@ -1438,6 +1450,34 @@ void Scenery::draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v
     if (site.kind == CAMP && v.dusk > 0.3f) {
         cam.glow_at(fb, xf.at({0, 2.2f, 1.9f}), 0.6f, rgb(150, 120, 60), 0.3f, 22);
         cam.glow_at(fb, xf.at({1.0f, 0.4f, 4.6f}), 0.9f, rgb(190, 90, 30), 0.35f, 26);  // the fire
+    }
+    if (site.kind == CAMP) {  // (by day, its smoke)
+        draw_plume(fb, cam, v, xf.at({1.0f, 0.4f, 4.6f}), length(p - cam.pos), 1);
+    }
+}
+
+// A camp's fire by day: a thin plume of smoke, leaning downwind and waving as it rises, thinning to nothing at the top,
+// so a camp shows from afar (two pixels wide there at least); k: how much of it (a camp coming into the land's reach)
+void Scenery::draw_plume(uint16_t *fb, const Camera &cam, const View &v, V3 at, float dist, float k)
+{
+    k *= 1 - smoothstep(0.3f, 0.6f, v.dusk);
+    if (k < 0.03f) {
+        return;
+    }
+    const V3 side = norm(cross(V3{0, 1, 0}, cam.fwd));
+    const float px = dist / cam.focal;  // (a pixel there, in metres)
+    const uint16_t col = to565(mixc(modulate(C3{132, 134, 138}, v.light.light_at({0, 1, 0})), c3(v.light.haze), v.light.fog(dist) * 0.7f));
+    V3 lo[2];
+    for (int s = 0; s <= 6; ++s) {
+        const float t = float(s) / 6;
+        const V3 c = at + V3{0, 14 * t, 0} + v.wind * (4 * t * t) + side * (0.5f * t * sinf(v.time * 0.7f + t * 6));
+        const float hw = std::max(0.12f + 0.55f * t, px);
+        const V3 hi[2] = {c - side * hw, c + side * hw};
+        if (s > 0) {
+            const V3 q[4] = {lo[0], lo[1], hi[1], hi[0]};
+            cam.tint_world(fb, q, 4, col, int(20 * k * (1.17f - t) + 0.5f));
+        }
+        lo[0] = hi[0], lo[1] = hi[1];
     }
 }
 
@@ -1963,6 +2003,27 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             float d;
             if (band(dxz) && dxz < 170 && in_view(cam, site.p + V3{0, 5, 0}, 10, 180, &d) && !hidden(site.p + V3{0, 7, 0}, dxz)) {
                 draw_site(fb, cam, w, hazy, s);
+            }
+        }
+        // camps past the land's reach: their fire's glow at night, its smoke by day, so a camp shows from afar (giving
+        // way to the camp itself over the reach's last 8 m)
+        for (int s = 0; s < w.site_count(); ++s) {
+            const Site &site = w.site(s);
+            if (site.kind != CAMP) {
+                continue;
+            }
+            const float yaw = site_yaw(s);  // (where draw_site has its fire)
+            const V3 at = V3{site.p.x, w.hf.ground(site.p.x, site.p.z).h + 0.35f, site.p.z} + V3{cosf(yaw) + 4.6f * sinf(yaw), 0, 4.6f * cosf(yaw) - sinf(yaw)};
+            const float dxz = length(V3{at.x - cam.pos.x, 0, at.z - cam.pos.z});
+            float d;
+            if (!band(dxz) || dxz > 240 || !in_view(cam, at + V3{0, 7, 0}, 9, 250, &d) || hidden(at + V3{0, 3, 0}, dxz)) {
+                continue;
+            }
+            const float k = smoothstep(reach - 2, reach + 6, dxz);
+            draw_plume(fb, cam, hazy, at, dxz, k);
+            if (v.dusk > 0.3f) {
+                const float px = dxz / cam.focal, f = k * smoothstep(0.3f, 0.6f, v.dusk) * (1 - 0.6f * hazy.light.fog(dxz));
+                cam.glow_at(fb, at + V3{0, 0.8f, 0}, std::max(0.9f, 2.5f * px), rgb(int(200 * f), int(110 * f), int(40 * f)), 0.3f, 12);
             }
         }
         for (int t = 0; t < w.challenge_count(); ++t) {

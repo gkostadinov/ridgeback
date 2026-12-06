@@ -781,6 +781,7 @@ private:
     void blob_shadow(uint16_t *fb, const Camera &cam, World &w, const Light &l, V3 base, float rr, float height);
     void draw_tree(uint16_t *fb, const Camera &cam, World &w, const View &v, const Tree &t, float dist);
     void draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v, int s);
+    void draw_plume(uint16_t *fb, const Camera &cam, const View &v, V3 at, float dist, float k);
     void draw_gate(uint16_t *fb, const Camera &cam, World &w, const View &v, int k);
     void draw_beacon(uint16_t *fb, const Camera &cam, World &w, const View &v, V3 at);
     void draw_stranded(uint16_t *fb, const Camera &cam, World &w, const View &v);
