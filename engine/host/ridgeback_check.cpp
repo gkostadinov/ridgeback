@@ -4976,6 +4976,78 @@ void expedition_complete()
           "the land's end: Frost Pass's summit, its card once, its stamp in the passport (gold when all is found), kept; the next land in two taps");
 }
 
+// The land's numbers alike on every card: a land crossed 44.47 km in reads 44.5 km on its card, on its stamp in the
+// passport, in the records and in the logbook (the stamp cut its km down to the tenth: the passport said 44.4), its
+// days, tows and trails the stamp's on its card; driven on to 45.2 km, its card opened from the passport keeps them.
+void land_numbers_alike()
+{
+    using namespace games::rb;
+    constexpr int AT_DAYS = 711;
+    auto card = [](games::Game & g, int kind, int pick, games::Menu * out) {  // (a card, a row of it picked if any; then shut)
+        g.debug(7, kind);
+        Input in;
+        if (pick >= 0) {
+            in.choice = pick;
+            g.step(DT, in);
+        }
+        *out = *g.menu();
+        in.choice = -2;
+        for (int k = 0; k < 6 && g.menu()->open; ++k) {
+            g.step(DT, in);
+        }
+        g.take_events();
+    };
+    Scene s;
+    poke<float>(s.blob, AT_DISTANCE, 44470);
+    poke<uint32_t>(s.blob, AT_DAYS, 3);
+    poke<uint16_t>(s.blob, AT_TOWS, 2);
+    poke<uint16_t>(s.blob, AT_CH_DONE, 5);  // (two trails run)
+    s.load();
+    s.g->debug(60, 0);  // (the passes open, the truck at Frost Pass's summit)
+    for (int t = 0; t < 600 && !(s.g->menu()->open && !strcmp(s.g->menu()->title, "Expedition complete")); ++t) {
+        s.step();
+    }
+    const games::Menu end = *s.g->menu();
+    Input shut;
+    shut.choice = -2;
+    for (int k = 0; k < 6 && s.g->menu()->open; ++k) {
+        s.step(shut);
+    }
+    games::Menu pass, rec, log;
+    card(*s.g, M_RECORDS, 2, &pass);
+    card(*s.g, M_RECORDS, -1, &rec);
+    card(*s.g, M_LOG, -1, &log);
+    static uint8_t b[2048];
+    const int n = s.save(b);
+    poke<float>(b, AT_DISTANCE, 45200);  // (driven on)
+    auto on = games::make_ridgeback();
+    on->reset(2, false);
+    const bool loaded = on->load(b, n);
+    on->debug(7, M_RECORDS);
+    Input pick;
+    for (const int c : {
+                2, 0
+            }) {  // (the passport, this land's stamp: its card)
+        pick.choice = c;
+        on->step(DT, pick);
+    }
+    const games::Menu end_on = *on->menu();
+    for (int k = 0; k < 6 && on->menu()->open; ++k) {
+        on->step(DT, shut);
+    }
+    games::Menu rec_on;
+    card(*on, M_RECORDS, -1, &rec_on);
+    printf("    the card: %s, %s; %s, %s; %s, %s; the passport: \"%s\"\n    the records: \"%s\"\n    the logbook: \"%s\"\n", end.row[0], end.note[0],
+           end.row[1], end.note[1], end.row[2], end.note[2], pass.sub[0], rec.body, log.body);
+    printf("    driven on: the card: %s, %s; %s; the records: \"%.14s\"\n", end_on.row[0], end_on.note[0], end_on.note[2], rec_on.body);
+    check(!strcmp(end.title, "Expedition complete") && !strcmp(end.note[0], "44.5 km") && !strcmp(end.row[0], "3 days on the road") && !strcmp(end.note[1], "2") &&
+          !strncmp(end.note[2], "2 of ", 5) && !strcmp(pass.sub[0], "3 days, 44.5 km, 2 tows, 2 trails") && !strncmp(rec.body, "44.5 km driven", 14) &&
+          strstr(rec.body, "2 tows") && strstr(log.body, "  44.5 km  ") && !strncmp(log.body, end.note[2], strlen(end.note[2])) && loaded &&
+          !strcmp(end_on.title, "Expedition complete") && !strcmp(end_on.note[0], "44.5 km") && !strcmp(end_on.row[0], "3 days on the road") &&
+          !strcmp(end_on.note[2], end.note[2]) && !strncmp(rec_on.body, "45.2 km driven", 14),
+          "a land's days, km, tows and trails alike on its card, its stamp, the records and the logbook (km to the tenth), kept as stamped");
+}
+
 // Postcards: every place found in the first land, the truck stopped 30 m off facing it at its moment (each kind's: dusk,
 // dawn, night, the region's weather, fresh snow), is said ("stop facing it and tap up top": the action as the thumbs
 // have it; a falls "stop at its foot") and a tap takes its postcard, once; at noon in clear weather none (the tap is the
@@ -5727,6 +5799,7 @@ int main()
     calls_over_falls();
     album_kept();
     expedition_complete();
+    land_numbers_alike();
     postcards_taken();
     trunk_stays_behind();
     album_later_kinds();

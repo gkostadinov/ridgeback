@@ -1172,12 +1172,19 @@ void Ridgeback::open_menu(MenuKind k)
     }
     case M_END: {  // the land crossed: its days, km, tows and trails (their best times a tap on), its stamp, the next land
         const bool gold = end_state_ & END_GOLD;
-        const int days = int(days_ - std::min(end_days0_, days_)), tows = std::max(0, tows_ - end_tows0_), trails = popcount(ch_done_);
+        Stamp st = land_so_far();  // (as its stamp has them, the passport's: not the land's since, driven on)
+        for (int i = 0; i < stamps_n_; ++i) {
+            if (stamps_[i].seed == world_.seed() && stamps_[i].lands == std::min(lands_, 255)) {
+                st = stamps_[i];
+                break;
+            }
+        }
+        const int days = st.days, tows = st.tows, trails = st.trails;
         snprintf(menu_.title, sizeof(menu_.title), "Expedition complete");
         menu_.title_icon = ICON_FLAG;
         snprintf(menu_.body, sizeof(menu_.body), "The land crossed, from %s to the top of %s. Its stamp is in your passport, with your records in the logbook.",
                  region_name(0), region_name(NREGIONS - 1));
-        snprintf(note, sizeof(note), "%.1f km", double(std::max(0.f, distance_ - end_m0_) / 1000));
+        snprintf(note, sizeof(note), "%.1f km", double(st.km10) / 10);
         row(0, false, note, "%d day%s on the road", days, days == 1 ? "" : "s");
         deco(0, ICON_TRUCK, "From the first camp to the top");
         snprintf(note, sizeof(note), "%d", tows);

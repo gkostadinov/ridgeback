@@ -2075,6 +2075,19 @@ bool Ridgeback::land_crossed() const  // (a land with no summit on Frost Pass: i
     return world_.open_regions >= NREGIONS && (top < 0 || (summits_ >> top & 1));
 }
 
+// The land's days, km, tows and trails since it began, as its stamp keeps them: the km in tenths as every card prints a
+// distance (%.1f of the km as a float: the float times ten is exact in a double, rounded half to even as printf does;
+// cut down to the tenth, the passport said 44.4 km where the records and the logbook said 44.5)
+Ridgeback::Stamp Ridgeback::land_so_far() const
+{
+    Stamp s;
+    s.seed = world_.seed(), s.lands = uint8_t(std::min(lands_, 255));
+    s.days = uint16_t(std::min<uint32_t>(days_ - std::min(end_days0_, days_), 65535));
+    s.km10 = uint16_t(std::clamp(int(lrint(double(std::max(0.f, distance_ - end_m0_) / 1000) * 10)), 0, 65535));
+    s.tows = uint8_t(std::clamp(tows_ - end_tows0_, 0, 255)), s.trails = uint8_t(popcount(ch_done_));
+    return s;
+}
+
 // The land crossed: Frost Pass open and its summit reached. Its stamp goes in the passport there and then, its card
 // comes up once the view from the top is over and the truck stopped (nothing else up); the stamp turns gold once
 // everything in the land is found. Its counts from where the land began (a land made new: from here).
@@ -2092,11 +2105,7 @@ void Ridgeback::expedition_end(float dt)
     }
     end_wait_ = 0.5f;
     if (!(end_state_ & END_STAMPED) && land_crossed()) {
-        Stamp s;
-        s.seed = world_.seed(), s.lands = uint8_t(std::min(lands_, 255));
-        s.days = uint16_t(std::min<uint32_t>(days_ - std::min(end_days0_, days_), 65535));
-        s.km10 = uint16_t(std::clamp(int((distance_ - end_m0_) / 100), 0, 65535));
-        s.tows = uint8_t(std::clamp(tows_ - end_tows0_, 0, 255)), s.trails = uint8_t(popcount(ch_done_));
+        const Stamp s = land_so_far();
         for (int i = std::min(stamps_n_, STAMPS - 1); i > 0; --i) {
             stamps_[i] = stamps_[i - 1];
         }
