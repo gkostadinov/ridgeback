@@ -1452,7 +1452,7 @@ void Ridgeback::refresh_hud_line()
     // (the ground as the weather has left it, when it has: mud, drifted sand, fresh snow)
     static const char *const CHANGED[NMATS][NREGIONS] = {
         {"Wet ground", "Wet ground", "Drifted sand", "Fresh snow"}, {"Muddy trail", "Muddy trail", "Sanded trail", "Snowed-in trail"},
-        {"Deep mud", "Deep mud", "Loose sand", "Deep fresh snow"},  {"Rock", "Rock", "Slickrock", "Rock"},
+        {"Deep mud", "Deep mud", "Loose sand", "Deep powder"},      {"Rock", "Rock", "Slickrock", "Rock"},
         {"Mud bank", "Mud bank", "Sanded wash", "Snowed bank"},     {"Ice", "Ice", "Ice", "Ice"},
     };
     const bool changed = world_.condition(m, region_) > 0.45f;
