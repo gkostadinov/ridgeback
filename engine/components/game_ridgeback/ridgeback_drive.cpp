@@ -1068,8 +1068,8 @@ void Ridgeback::chase(float dt, const Input &in)
             snprintf(view_title_, sizeof(view_title_), "%s", site_name(world_.site(on_site).name));
             const bool tower = world_.site(on_site).kind == TOWER;
             const int up = below + (tower ? 9 : 0);  // (from a tower: its cab's height too)
-            if (up >= 6 && tower) {
-                snprintf(view_sub_, sizeof(view_sub_), "From the cab  ·  %d m up", std::min(up, 999));
+            if (up >= 6 && tower) {  // (a fire lookout's cab; a mast, a windpump, a bell tower or a tank: its top)
+                snprintf(view_sub_, sizeof(view_sub_), "From the %s  ·  %d m up", scenery_.look(on_site) ? "top" : "cab", std::min(up, 999));
             } else if (up >= 6) {
                 snprintf(view_sub_, sizeof(view_sub_), "Overlook  ·  %d m above the valley", std::min(up, 999));
             } else {
