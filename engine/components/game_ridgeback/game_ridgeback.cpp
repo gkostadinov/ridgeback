@@ -2291,6 +2291,10 @@ void Ridgeback::spawn_at_camp(int c)
     for (int k = 0; k < 90; ++k) {  // settle on its springs
         truck_.step(STEP, world_);
     }
+    if (truck_.by.y < 0.7071f) {  // (a spot too steep to set it down level, as at some later lands' camps and cabins:
+        // thrown over there, it is set down near it instead, where it stands)
+        set_down_near(p, yaw, 16, false);
+    }
     truck_.v = truck_.w = {0, 0, 0};
     wear_.clear();
     engine_heat_ = 0.35f;  // (a cold start)

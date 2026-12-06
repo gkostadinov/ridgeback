@@ -6212,6 +6212,38 @@ void behind_a_pine()
           "an animal behind a pine is neither seen nor photographed; one beside it in plain view is both");
 }
 
+// A camp's set-down leaves the truck on its wheels where the camp's spot is too steep to set it down level: kept at
+// such a camp of the family's later lands (Icefall Camp on the 143rd, Cinder Flats Camp on the 186th; a first-land
+// save made over into that land, no spot kept, the passes open) and loaded. It was thrown over there, on its roof as
+// it loaded (travel, a tow and a truck change set it down there the same way).
+void camps_on_wheels()
+{
+    using namespace games::rb;
+    constexpr int AT_SEED = 8, AT_CAMP = 37, AT_SPOT_ON = 521, AT_LANDS = SAVE_GEN + 2;  // (SAVE_VERSION 15's)
+    constexpr int CAMPS[2][2] = {{143, 30}, {186, 21}};                                  // (the land, its camp)
+    int loaded = 0, stood = 0;
+    float least = 1;
+    for (const auto &lc : CAMPS) {
+        Scene s;
+        poke<uint32_t>(s.blob, AT_SEED, family_land(lc[0]));
+        s.blob[AT_LANDS] = uint8_t(lc[0]), s.blob[AT_CAMP] = uint8_t(lc[1]), s.blob[AT_OPENED] = NREGIONS, s.blob[AT_SPOT_ON] = 0;
+        const int at = record_at(s.blob, s.n, TAG_LAND);
+        if (at >= 0) {
+            s.blob[at] |= 1;  // (its places mixed, as the family's lands are)
+        }
+        loaded += s.load();
+        const Where as_loaded = where(*s.g);
+        for (int i = 0; i < 90; ++i) {
+            s.step();
+        }
+        const Where later = where(*s.g);
+        stood += as_loaded.off == 0 && later.off == 0 && std::min(as_loaded.up, later.up) > 0.7071f;
+        least = std::min({least, as_loaded.up, later.up});
+    }
+    printf("    kept at 2 steep camps of later lands: %d loaded, %d on four wheels as loaded and 3 s on (the least up %.2f)\n", loaded, stood, double(least));
+    check(loaded == 2 && stood == 2, "a camp's set-down leaves the truck on its wheels where its spot is too steep to set it down level");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -6314,6 +6346,7 @@ int main()
     parked_on_slopes();
     passer_by_on_wheels();
     behind_a_pine();
+    camps_on_wheels();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
