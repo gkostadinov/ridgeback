@@ -518,6 +518,50 @@ void easy_air()
     check(cycles[1] > 0 && right[1], "the driver's own tyres let down stay down when low range comes out by itself");
 }
 
+// The family's lands: "a new land, same trucks" is the land number's own, so two drivers on their second land are on
+// the same land (its trail board and ghosts theirs together) and going from one's run to the other's makes none; "a land
+// of your own" is another. (Each driver has gone their own way first: the distance would seed lands apart.)
+void family_lands()
+{
+    using C = std::chrono::steady_clock;
+    static uint8_t blob[3][2048];
+    int n[3] = {};
+    uint32_t seed[3] = {};
+    for (int k = 0; k < 3; ++k) {
+        auto g = games::make_ridgeback();
+        g->reset(1, false);
+        Input in;
+        g->step(DT, in);  // (the first card)
+        in.choice = -2;
+        g->step(DT, in);
+        in.choice = -1, in.y = 1;
+        for (int i = 0; i < 30 * (k + 1); ++i) {
+            g->step(DT, in);
+            g->take_events();
+        }
+        g->debug(7, 8);  // the new expedition card (M_CONFIRM)
+        Input pick;
+        pick.choice = k == 2 ? 2 : 0;  // a new land, same trucks; a land of your own
+        g->step(DT, pick);
+        for (int i = 0; i < 10; ++i) {
+            g->step(DT, {});
+        }
+        n[k] = g->save(blob[k], 2048);
+        memcpy(&seed[k], blob[k] + 8, 4);
+    }
+    check(n[0] > 0 && n[1] > 0 && seed[0] == seed[1] && seed[2] != seed[0], "a new land, same trucks: the family's next (two drivers, one land); a land of your own: another");
+    auto g = games::make_ridgeback();
+    g->reset(1, true);  // the title (the first land)
+    auto t0 = C::now();
+    const bool a = g->resume(1, blob[0], n[0]);
+    const double first = std::chrono::duration<double, std::milli>(C::now() - t0).count();
+    t0 = C::now();
+    const bool b = g->resume(1, blob[1], n[1]);
+    const double next = std::chrono::duration<double, std::milli>(C::now() - t0).count();
+    printf("    the family's second land: one driver's run on it in %.1f ms (made), the other's after it in %.1f ms\n", first, next);
+    check(a && b && next * 3 < first, "from one driver's run to another's on the same land: none made");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -533,6 +577,7 @@ int main()
     goal_line();
     easy_way();
     easy_air();
+    family_lands();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

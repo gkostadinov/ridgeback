@@ -897,9 +897,11 @@ void Ridgeback::open_menu(MenuKind k)
         snprintf(menu_.body, sizeof(menu_.body), "A new land to cross: new places, trails, crates and cabins, the passes closed again.");
         menu_.title_icon = ICON_FLAG;
         row(0, true, "", "A new land, same trucks");
-        deco(0, ICON_PEAK, "Rougher: more mud, rock and ravines");
+        deco(0, ICON_PEAK, "Rougher; the family's next, their times shared");
         row(1, true, "", "Start over from scratch");
         deco(1, ICON_CLOSE, "The trucks and Marks go too");
+        row(2, true, "", "A land of your own");
+        deco(2, ICON_PIN, "Same trucks, rougher; no one else drives it");
         snprintf(menu_.close, sizeof(menu_.close), "Not now");  // (short: the band's button holds ~10 letters)
         break;
     default:
@@ -1155,8 +1157,8 @@ void Ridgeback::choose(int c)
         open_menu(M_TRAVEL);
         return;
     case M_CONFIRM:
-        if (c == 0) {
-            new_land();
+        if (c == 0 || c == 2) {
+            new_land(c == 2);
         } else if (c == 1) {
             new_expedition(FIRST_LAND ^ (uint32_t(jobs_done_ + 1) * 2654435761u) ^ uint32_t(lifetime_));
             toast("A new expedition: a new land awaits");

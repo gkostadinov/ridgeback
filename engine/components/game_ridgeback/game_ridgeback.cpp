@@ -1207,12 +1207,14 @@ void Ridgeback::new_expedition(uint32_t land,  float rough)
 }
 
 // A new land with the same garage: the trucks, parts, paint, Marks and slate go along; places, the map,
-// trails, crates, cabins and reputation (so the passes) start over.
-void Ridgeback::new_land()
+// trails, crates, cabins and reputation (so the passes) start over. The family's next by the land's number (the
+// same land as every driver's that far on), or one of the driver's own, from their way so far.
+void Ridgeback::new_land(bool own)
 {
     lands_ = std::min(lands_ + 1, 200);
     // (the count mixed in too: two new lands in a row with no job or distance between would cancel back to the first)
-    const uint32_t land = world_.seed() ^ (uint32_t(jobs_done_ + 7) * 2654435761u) ^ uint32_t(distance_) ^ (uint32_t(lands_) * 0x9E3779B9u);
+    const uint32_t land = own ? world_.seed() ^ (uint32_t(jobs_done_ + 7) * 2654435761u) ^ uint32_t(distance_) ^ (uint32_t(lands_) * 0x9E3779B9u)
+                          : family_land(lands_);
     if (world_.build(land, land_rough())) {
         scenery_.build(world_);
     }

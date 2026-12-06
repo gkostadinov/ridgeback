@@ -625,7 +625,16 @@ private:
     // ---- set-up ------------------------------------------------------------------------------------
     void new_expedition(uint32_t land = FIRST_LAND, float rough = 0);
 
-    void new_land();
+    void new_land(bool own = false);
+
+    // The family's lands: the first, then one for each land number (every driver's second land the same land, its
+    // trail board and ghosts shared by them all); never the first again.
+    static uint32_t family_land(int n)
+    {
+        uint32_t h = FIRST_LAND ^ uint32_t(n) * 0x9E3779B9u;
+        h ^= h >> 16, h *= 0x7feb352du, h ^= h >> 15, h *= 0x846ca68bu, h ^= h >> 16;
+        return n <= 0 ? FIRST_LAND : h == FIRST_LAND ? h ^ 1 : h;
+    }
 
     // How rough this land is: the first 0, then rougher by the land crossed to, the fourth on as rough as it gets.
     float land_rough() const
