@@ -1218,8 +1218,9 @@ void Ridgeback::new_expedition(uint32_t land,  float rough)
 void Ridgeback::new_land(bool own)
 {
     lands_ = std::min(lands_ + 1, 200);
-    // (the count mixed in too: two new lands in a row with no job or distance between would cancel back to the first)
-    const uint32_t land = own ? world_.seed() ^ (uint32_t(jobs_done_ + 7) * 2654435761u) ^ uint32_t(distance_) ^ (uint32_t(lands_) * 0x9E3779B9u)
+    // (the count mixed in too: two new lands in a row with no job or distance between would cancel back to the first;
+    // past the count's last, each one's own, not that one again)
+    const uint32_t land = own || lands_ >= 200 ? world_.seed() ^ (uint32_t(jobs_done_ + 7) * 2654435761u) ^ uint32_t(distance_) ^ (uint32_t(lands_) * 0x9E3779B9u)
                           : family_land(lands_);
     if (world_.build(land, land_rough())) {
         scenery_.build(world_);
