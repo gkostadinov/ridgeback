@@ -12,6 +12,12 @@ std::unique_ptr<Game> make_ridgeback();
 int ridgeback_progress(const uint8_t *save, int len);
 // And its notes for the title's message board (what is next), up to max lines of 64; how many (0: a save without them).
 int ridgeback_notes(const uint8_t *save, int len, char lines[][64], int max);
+// What a kept save is to this build, read without loading it: nothing, one it goes on with, one a newer build made, or
+// one it can't read. The last two are never played or written over here (Game::resume() refuses them, and the run
+// played in their place saves nothing): the app keeps them aside before a new expedition takes their place. (One
+// that looks readable but is cut short is refused by resume() all the same.)
+enum : int { RIDGEBACK_SAVE_NONE, RIDGEBACK_SAVE_READABLE, RIDGEBACK_SAVE_NEWER, RIDGEBACK_SAVE_DAMAGED };
+int ridgeback_save_state(const uint8_t *save, int len);
 // The trail board the drivers share (each one's best time on each trail of a land, the leader's run as a ghost): the
 // app's copy given, with whose runs are driven now (0..3) and the four drivers' names; returns its seq.
 uint32_t ridgeback_board_set(Game &g, const uint8_t *board, int len, int driver, const char *const names[4]);

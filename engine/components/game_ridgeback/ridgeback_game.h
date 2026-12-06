@@ -363,6 +363,8 @@ private:
     uint8_t paint_[NTRUCKS] = {0, 3, 5, 1, 6};  // each truck's paint (livery_ is the one driven)
     uint32_t custom_[NTRUCKS] = {};             // and its own colour, from the camera (0xFFRRGGBB; 0: none taken)
     bool camera_ = false, scan_ = false;         // the app has a camera; the paint shop waits for a colour from it
+    // the save: one it couldn't take (a newer build's, or damaged) is never written over by the run played in its place
+    bool refused_ = false;
     // achievements, and what some of them count (kept across expeditions)
     uint32_t feats_ = 0, feats_due_ = 0;
     float night_m_ = 0, feat_wait_ = 0;

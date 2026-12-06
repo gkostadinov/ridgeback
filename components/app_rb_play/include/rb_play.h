@@ -16,8 +16,9 @@ extern "C" {
 
 // Drivers: each their own expedition (saved apart), for more than one person playing on the board.
 #define RB_DRIVERS 4
-#define RB_SAVE_CAP 2048
-#define RB_BOARD_CAP 10240  // the trail board (games::RIDGEBACK_BOARD_CAP, rounded up)
+#define RB_SAVE_CAP 2048       // a save as this build writes it
+#define RB_SAVE_READ_CAP 4096  // and as the app reads one: a later build's longer save is still read (never taken for none)
+#define RB_BOARD_CAP 10240     // the trail board (games::RIDGEBACK_BOARD_CAP, rounded up)
 // A driver's photo for their badge (taken with the camera module): RB_PHOTO_SIDE square, RGB565 in native byte order.
 #define RB_PHOTO_SIDE 40
 #define RB_PHOTO_BYTES (RB_PHOTO_SIDE * RB_PHOTO_SIDE * 2)
@@ -33,12 +34,13 @@ typedef struct {
     uint8_t level[RB_DRIVERS];  // each driver's level: 0 Easy, 1 Normal, 2 Hard (games::Input::level)
 } rb_prefs_t;
 
-// What app_main's flash writes came to (rb_play_written): a save, the trail board.
-typedef enum { RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITES } rb_write_t;
+// What app_main's flash writes came to (rb_play_written): a save, the trail board, a save set aside.
+typedef enum { RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITE_ASIDE, RB_WRITES } rb_write_t;
 
 typedef struct {
     const uint8_t *save[RB_DRIVERS];  // each driver's saved expedition (the first's: NVS games/save9), or NULL
     int save_len[RB_DRIVERS];
+    bool save_big[RB_DRIVERS];        // one there that wouldn't read (past RB_SAVE_READ_CAP: a later build's): kept as it is
     const uint16_t *photo[RB_DRIVERS];  // each driver's badge photo (RB_PHOTO_BYTES), or NULL
     rb_prefs_t prefs;
     int volume;           // the volume the speaker started at, 0..100 (as prefs.volume)
@@ -50,12 +52,19 @@ typedef struct {
     void (*want_photo)(int driver, const uint16_t *photo);  // a new badge photo (RB_PHOTO_BYTES), or NULL: removed
     void (*want_back)(void);  // the player asked to leave (to Vibe Mode)
     void (*want_board)(const uint8_t *data, int len);  // the trail board changed (at most RB_BOARD_CAP)
+    // The driver's save, one this build can't read (a newer build's, or damaged): copy it aside, as it is in flash,
+    // before a new expedition is saved in its place. Answered by rb_play_written(RB_WRITE_ASIDE, ...).
+    void (*want_aside)(int driver);
 } rb_play_config_t;
 
 esp_err_t rb_play_start(const rb_play_config_t *config);
 // After each of app_main's writes: what it came to (ESP_OK, or why not; ESP_ERR_NVS_NOT_ENOUGH_SPACE: the storage is
 // full). A save or the board not written is said on the pause card until one goes through.
 void rb_play_written(rb_write_t what, esp_err_t err);
+// What a kept save is to this build (games::ridgeback_save_state): none, one it goes on with, a newer build's, one it
+// can't read. For main.c: a save this build can't read is never written over before it is copied aside.
+typedef enum { RB_SAVE_NONE, RB_SAVE_READABLE, RB_SAVE_NEWER, RB_SAVE_DAMAGED } rb_save_state_t;
+int rb_play_save_state(const uint8_t *save, int len);
 
 #ifdef __cplusplus
 }

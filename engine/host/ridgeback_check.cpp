@@ -222,6 +222,57 @@ void records()
     check(loaded && na == n && nb == n && !memcmp(plain, skipped, size_t(n)), "a save's records: one from a later build is skipped, the rest kept");
 }
 
+// A save from a newer build (its version past this one's): read as one without loading it, refused by resume() and
+// load(), and the run played in its place saves nothing over it; so is one that isn't a save, or one cut short. A new
+// expedition begun by choice (the title's "Start a new one": reset) saves again.
+void newer_save()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    for (int i = 0; i < 30; ++i) {
+        g->step(DT, {});
+        g->take_events();
+    }
+    static uint8_t blob[2048], out[2048], junk[64];
+    const int n = g->save(blob, sizeof(blob));
+    const int was = games::ridgeback_save_state(blob, n);
+    uint16_t version = 0;
+    const uint16_t later = 16;
+    memcpy(&version, blob + 4, 2);  // (after the magic)
+    memcpy(blob + 4, &later, 2);
+    auto refused = [&](const uint8_t *save, int len) {  // (Play from the title: resume(); and a load() after a reset)
+        auto t = games::make_ridgeback();
+        t->reset(1, true);
+        bool taken = t->resume(2, save, len);
+        int wrote = t->save(out, sizeof(out));
+        for (int i = 0; i < 90; ++i) {  // (played on a while: still nothing)
+            t->step(DT, {});
+            t->take_events();
+        }
+        wrote += t->save(out, sizeof(out));
+        auto l = games::make_ridgeback();
+        l->reset(2, false);
+        taken = taken || l->load(save, len);
+        wrote += l->save(out, sizeof(out));
+        return !taken && wrote == 0;
+    };
+    printf("    a save marked version 16: read as %d (a newer build's: %d), its progress %d\n", games::ridgeback_save_state(blob, n), games::RIDGEBACK_SAVE_NEWER,
+           games::ridgeback_progress(blob, n));
+    check(was == games::RIDGEBACK_SAVE_READABLE && games::ridgeback_save_state(blob, n) == games::RIDGEBACK_SAVE_NEWER && refused(blob, n),
+          "a save from a newer build: refused by resume() and load(), nothing saved over it");
+    auto f = games::make_ridgeback();
+    f->reset(1, true);
+    const bool taken = f->resume(2, blob, n);
+    f->reset(3, false);  // (a new one, as the title's Start a new one begins it)
+    const int fresh = f->save(out, sizeof(out));
+    check(!taken && fresh > 0 && games::ridgeback_save_state(out, fresh) == games::RIDGEBACK_SAVE_READABLE, "a new expedition begun in its place saves again");
+    memset(junk, 0x5A, sizeof(junk));
+    memcpy(blob + 4, &version, 2);
+    check(games::ridgeback_save_state(nullptr, 0) == games::RIDGEBACK_SAVE_NONE && games::ridgeback_save_state(junk, sizeof(junk)) == games::RIDGEBACK_SAVE_DAMAGED &&
+          refused(junk, sizeof(junk)) && refused(blob, 100) && !refused(blob, n),
+          "one that isn't a save, or is cut short: refused the same");
+}
+
 // The trail board keeps each trail's best times apart from the ghosts (16 of them, the least lately run going): runs
 // on later lands never push the first land's times out. Read back, it is written the same; a board from before the
 // times were kept apart (0.3.0's: ghosts only, their times with them) keeps those times.
@@ -294,6 +345,7 @@ int main()
     scanned();
     lands();
     records();
+    newer_save();
     board_times();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;

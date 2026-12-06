@@ -66,6 +66,7 @@ constexpr int SET_X = 165, SET_Y = 344, SET_W = 150, SET_H = 42;
 // the title's two cards: the drivers, one a row; the settings, a switch a row and the volume
 constexpr int TC_X = 40, TC_Y = 50, TC_W = 400, TC_H = 386, TC_ROW0 = TC_Y + 7 + HEAD_H + 12, TC_ROW_H = 46, TC_DRV_H = 56;
 constexpr int TOG_H = 34;
+constexpr int64_t ASIDE_WAIT_US = 10000000;  // a save copied aside: app_main's answer within this, else Play tries again
 constexpr int VOL_X = 124, VOL_H = 34, VOL_TITLE_Y = TC_ROW0 + 5 * TC_ROW_H + 18, VOL_PAUSE_Y = 352;  // the volume row: its name, -, ten steps, +
 constexpr int TOP_BAND = 130;          // with two thumbs: above, a drag looks and a tap is the action
 constexpr float LOOK_REACH = 150;      // px of drag to look right round
@@ -103,6 +104,7 @@ constexpr int64_t HEAT_FRAME_US[3] = {0, 50000, 66667};  // a frame's shortest t
 const char *const DRIVER_NAMES[RB_DRIVERS] = {"Fox", "Hawk", "Bear", "Elk"};
 constexpr uint32_t DRIVER_COLOURS[RB_DRIVERS] = {RUST, 0x4F7FA8, MOSS, BRASS_D};
 static_assert(RB_BOARD_CAP >= games::RIDGEBACK_BOARD_CAP, "the trail board's room");
+static_assert(int(RB_SAVE_NEWER) == games::RIDGEBACK_SAVE_NEWER && int(RB_SAVE_DAMAGED) == games::RIDGEBACK_SAVE_DAMAGED, "a save's states");
 
 // Today as days since 1970 (UTC), once the network has set the clock (the game's trail of the day); 0 before.
 uint32_t today()
@@ -201,6 +203,13 @@ struct {
     bool busy_shown = false;
     uint8_t *store[RB_DRIVERS] = {};        // each driver's saved expedition (PSRAM), its length, how far along (per mille; -1: not known)
     int store_len[RB_DRIVERS] = {}, done[RB_DRIVERS] = {};
+    // what each one's save is to this build (RB_SAVE_*): one it can't read is never played or written over, and Play
+    // (Start a new one) has app_main copy it aside first. unread: known so, whatever it looks like (too long to read,
+    // or refused as it loaded); aside_d: whose is being copied aside (-1: none), since when; aside_fail: it didn't go
+    int state[RB_DRIVERS] = {}, unread[RB_DRIVERS] = {};
+    int aside_d = -1;
+    int64_t aside_at = 0;
+    bool aside_fail[RB_DRIVERS] = {};
     // app_main's writes (rb_play_written): each kind's last result, and how many were seen
     esp_err_t write_err[RB_WRITES] = {};
     uint32_t write_seen[RB_WRITES] = {};
@@ -812,12 +821,29 @@ void badge(rb_overlay_t *o, int cx, int cy, int r, int d)
     rb_text(o, RB_TEXT_20, cx - r, cy - rb_text_height(RB_TEXT_20) / 2, 2 * r, RB_ALIGN_CENTER, CREAM, 255, 0, 1, s);
 }
 
+// A driver's save this build can't read, and what Play does about it: the ribbon's line.
+const char *unread_line(int d)
+{
+    if (S.aside_d == d) {
+        return "Keeping the old save aside...";
+    }
+    if (S.aside_fail[d]) {
+        return S.write_err[RB_WRITE_ASIDE] == ESP_ERR_NVS_NOT_ENOUGH_SPACE ? "Couldn't keep the old save aside (the board's storage is full): it stays as it is."
+               : "Couldn't keep the old save aside: it stays as it is. Start a new one tries again.";
+    }
+    return S.state[d] == RB_SAVE_NEWER ? "Saved by a newer Ridgeback: this one can't play it. Start a new one keeps it aside, safe."
+           : "This Ridgeback can't read the saved expedition. Start a new one keeps it aside, safe.";
+}
+
 // The ribbon's line: what the game is (a driver with no expedition), else their notes in turn and a tip.
 const char *ribbon_line()
 {
     const int d = S.prefs.driver, n = S.notes_n[d];
     if (S.hot_note[0] && S.ribbon % 2 == 0) {  // (the board too hot: every other line)
         return S.hot_note;
+    }
+    if (S.state[d] >= RB_SAVE_NEWER) {
+        return unread_line(d);
     }
     if (S.store_len[d] <= 0) {
         return TAGLINE;
@@ -827,17 +853,21 @@ const char *ribbon_line()
     return k < n ? S.notes[d][k] : TIPS[S.ribbon / (n + 1) % NTIPS];
 }
 
-// What the title knows of a driver's save: how far along, and its notes.
+// What the title knows of a driver's save: what it is to this build, how far along, and its notes.
 void learn(int d)
 {
-    S.done[d] = S.store_len[d] > 0 ? games::ridgeback_progress(S.store[d], S.store_len[d]) : 0;
-    S.notes_n[d] = S.store_len[d] > 0 ? games::ridgeback_notes(S.store[d], S.store_len[d], S.notes[d], 3) : 0;
+    S.state[d] = S.unread[d] ? S.unread[d] : games::ridgeback_save_state(S.store[d], S.store_len[d]);
+    const bool known = S.state[d] == RB_SAVE_READABLE;
+    S.done[d] = known ? games::ridgeback_progress(S.store[d], S.store_len[d]) : 0;
+    S.notes_n[d] = known ? games::ridgeback_notes(S.store[d], S.store_len[d], S.notes[d], 3) : 0;
 }
 
 // How far a driver's expedition is, in words.
 void done_words(char *out, int n, int d)
 {
-    if (S.store_len[d] <= 0) {
+    if (S.state[d] >= RB_SAVE_NEWER) {  // (kept as it is: the ribbon says why)
+        snprintf(out, size_t(n), "%s", S.state[d] == RB_SAVE_NEWER ? "A newer build's save" : "A save it can't read");
+    } else if (S.store_len[d] <= 0) {
         snprintf(out, size_t(n), "No expedition yet");
     } else if (S.done[d] < 0) {
         snprintf(out, size_t(n), "An expedition under way");
@@ -877,10 +907,10 @@ void draw_title(rb_overlay_t *o)
     rb_text(o, RB_TEXT_16, DRV_X + DRV_H + 12, DRV_Y + 7, DRV_W - DRV_H - 60, RB_ALIGN_LEFT, CREAM, 255, 0, 1, s);
     rb_text(o, RB_TEXT_13, DRV_X + DRV_H + 12, DRV_Y + 28, DRV_W - DRV_H - 60, RB_ALIGN_LEFT, CREAM2, 255, 0, 1, how);
     rb_text(o, RB_TEXT_13, DRV_X + DRV_W - 66, DRV_Y + (DRV_H - rb_text_height(RB_TEXT_13)) / 2, 50, RB_ALIGN_RIGHT, BRASS, 255, 0, 1, "Change");
-    const int down = S.busy == BUSY_PLAY ? 3 : 0;
+    const int down = S.busy == BUSY_PLAY || S.aside_d == d ? 3 : 0;
     raised(o, PLAY_X, PLAY_Y, PLAY_W, PLAY_H + 4, PLAY_H / 2, RUST, RUST_D, 255, down > 0);
     rb_text(o, RB_TEXT_20, PLAY_X, PLAY_Y + down + (PLAY_H - rb_text_height(RB_TEXT_20)) / 2, PLAY_W, RB_ALIGN_CENTER, CREAM, 255, 0, 1,
-            S.store_len[d] > 0 ? "Continue" : "Play");
+            S.state[d] >= RB_SAVE_NEWER ? "Start a new one" : S.store_len[d] > 0 ? "Continue" : "Play");
     raised(o, SET_X, SET_Y, SET_W, SET_H + 4, SET_H / 2, PAPER_L, PAPER_E, 255, false);
     icon(o, games::ICON_COG, SET_X + 16, SET_Y + (SET_H - 24) / 2, INK, INK3, 255);
     rb_text(o, RB_TEXT_16, SET_X + 46, SET_Y + (SET_H - rb_text_height(RB_TEXT_16)) / 2, SET_W - 56, RB_ALIGN_LEFT, INK, 255, 0, 1, "Settings");
@@ -1172,11 +1202,16 @@ bool update_hud(int64_t now)
              int(h.quiet) * 1000000, h.title,
              h.subtitle, S.ribbon, cam, S.heat + (S.hot_note[0] ? 10 : 0) + 100 * (S.prefs.level[0] + 3 * S.prefs.level[1] + 9 * S.prefs.level[2] + 27 * S.prefs.level[3]));  // (a bare view: its fade in steps, its words; what is pressed in)
     {
-        // (the writes that didn't go through, as one number)
+        // (the saves, as one number: what each is to this build and one not kept aside, the writes that didn't go
+        // through, whose is being kept aside)
         uint32_t saves = 0;
+        for (int d = 0; d < RB_DRIVERS; ++d) {
+            saves = saves * 8 + uint32_t(S.state[d] + 4 * S.aside_fail[d]);
+        }
         for (int k = 0; k < RB_WRITES; ++k) {
             saves = saves * 3 + (S.write_err[k] == ESP_OK ? 0 : S.write_err[k] == ESP_ERR_NVS_NOT_ENOUGH_SPACE ? 1 : 2);
         }
+        saves = saves * 8 + uint32_t(S.aside_d + 1);
         const size_t n = strlen(key);
         snprintf(key + n, sizeof(key) - n, "|%u", unsigned(saves));
     }
@@ -1380,8 +1415,19 @@ void start_play(bool fresh)
     if (fresh) {
         const uint32_t seed = uint32_t(esp_timer_get_time()) ^ 0x5A5A1234u;
         const int d = S.prefs.driver;
+        if (S.state[d] >= RB_SAVE_NEWER) {  // (one this build can't read is never played: Play keeps it aside first)
+            return;
+        }
         if (S.store[d] && S.store_len[d] > 0) {  // (the driver's expedition: on where they left it, its land made once)
-            S.game->resume(seed, S.store[d], S.store_len[d]);
+            if (!S.game->resume(seed, S.store[d], S.store_len[d])) {
+                // one that looked right but didn't load: kept as it is (the game saves nothing in its place), and the
+                // title says so; Play then keeps it aside before a new one begins
+                ESP_LOGW(TAG, "%s's save (%d bytes) didn't load: kept as it is", DRIVER_NAMES[d], S.store_len[d]);
+                S.unread[d] = RB_SAVE_DAMAGED;
+                learn(d);
+                start_title();
+                return;
+            }
             S.done[d] = S.game->progress();  // (a save from before progress was kept: known from here)
         } else {
             S.game->reset(seed, false);
@@ -1398,6 +1444,9 @@ void start_play(bool fresh)
 void keep_save()
 {
     const int d = S.prefs.driver;
+    if (S.state[d] >= RB_SAVE_NEWER) {  // (one this build can't read: never written over)
+        return;
+    }
     const int n = S.store[d] ? S.game->save(S.store[d], RB_SAVE_CAP) : 0;
     if (n > 0) {  // the driver's next Play goes on from it, and the title says how far it is
         S.store_len[d] = n;
@@ -1472,8 +1521,22 @@ void photo_tap(int tx, int ty)
     }
 }
 
-// What app_main's writes came to (rb_play_written): one that didn't go through is said on the pause card.
-void take_writes()
+// Play (the title's button, a controller's Start): the driver's expedition goes on, or a new one begins. A save this
+// build can't read (Start a new one) is first copied aside by app_main; the new one begins once it is.
+void play_pressed()
+{
+    const int d = S.prefs.driver;
+    if (S.state[d] < RB_SAVE_NEWER) {
+        S.busy = BUSY_PLAY;  // (seconds of loading: the button shows it pressed first)
+    } else if (S.aside_d < 0 && S.cfg.want_aside) {
+        S.aside_d = d, S.aside_at = esp_timer_get_time(), S.aside_fail[d] = false;
+        S.cfg.want_aside(d);
+    }
+}
+
+// What app_main's writes came to (rb_play_written): one that didn't go through is said on the pause card; a save kept
+// aside frees its place, and the new expedition Play asked for begins there.
+void take_writes(int64_t now)
 {
     for (int k = 0; k < RB_WRITES; ++k) {
         const uint32_t n = written_n[k].load(std::memory_order_acquire);
@@ -1482,6 +1545,21 @@ void take_writes()
         }
         S.write_seen[k] = n;
         S.write_err[k] = written_err[k].load(std::memory_order_relaxed);
+        if (k == RB_WRITE_ASIDE && S.aside_d >= 0) {
+            const int d = S.aside_d;
+            S.aside_d = -1, S.aside_fail[d] = S.write_err[k] != ESP_OK;
+            if (!S.aside_fail[d]) {
+                S.unread[d] = RB_SAVE_NONE, S.store_len[d] = 0;
+                learn(d);
+                if (S.mode == Mode::Title && d == S.prefs.driver && !S.busy) {
+                    S.busy = BUSY_PLAY;
+                }
+            }
+        }
+    }
+    if (S.aside_d >= 0 && now - S.aside_at > ASIDE_WAIT_US) {  // (no answer: as one that didn't go; Play tries again)
+        S.aside_fail[S.aside_d] = true, S.write_err[RB_WRITE_ASIDE] = ESP_ERR_TIMEOUT;
+        S.aside_d = -1;
     }
 }
 
@@ -1544,7 +1622,7 @@ void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
     } else if (in_box(tx, ty, SET_X - 10, SET_Y - 6, SET_W + 20, SET_H + 14)) {
         S.title_card = TC_SETTINGS;
     } else if (in_box(tx, ty, PLAY_X - 10, PLAY_Y - 8, PLAY_W + 20, PLAY_H + 16)) {
-        S.busy = BUSY_PLAY;  // (seconds of loading: the button shows it pressed first)
+        play_pressed();
         rb_input_haptic_play(RB_HAPTIC_TAP);
     }
 }
@@ -1834,7 +1912,7 @@ void game_task(void *)
                     S.cfg.want_prefs(&S.prefs);
                 }
             } else if (S.mode == Mode::Title && !S.busy && (pressed & (RB_PAD_START | RB_PAD_B1))) {
-                S.busy = BUSY_PLAY;
+                play_pressed();
             } else if (S.mode == Mode::Paused && !S.busy && (pressed & (RB_PAD_START | RB_PAD_B1))) {
                 start_play(false);
             } else if (S.mode == Mode::Paused && !S.busy && (pressed & RB_PAD_B2)) {
@@ -1848,7 +1926,7 @@ void game_task(void *)
                 in.y = 0;                                             // nothing, so the board can be set down without the truck rolling off)
             }
         }
-        take_writes();  // (app_main's: a save that didn't go through)
+        take_writes(now);  // (app_main's: a save that didn't go through, one kept aside)
         const bool tapped = in.tap_x >= 0 || title_tap >= 0;
         if (S.busy && S.busy_shown) {  // the button pressed and the card's word are out: the slow part now
             const int64_t t0 = esp_timer_get_time();
@@ -2122,12 +2200,13 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
         if (S.has_photo[d]) {
             memcpy(S.photo[d], config->photo[d], RB_PHOTO_BYTES);
         }
-        S.store[d] = static_cast<uint8_t *>(heap_caps_malloc(RB_SAVE_CAP, MALLOC_CAP_SPIRAM));
-        const int n = config->save[d] && S.store[d] ? std::min(config->save_len[d], int(RB_SAVE_CAP)) : 0;
+        S.store[d] = static_cast<uint8_t *>(heap_caps_malloc(RB_SAVE_READ_CAP, MALLOC_CAP_SPIRAM));
+        const int n = config->save[d] && S.store[d] ? std::min(config->save_len[d], int(RB_SAVE_READ_CAP)) : 0;
         if (n > 0) {
             memcpy(S.store[d], config->save[d], size_t(n));
         }
         S.store_len[d] = n;
+        S.unread[d] = config->save_big[d] ? RB_SAVE_NEWER : RB_SAVE_NONE;  // (too long to read: a later build's)
         learn(d);
     }
     nvs_handle_t h;  // the panel's corner radius and brightness, as Glimdock keeps them
@@ -2166,4 +2245,9 @@ void rb_play_written(rb_write_t what, esp_err_t err)
         written_err[what].store(err, std::memory_order_relaxed);
         written_n[what].fetch_add(1, std::memory_order_release);
     }
+}
+
+int rb_play_save_state(const uint8_t *save, int len)
+{
+    return games::ridgeback_save_state(save, len);
 }

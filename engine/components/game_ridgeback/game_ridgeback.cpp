@@ -20,6 +20,7 @@
 // Progress is saved (save()/load()): Marks, reputation, parts, places found,
 // the map, the job in hand.
 // This file: the Game's calls and the set-up; the class and the rest of it: ridgeback_game.h says where.
+#include "game_ridgeback.h"
 #include "ridgeback_game.h"
 
 namespace games {
@@ -47,12 +48,14 @@ bool Ridgeback::resume(uint32_t seed, const uint8_t *d, int size)
         return true;
     }
     reset(seed, false);
+    refused_ = d && size > 0;  // (a save it can't take, a newer build's or damaged: the run played instead never saves over it)
     return false;
 }
 
 void Ridgeback::start(bool demo, bool keep_land)
 {
     demo_ = demo, over_ = false, events_ = 0;
+    refused_ = false;  // (a run begun afresh: its saves are its own)
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
     days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
@@ -79,6 +82,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
 {
     last_top_ = -1;  // (a load: no summit just topped, no crest under way)
     crest_wait_ = crest_t_ = crest_ = 0;
+    refused_ = !demo_ && d && size > 0;  // (till it is taken: a save not taken is never written over)
     if (demo_ || !d || size < 12) {
         return false;
     }
@@ -315,6 +319,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
     }
     score_ = marks_;
     refresh_hud_line();
+    refused_ = false;
     return true;
 }
 
@@ -426,7 +431,7 @@ void Ridgeback::board(char out[NOTES][NOTE_LEN]) const
 
 int Ridgeback::save(uint8_t *out, int cap) const
 {
-    if (demo_) {
+    if (demo_ || refused_) {  // (in place of a save it couldn't take: nothing, so that one is never written over)
         return 0;
     }
     Writer w{out, cap};
@@ -1452,6 +1457,23 @@ int ridgeback_progress(const uint8_t *save, int len)
         return -2;  // (saved by a newer build: this one cannot go on with it)
     }
     return magic == rb::SAVE_MAGIC && version >= 12 && tag == rb::PROGRESS_TAG && done <= 1000 ? done : -1;
+}
+
+int ridgeback_save_state(const uint8_t *save, int len)
+{
+    uint32_t magic = 0;
+    uint16_t version = 0;
+    if (!save || len <= 0) {
+        return RIDGEBACK_SAVE_NONE;
+    }
+    if (len >= 6) {
+        memcpy(&magic, save, 4), memcpy(&version, save + 4, 2);
+    }
+    if (magic == rb::SAVE_MAGIC && version > rb::SAVE_VERSION) {
+        return RIDGEBACK_SAVE_NEWER;
+    }
+    // (load() has the last word: one that looks right here but is cut short is refused there, as resume() says)
+    return magic == rb::SAVE_MAGIC && version >= 1 && len >= 12 ? RIDGEBACK_SAVE_READABLE : RIDGEBACK_SAVE_DAMAGED;
 }
 
 int ridgeback_notes(const uint8_t *save, int len, char lines[][64], int max)
