@@ -1915,6 +1915,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
     }
     scene_.clear();
     const float reach = std::min(DRAW, l.fog1 + 4);
+    auto flat_dist = [&](V3 p) {  // (from the camera, across the ground)
+        return sqrtf((p.x - cam.pos.x) * (p.x - cam.pos.x) + (p.z - cam.pos.z) * (p.z - cam.pos.z));
+    };
     // Things beyond the near land, drawn over the sky: tall places as silhouettes in the haze, trailheads not yet
     // run (a marker pole with a pennant), meteorites (a faint pillar of light), the job's beam. Those past the far
     // land go first; then the far land; then those on it, unless a far hill stands between.
@@ -2094,7 +2097,8 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                     const int i = bi * 8 + (rb.cell[k] & 7), j = bj * 8 + (rb.cell[k] >> 3);
                     const CellInfo &c = w.cell(i, j);
                     float d;
-                    if (c.rock && in_view(cam, c.rk.c, c.rk.r, rr, &d) && (d < 24 || c.rk.r > 0.6f)) {
+                    // (within rr across the ground too, all of which the blocks hold: none comes in at their edge)
+                    if (c.rock && in_view(cam, c.rk.c, c.rk.r, rr, &d) && (d < 24 || c.rk.r > 0.6f) && flat_dist(c.rk.c) < rr) {
                         scene_.add(d - c.rk.r * 0.8f, K_ROCK, i, j);
                     }
                 }
@@ -2110,12 +2114,13 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             truck_px = cam.project(tc), truck_r = 1.9f * cam.focal / tc.z, truck_z = tc.z;
         }
     }
-    const int ti = int(floorf(cam.pos.x / (CELL * 3))), tj = int(floorf(cam.pos.z / (CELL * 3))), RB = int(reach / (CELL * 3)) + 1;
+    // (within reach + 4 across the ground too, all of which the blocks looked at hold: none comes in at their edge)
+    const int ti = int(floorf(cam.pos.x / (CELL * 3))), tj = int(floorf(cam.pos.z / (CELL * 3))), RB = int((reach + 4) / (CELL * 3)) + 1;
     for (int j = tj - RB; j <= tj + RB; ++j) {
         for (int i = ti - RB; i <= ti + RB; ++i) {
             const Tree *t = w.tree(i, j);
             float d;
-            if (t && in_view(cam, t->base + V3{0, t->h / 2, 0}, t->h, reach, &d)) {
+            if (t && in_view(cam, t->base + V3{0, t->h / 2, 0}, t->h, reach, &d) && flat_dist(t->base) < reach + 4) {
                 const V3 bc = cam.to_cam(t->base);
                 if (truck_z > 0 && bc.z > 0.3f && bc.z < truck_z - 1.2f) {
                     const P2 bp = cam.project(bc);
@@ -2302,6 +2307,13 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
     if (timing) {
         t_mark = clock_us();
     }
+    // what comes into the land's reach fades in over its last 8 m (a tree, a rock, a place), not whole in one frame:
+    // by how far inside the edge it came in at it stands, room (in_view's reach and radius above, across the ground)
+    Camera faded = cam;
+    auto fading = [&](float room) -> const Camera & {
+        faded.fade = std::clamp(int(room * 4 + 0.5f), 0, 32);
+        return faded.fade < 32 ? faded : cam;
+    };
     for (int n = 0; n < scene_.size(); ++n) {
         const SceneItem &it = scene_[n];
         if (timing && n > 0) {
@@ -2326,39 +2338,41 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         break;
         case K_ROCK: {
             const Rock &rk = w.cell(it.a, it.b).rk;
+            const float rr = std::min(reach, 30.f), edge = rk.r > 0.6f ? rr + rk.r : std::min(24.f, rr + rk.r);
+            const Camera &c = fading(std::min(edge - it.depth - rk.r * 0.8f, rr - flat_dist(rk.c)));
             if (it.depth < 26) {  // its shadow: a rock sits on the ground, not over it
-                blob_shadow(fb, cam, w, l, rk.c, rk.r * 1.05f, rk.ry * 1.4f);
+                blob_shadow(fb, c, w, l, rk.c, rk.r * 1.05f, rk.ry * 1.4f);
             }
-            draw_rock(fb, cam, l, rk, it.depth);
+            draw_rock(fb, c, l, rk, it.depth);
             break;
         }
         case K_TREE: {
             const Tree *t = w.tree(it.a, it.b);
             if (t) {
-                draw_tree(fb, cam, w, v, *t, it.depth);
+                draw_tree(fb, fading(std::min(reach + t->h - it.depth, reach + 4 - flat_dist(t->base))), w, v, *t, it.depth);
             }
             break;
         }
         case K_SITE:
-            draw_site(fb, cam, w, v, it.a);
+            draw_site(fb, fading(reach + (w.site(it.a).kind == GIANT ? 10 : 6) - it.depth), w, v, it.a);
             break;
         case K_GATE:
-            draw_gate(fb, cam, w, v, it.a);
+            draw_gate(fb, fading(reach + 5 - it.depth), w, v, it.a);
             break;
         case K_BEACON:
             draw_beacon(fb, cam, w, v, v.beacon_at);
             break;
         case K_GHOST:
-            draw_ghost(fb, cam, w, v);
+            draw_ghost(fb, fading(reach + 0.5f - it.depth), w, v);
             break;
         case K_STRANDED:
-            draw_stranded(fb, cam, w, v);
+            draw_stranded(fb, fading(reach + 3 - it.depth), w, v);
             break;
         case K_FLAG:
-            draw_flag(fb, cam, w, v, it.a, it.b, it.depth);
+            draw_flag(fb, fading(reach + 2.5f - it.depth), w, v, it.a, it.b, it.depth);
             break;
         case K_SUMMIT:
-            draw_summit(fb, cam, w, v, it.a, it.depth);
+            draw_summit(fb, fading(reach + 3 - it.depth), w, v, it.a, it.depth);
             break;
         case K_POST:
             draw_post(fb, cam, w, v, it.a, it.depth);
@@ -2388,7 +2402,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                     line(fb, s.x, s.y - r, s.x, s.y + r, g);
                 }
             } else {
-                draw_crate(fb, cam, w, v, it.a, it.depth);
+                draw_crate(fb, fading(std::min(reach, 26.f) + 0.6f - it.depth), w, v, it.a, it.depth);
             }
             break;
         case K_FX:
