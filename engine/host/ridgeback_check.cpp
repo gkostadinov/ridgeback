@@ -336,6 +336,58 @@ void family_daily()
     check(same == days && find == days, "the family's trail of the day: the same for every driver, one not found told where to find it");
 }
 
+// A new land the same day: its trail of the day is that land's, told there afresh (the last land's, held for the day,
+// would name another trail here). A driver told one on the first land and one gone on before it was told are told the
+// same on the family's next land.
+void new_land_daily()
+{
+    auto g0 = games::make_ridgeback();
+    g0->reset(1, false);
+    static uint8_t first[2048];
+    const int n = g0->save(first, sizeof(first));
+    int days = 0, before = 0, same = 0;
+    char last[96] = "";
+    for (uint32_t day = 20001; day <= 20012; ++day) {
+        char name[2][96] = {"", ""};
+        for (int k = 0; k < 2; ++k) {
+            auto g = games::make_ridgeback();
+            g->reset(1, false);
+            g->load(first, n);
+            Input in;
+            in.day = day;
+            for (int land = k; land < 2; ++land) {  // (the first driver: told on the first land, then on the next)
+                if (land == 1) {
+                    g->debug(7, 8);  // the new expedition card (M_CONFIRM)
+                    Input pick = in;
+                    pick.choice = 0;  // a new land, same trucks
+                    g->step(DT, pick);
+                }
+                name[k][0] = 0;
+                for (int i = 0; i < 30 * 30 && !name[k][0]; ++i) {
+                    g->step(DT, in);
+                    g->take_events();
+                    Hud h;
+                    g->hud(&h);
+                    const char *at = strstr(h.toast, "The trail of the day: ");
+                    if (at) {
+                        snprintf(name[k], sizeof(name[k]), "%.*s", int(strcspn(at + 22, ".")), at + 22);  // (its name and where)
+                    }
+                }
+                for (int i = 0; i < 30 * 2 && land == 0; ++i) {  // (read: a card opened at once would bring it back after)
+                    g->step(DT, in);
+                    g->take_events();
+                }
+                before += land == 0 && name[k][0];
+            }
+        }
+        ++days, same += name[0][0] && !strcmp(name[0], name[1]);
+        snprintf(last, sizeof(last), "%s", name[0]);
+    }
+    printf("    a new land the same day: its trail of the day told there, as to a driver gone on before being told, on %d of %d days (\"%s\")\n", same,
+           days, last);
+    check(before == days && same == days, "a new land the same day: its own trail of the day, told afresh");
+}
+
 // A new driver's first steps: the camp's card as the run starts, saying to take a job (none for a save gone on with);
 // closed, the status line at the camp says how to open the job board; the map's first hint teaches the pin.
 void first_steps()
@@ -635,6 +687,7 @@ int main()
     easy_air();
     family_lands();
     beaten();
+    new_land_daily();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

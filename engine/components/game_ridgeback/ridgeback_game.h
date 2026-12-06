@@ -782,7 +782,7 @@ private:
     {
         return day_in_ ? day_in_ : 0x80000000u | days_;
     }
-    int daily_trail() const;      // today's trail (one found, in a region open), or -1
+    int daily_trail() const;      // today's trail (one in a region open, found or not), or -1
     int daily_pay(int t) const;   // what it pays on top, run today
     void daily_tell(float dt);    // said once a session, a while after setting off
     void radio_call(float dt);    // the next call, when the truck is free to answer it

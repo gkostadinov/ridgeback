@@ -1176,6 +1176,7 @@ void Ridgeback::new_expedition(uint32_t land,  float rough)
     }
     found_ = 0;
     memset(explored_, 0, sizeof(explored_));
+    daily_pick_ = -1, daily_pick_key_ = 0, daily_told_ = 0, daily_wait_ = 8;  // (the trail of the day this land's, told afresh)
     distance_ = 0, tows_ = 0;
     salvaged_ = 0, tow_ = -1, tow_free_ = false;
     job_ = Job{};
@@ -1228,6 +1229,8 @@ void Ridgeback::new_land(bool own)
     index_lines();
     found_ = 0;
     memset(explored_, 0, sizeof(explored_));
+    // (the trail of the day this land's, told afresh: the last land's number names another trail here)
+    daily_pick_ = -1, daily_pick_key_ = 0, daily_told_ = 0, daily_wait_ = 8;
     job_ = Job{};
     pin_on_ = false;
     salvaged_ = 0, tow_ = -1, tow_free_ = false;
