@@ -1135,6 +1135,14 @@ void Ridgeback::hud(Hud *out) const
                              : reg == DESERT && night < 0.3f && weather_.dust < 0.5f ? 0.6f : 0.f;  // (the desert's insects)
         out->ambient_land = uint8_t(reg == DESERT ? 1 : reg == SNOW ? 2 : 0);
         out->ambient_crickets = night > 0.6f && reg != SNOW && weather_.rain < 0.3f ? 0.6f : 0.f;
+        float falls = 0;  // a falls: heard from about 120 m, roaring within 14
+        for (int s = 0; s < world_.site_count(); ++s) {
+            const float d = std::max(1.f, flat_dist(world_.site(s).p, truck_.p));
+            if (world_.site(s).kind == FALLS && d < 120) {
+                falls = std::max(falls, std::min(1.f, 14 / d) * smoothstep(120, 70, d));
+            }
+        }
+        out->ambient_falls = falls;
         // round the truck: the tyres on what they roll on (the most wheels' ground), water, the winch
         int kinds[8] = {}, best = 0, on = 0;
         for (const VehicleWheel &wh : truck_.wheel) {
@@ -1382,6 +1390,29 @@ bool Ridgeback::debug(int op, int arg)
         }
         truck_.v = truck_.w = V3{0, 0, 0};
         jacks_ = std::clamp(arg, 0, 2);
+        return true;
+    }
+    if (op == 40) {  // set down at rest arg m out from the nearest falls in an open region, down its stream, facing it
+        int f = -1;
+        for (int s = 0; s < world_.site_count(); ++s) {
+            const Site &site = world_.site(s);
+            if (site.kind == FALLS && site.region < world_.open_regions && (f < 0 || flat_dist(site.p, truck_.p) < flat_dist(world_.site(f).p, truck_.p))) {
+                f = s;
+            }
+        }
+        if (f < 0) {
+            return false;
+        }
+        const float yaw = world_.place_yaw(f);
+        const V3 p = world_.site(f).p + V3{sinf(yaw), 0, cosf(yaw)} * float(std::max(arg, 0));
+        menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
+        truck_.ctl = VehicleControls{};
+        truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, yaw + PI);
+        for (int k = 0; k < 90; ++k) {
+            truck_.step(STEP, world_);
+        }
+        truck_.v = truck_.w = V3{0, 0, 0};
+        eye_set_ = false, vista_cam_ = 0, rest_t_ = 0;
         return true;
     }
     if (op != 1 || world_.landform_count() == 0) {

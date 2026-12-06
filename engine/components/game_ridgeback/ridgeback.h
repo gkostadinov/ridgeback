@@ -147,6 +147,7 @@ struct CellInfo {
     Rock rk;
     mutable uint16_t lit[2];   // each triangle lit (before fog), for the light of
     mutable uint16_t lit_for;  // this light version (Scenery's; 0: none yet)
+    uint8_t stream;            // a falls' pool or stream in it (its triangles' colour: the water's): 1 + its index (0: none)
 };
 struct TreeSlot {
     bool has;
@@ -230,6 +231,32 @@ public:
     }
     // The nearest camp (in a region, or in any region open: below open_regions).
     int nearest_camp(V3 p, int region = -1) const;
+    // A falls' stream (World::build): from the pool at its foot down to its river and a little way into the water (a
+    // dry river: to a pool on its bed; a falls in a hollow: only its pool), its course on the ground (p's y: 0), the
+    // falls turned to face down it; its box (x0, z0 - x1, z1), its pools in it. The cells it crosses have its water's
+    // colour (World::cell: no more to draw).
+    struct Stream {
+        static constexpr int N = 7;
+        static constexpr float HALF = 0.75f;  // its half width by the pool (a third wider at the river)
+        V3 p[N];
+        float yaw;  // the falls' heading (+z of its frame: sin, cos): toward the river
+        float x0, z0, x1, z1;
+        int site;
+        bool dry;  // the river dry where it comes to it (its water low there): it ends in a pool in the bed
+    };
+    static constexpr int MAX_STREAMS = 8;
+    int stream_count() const
+    {
+        return n_streams_;
+    }
+    const Stream &stream(int k) const
+    {
+        return streams_[k];
+    }
+    // How a place's buildings stand: a falls faces its river, down its stream; the rest as site_yaw has them (and a
+    // falls' trail end and a truck's spot by it are still site_yaw's).
+    float place_yaw(int s) const;
+    int stream_at(float x, float z) const;  // a falls' pool or stream there (its water): its index (-1: none)
     int challenge_count() const
     {
         return n_challenges_;
@@ -451,6 +478,10 @@ private:
     void make_posts();  // the land's own noise (its ground, mud, rock fields and woods); the first land's is 0
     Site sites_[MAX_SITES];
     int n_sites_ = 0;
+    Stream streams_[MAX_STREAMS];
+    int n_streams_ = 0;
+    void make_streams();
+    float pool_h(float x, float z, float h) const;
     static constexpr int MAX_KNOLLS = 4;  // a region's lookouts and overlooks, on knolls
     float knoll_x_[NREGIONS][MAX_KNOLLS] = {}, knoll_z_[NREGIONS][MAX_KNOLLS] = {}, knoll_h_[NREGIONS][MAX_KNOLLS] = {};
     int n_knolls_[NREGIONS] = {};
@@ -822,7 +853,7 @@ const PartInfo &part_info(int p);
 const char *site_kind_name(int k);
 const char *site_name(int i);  // by Site::name
 const char *site_lore(int i);  // a line of its story
-float site_yaw(int s);  // how a site's buildings stand (the draw and the game agree)
+float site_yaw(int s);  // where a site's trail ends (a truck's spot) and how its buildings stand: a falls' World::place_yaw
 
 }  // namespace rb
 }  // namespace games

@@ -3251,6 +3251,112 @@ void flag_set_downs_in_storms()
     check(flags >= 400 && bad == 0, "back to the last flag in a storm: set down where the truck stands against its strongest gust");
 }
 
+// The falls: each turned to face its river (where the river's line passes nearest), its stream running from the pool
+// at its foot into the river's water or, where the river runs dry, to a pool on its bed by its line, never over ground
+// much above the foot (a falls in a hollow: only its pool, sunk level); the pool and the stream's end its water on the
+// land's cells. A falls stood any way once (site_yaw), a dark box on flat grass.
+void falls_by_their_rivers()
+{
+    using games::rb::World;
+    std::unique_ptr<World> w(new World);
+    int falls = 0, facing = 0, into = 0, bed = 0, hollow = 0, ends = 0, watered = 0;
+    float longest = 0;
+    for (int k = -1; k < 24; ++k) {
+        int lands = 0;
+        const uint32_t seed = k < 0 ? games::rb::FIRST_LAND : later_land(k, &lands);
+        w->build(seed, k < 0 ? 0 : land_rough(lands), k % 2 == 0);
+        for (int s = 0; s < w->site_count(); ++s) {
+            const games::rb::Site &site = w->site(s);
+            if (site.kind != games::rb::FALLS) {
+                continue;
+            }
+            ++falls;
+            float best = 1e18f, bx = 0, bz = 0;  // (the river's line nearest, a metre at a time 24 m either way)
+            for (int i = -24; i <= 24; ++i) {
+                const float x = site.p.x + float(i), z = w->river_z(site.region, x), d = (x - site.p.x) * (x - site.p.x) + (z - site.p.z) * (z - site.p.z);
+                if (d < best) {
+                    best = d, bx = x, bz = z;
+                }
+            }
+            const float yaw = w->place_yaw(s);
+            facing += (sinf(yaw) * (bx - site.p.x) + cosf(yaw) * (bz - site.p.z)) / sqrtf(best) > 0.99f ? 1 : 0;
+            for (int m = 0; m < w->stream_count(); ++m) {
+                const World::Stream &st = w->stream(m);
+                if (st.site != s) {
+                    continue;
+                }
+                const games::V3 e = st.p[World::Stream::N - 1];
+                const float len = sqrtf((e.x - site.p.x) * (e.x - site.p.x) + (e.z - site.p.z) * (e.z - site.p.z)), h = w->ground(e.x, e.z);
+                float high = -1e9f;
+                for (const games::V3 &q : st.p) {
+                    high = std::max(high, w->ground(q.x, q.z));
+                }
+                longest = std::max(longest, len);
+                bool ok = high < site.p.y + 0.8f;
+                if (!st.dry) {
+                    ++into, ok = ok && h < w->river_top(site.region, e.x);
+                } else if (len > 6.5f) {
+                    ++bed, ok = ok && h < site.p.y + 0.1f && fabsf(e.z - w->river_z(site.region, e.x)) < 5;
+                } else {
+                    ++hollow, ok = ok && h < site.p.y + 0.4f;
+                }
+                ends += ok ? 1 : 0;
+                const float px = site.p.x + sinf(yaw) * 0.9f, pz = site.p.z + cosf(yaw) * 0.9f;  // (the pool's middle)
+                const games::rb::CellInfo &pool = w->cell(int(floorf(px / games::rb::CELL)), int(floorf(pz / games::rb::CELL)));
+                const games::rb::CellInfo &end = w->cell(int(floorf(e.x / games::rb::CELL)), int(floorf(e.z / games::rb::CELL)));
+                watered += pool.stream == m + 1 && (end.stream == m + 1 || end.wet) ? 1 : 0;
+            }
+        }
+    }
+    printf("    %d falls in 25 lands: %d face their rivers; %d streams run into the water, %d to a pool on a dry bed, %d only a pool "
+           "(in a hollow); %d end where they should, %d with their pools and ends wet; up to %.0f m long\n", falls, facing, into, bed, hollow,
+           ends, watered, longest);
+    check(falls >= 40 && facing == falls && into + bed + hollow == falls && into > 0 && hollow * 3 < falls && ends == falls && watered == falls,
+          "each falls faces its river, its stream running from its pool down to the river (or a pool on its dry bed)");
+}
+
+// A falls heard: the sound bed's roar as near as the falls is (the hud's: all of it within 14 m, a third at 40 m, none
+// past 120 m; debug op 40 sets the truck down by one), and the mixer's roar steady (each quarter second within a fifth
+// of the rest), louder than the wind beside it, a good share of it over 300 Hz for the small speaker; none without it.
+// A falls made no sound once.
+void falls_heard()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    static const int AT[4] = {9, 40, 100, 160};
+    float level[4] = {-1, -1, -1, -1};
+    for (int k = 0; k < 4; ++k) {
+        if (g->debug(40, AT[k])) {
+            g->step(DT, {});
+            g->take_events();
+            games::Hud h;
+            g->hud(&h);
+            level[k] = h.ambient_falls;
+        }
+    }
+    games::AudioState st;
+    st.bed = true, st.wind = 0.5f;
+    render(st);
+    const double wind = rms(sound + 24000, 72000);
+    st.wind = 0, st.falls = 1;
+    render(st);
+    const double roar = rms(sound + 24000, 72000), high = above(sound + 24000, 72000);
+    double lo = 1e9, hi = 0;
+    for (int q = 2; q < 8; ++q) {
+        const double r = rms(sound + q * 12000, 12000);
+        lo = std::min(lo, r), hi = std::max(hi, r);
+    }
+    st.falls = 0;
+    render(st);
+    const double none = rms(sound + 24000, 72000);
+    printf("    a falls heard %.2f at 9 m, %.2f at 40 m, %.2f at 100 m, %.2f at 160 m; its roar %.0f (the wind at a half %.0f, "
+           "none %.0f), each quarter second %.0f-%.0f, %.0f%% of it above 300 Hz\n", level[0], level[1], level[2], level[3], roar, wind, none,
+           lo, hi, high * 100);
+    check(level[0] > 0.95f && level[1] > 0.25f && level[1] < 0.45f && level[2] < level[1] && level[3] == 0 && roar > 1.3 * wind &&
+          hi < 1.2 * lo && high > 0.2 && none == 0, "a falls is heard as near as it is: a steady roar over the wind, silent without one");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3311,6 +3417,8 @@ int main()
     older_build();
     damaged_numbers();
     flag_set_downs_in_storms();
+    falls_by_their_rivers();
+    falls_heard();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

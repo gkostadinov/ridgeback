@@ -38,9 +38,9 @@ void rb_audio_effect(rb_sound_t sound);
 // under the idle's 0.14 as it stalls); the hum fades out ~0.3 s after the last call.
 void rb_audio_engine(float revs, float load, float whine, float slip, int kind, float miss);
 // The world's sound bed (wind, rain, birds, crickets, 0..1; birds: the day's small life) and whose it is (land: 0 the
-// woods, 1 the desert: its insects and a hawk far off; 2 the snow: snow sifting, a creak; games::AudioState::land):
-// about every frame while it plays; it fades out soon after the last call.
-void rb_audio_ambient(float wind, float rain, float birds, float crickets, int land);
+// woods, 1 the desert: its insects and a hawk far off; 2 the snow: snow sifting, a creak; games::AudioState::land), a
+// falls roaring (0..1, by how near it is): about every frame while it plays; it fades out soon after the last call.
+void rb_audio_ambient(float wind, float rain, float birds, float crickets, int land, float falls);
 // An animal heard (games::Call, the first seven: its call, or one bolting) as near as level says (0..1: 1 within
 // 18 m, ~0.18 at 100 m), on a voice of its own under the effects. Never blocks.
 void rb_audio_call(int call, float level);

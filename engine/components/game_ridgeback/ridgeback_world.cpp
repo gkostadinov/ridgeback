@@ -226,6 +226,115 @@ float site_yaw(int s)
     return hash2(s, 7, 3) * TAU;
 }
 
+float World::place_yaw(int s) const
+{
+    for (int k = 0; k < n_streams_; ++k) {
+        if (streams_[k].site == s) {
+            return streams_[k].yaw;
+        }
+    }
+    return site_yaw(s);
+}
+
+// Each falls turned to face its river where the river's line passes nearest (looked for a metre at a time, 24 m
+// either way), its stream from the pool at its foot (2 m out) down to the water's edge (where the ground first dips
+// under the surface) and 1.5 m on into it, bent a little to one side; where the river runs dry (its water held low
+// by a low bank), down to the bed's lowest by its line, a pool there. Never over ground more than 0.6 m above the
+// foot: a falls in a hollow, only its pool (sunk level at its foot: World::pool_h).
+void World::make_streams()
+{
+    n_streams_ = 0;
+    for (int s = 0; s < n_sites_ && n_streams_ < MAX_STREAMS; ++s) {
+        const Site &site = sites_[s];
+        if (site.kind != FALLS) {
+            continue;
+        }
+        float best = 1e18f, bx = site.p.x, bz = site.p.z;
+        for (int k = -24; k <= 24; ++k) {
+            const float x = site.p.x + float(k), z = river_z(site.region, x), d = sq(x - site.p.x) + sq(z - site.p.z);
+            if (d < best) {
+                best = d, bx = x, bz = z;
+            }
+        }
+        const float len = std::max(sqrtf(best), 6.f);
+        const V3 f{(bx - site.p.x) / len, 0, (bz - site.p.z) / len}, side{f.z, 0, -f.x};
+        float end = -1, low = 1e9f, at_low = len, high = -1e9f, climb = 0;
+        for (float t = 3; t < len + 6 && end < 0 && high < site.p.y + 0.6f; t += 0.5f) {
+            const float x = site.p.x + f.x * t, z = site.p.z + f.z * t, h = height_fn(x, z);
+            high = std::max(high, h);
+            if (h < river_top(site.region, x)) {
+                end = t + 1.5f;
+            } else if (h < low) {
+                low = h, at_low = t, climb = high;
+            }
+        }
+        Stream &m = streams_[n_streams_++];
+        m.site = s, m.yaw = atan2f(f.x, f.z), m.dry = end < 0;
+        if (end < 0 && (at_low < len - 4 || low > site.p.y + 0.1f || climb > site.p.y + 0.6f)) {  // (a hollow)
+            at_low = 2.5f;
+        }
+        end = end < 0 ? at_low : end;
+        m.x0 = m.z0 = 1e9f, m.x1 = m.z1 = -1e9f;
+        // (a long bend to one side, a wiggle in it)
+        const float bend = (hash2(s, 9, 4) - 0.5f) * 1.6f, wiggle = (hash2(s, 9, 5) - 0.5f) * 1.2f, wide = (m.dry ? 1.7f : Stream::HALF * 1.34f) + 0.1f;
+        for (int k = 0; k < Stream::N; ++k) {
+            const float u = float(k) / float(Stream::N - 1), t = 2 + (end - 2) * u;
+            m.p[k] = V3{site.p.x, 0, site.p.z} + f * t + side * (bend * sinf(u * PI) + wiggle * sinf(u * 3 * PI));
+            m.x0 = std::min(m.x0, m.p[k].x - wide), m.x1 = std::max(m.x1, m.p[k].x + wide);
+            m.z0 = std::min(m.z0, m.p[k].z - wide), m.z1 = std::max(m.z1, m.p[k].z + wide);
+        }
+        m.x0 = std::min(m.x0, site.p.x - 3), m.x1 = std::max(m.x1, site.p.x + 3);  // (and the pool at its foot)
+        m.z0 = std::min(m.z0, site.p.z - 3), m.z1 = std::max(m.z1, site.p.z + 3);
+    }
+}
+
+// The ground at a falls' pool (h as it was): sunk level 0.2 m under the falls' foot, its rim eased into the land over
+// about a metre (none at the rock's face).
+float World::pool_h(float x, float z, float h) const
+{
+    for (int k = 0; k < n_streams_; ++k) {
+        const Site &site = sites_[streams_[k].site];
+        const float dx = x - site.p.x, dz = z - site.p.z;
+        if (dx * dx + dz * dz < 25) {
+            const float fx = sinf(streams_[k].yaw), fz = cosf(streams_[k].yaw);
+            const float r = sqrtf(sq((dx * fz - dz * fx) / 2.6f) + sq((dx * fx + dz * fz - 1.2f) / 1.6f));  // (1 at its edge)
+            h = std::min(h, mixf(site.p.y - 0.2f, h, smoothstep(1, 1.5f, r)));
+        }
+    }
+    return h;
+}
+
+// A falls' water at x, z (World::cell's triangles): its pool (an oval at its foot, as wide as the lip's notch and its
+// shoulders' feet), a pool where its stream comes to a dry river bed, the stream between (a third wider by the river);
+// the stream's index, -1 for none.
+int World::stream_at(float x, float z) const
+{
+    for (int k = 0; k < n_streams_; ++k) {
+        const Stream &m = streams_[k];
+        if (x < m.x0 || x > m.x1 || z < m.z0 || z > m.z1) {
+            continue;
+        }
+        const float fx = sinf(m.yaw), fz = cosf(m.yaw);
+        auto oval = [&](V3 c, float ra, float rb) {  // (ra across, rb along)
+            const float dx = x - c.x, dz = z - c.z, u = dx * fx + dz * fz, a = dx * fz - dz * fx;
+            return sq(a / ra) + sq(u / rb) < 1;
+        };
+        const Site &site = sites_[m.site];
+        if (oval(V3{site.p.x + fx * 0.9f, 0, site.p.z + fz * 0.9f}, 2.6f, 1.7f) || (m.dry && oval(m.p[Stream::N - 1], 1.6f, 1.2f))) {
+            return k;
+        }
+        for (int e = 0; e + 1 < Stream::N; ++e) {
+            const V3 a = m.p[e], b = m.p[e + 1];
+            const float dx = b.x - a.x, dz = b.z - a.z, t = clampf(((x - a.x) * dx + (z - a.z) * dz) / std::max(1e-4f, dx * dx + dz * dz), 0, 1);
+            const float half = Stream::HALF * (1 + 0.34f * (float(e) + t) / float(Stream::N - 1));
+            if (sq(x - a.x - dx * t) + sq(z - a.z - dz * t) < half * half) {
+                return k;
+            }
+        }
+    }
+    return -1;
+}
+
 // ---- building ----------------------------------------------------------------------------------
 void World::add_trail(V3 a, V3 b, uint32_t seed, bool wiggle)
 {
@@ -315,11 +424,11 @@ struct Fnv {
 };
 }  // namespace
 
-// The land in one number: its places, trails, trail flags, landforms, breaks and their crossings, ledges, crawls and
-// their rocks, crates, posts, rivers and its height every 16 m, and what the caches answer: the ground, its cells
-// and trees every 66 m (33 cells, 11 tree blocks: no two of those share a cache slot, so an answer left from the
-// land before is read back here as the game would read it) and a few blocks of the far land. A seed makes the
-// same land fresh or after any other (ridgeback-lands, ridgeback-check).
+// The land in one number: its places and the falls' streams, trails, trail flags, landforms, breaks and their
+// crossings, ledges, crawls and their rocks, crates, posts, rivers and its height every 16 m, and what the caches
+// answer: the ground, its cells and trees every 66 m (33 cells, 11 tree blocks: no two of those share a cache slot, so
+// an answer left from the land before is read back here as the game would read it) and a few blocks of the far land.
+// A seed makes the same land fresh or after any other (ridgeback-lands, ridgeback-check).
 uint64_t World::digest()
 {
     Fnv d;
@@ -334,6 +443,13 @@ uint64_t World::digest()
     d.i(n_sites_);
     for (int i = 0; i < n_sites_; ++i) {
         d.v3(sites_[i].p), d.i(sites_[i].kind << 16 | sites_[i].region << 8 | sites_[i].name);
+    }
+    d.i(n_streams_);
+    for (int i = 0; i < n_streams_; ++i) {
+        for (const V3 &p : streams_[i].p) {
+            d.v3(p);
+        }
+        d.f(streams_[i].yaw), d.i(streams_[i].site * 2 + streams_[i].dry);
     }
     d.i(n_trail_);
     for (int i = 0; i < n_trail_; ++i) {
@@ -445,6 +561,7 @@ bool World::build(uint32_t seed, float rough, bool mixed)
     n_breaks_ = n_crossings_ = 0;
     n_ledges_ = 0;
     n_crawls_ = n_crawl_rocks_ = 0;
+    n_streams_ = 0;  // (none till make_streams: the land's heights without the last land's pools)
     far_h_.assign(size_t((FAR_NX + 1) * (FAR_NZ + 1)), 0);
     far_col_.assign(size_t(FAR_NX * FAR_NZ), 0);
     far_done_.assign(size_t(FAR_BX * FAR_BZ), 0);
@@ -642,6 +759,7 @@ bool World::build(uint32_t seed, float rough, bool mixed)
             ease(r);
         }
     }
+    make_streams();  // (by the rivers' levels; no draws from the land's streams)
     make_challenges(r);
     {
         Rng rr(seed ^ 0x5C1A7Bu);  // (the crawls from their own stream: the rest of the land as it was)
@@ -2558,7 +2676,7 @@ const CellInfo &World::cell(int i, int j)
         // The river (or the frozen river's ice): its surface slopes along its course, so wet where a corner lies
         // under the surface at that corner's edge (the level kept for the middle).
         float level;
-        c->water = -1e9f, c->wet = false;
+        c->water = -1e9f, c->wet = false, c->stream = 0;
         if (water(x0 + CELL / 2, z0 + CELL / 2, &level) || (reg == SNOW && fabsf(z0 + CELL / 2 - river_z(reg, x0 + CELL / 2)) < 26)) {
             const float t0 = river_top(reg, x0), t1 = river_top(reg, x0 + CELL);
             c->water = (t0 + t1) * 0.5f;
@@ -2576,7 +2694,13 @@ const CellInfo &World::cell(int i, int j)
             c->mat[k] = m;
             c->n[k] = n;
             const float hv = hash2(ci * 2 + k, cj, 61);
-            const uint32_t col = ground_colour(ctr.x, ctr.z, n, ctr.y, hv, m);
+            uint32_t col = ground_colour(ctr.x, ctr.z, n, ctr.y, hv, m);
+            const int st = n_streams_ > 0 && !c->wet ? stream_at(ctr.x, ctr.z) : -1;
+            if (st >= 0) {  // (a falls' water: the river's over a bank's mud, a little of the sky in it)
+                const Palette &pal = palette(reg);
+                col = mixhex(mixhex(pal.bank[hv > 0.5f ? 0 : 1], pal.water, 0.72f), pal.zenith, 0.2f);
+                c->stream = uint8_t(st + 1);
+            }
             c->col[k] = col;
         }
         c->rock = rock_in(ci, cj, &c->rk);

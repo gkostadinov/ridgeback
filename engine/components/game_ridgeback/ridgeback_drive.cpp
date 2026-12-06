@@ -593,7 +593,7 @@ void Ridgeback::collide()
         if (flat_dist(site.p, truck_.p) > 14) {
             continue;
         }
-        const float yaw = site_yaw(s);
+        const float yaw = world_.place_yaw(s);
         const V3 x{cosf(yaw), 0, -sinf(yaw)}, z{sinf(yaw), 0, cosf(yaw)};
         auto at = [&](float lx, float lz) {
             return site.p + x * lx + z * lz;
@@ -621,8 +621,10 @@ void Ridgeback::collide()
             push(at(-3.2f, 0), 1.4f);
             push(at(3.2f, 0), 1.4f);
             break;
-        case FALLS:
-            push(at(0, -2.0f), 3.0f);
+        case FALLS:  // (the notch and the rock behind it, its shoulders)
+            push(at(0, -3.2f), 3.0f);
+            push(at(-3.7f, -2.6f), 2.1f);
+            push(at(3.7f, -2.6f), 2.1f);
             break;
         case GIANT:
             push(at(0, 0), 1.4f);
@@ -906,7 +908,7 @@ float Ridgeback::building_cut(V3 a, V3 b) const
         if (flat_dist(site.p, a) > 30) {
             continue;
         }
-        const float yaw = site_yaw(s);
+        const float yaw = world_.place_yaw(s);
         const V3 x{cosf(yaw), 0, -sinf(yaw)}, z{sinf(yaw), 0, cosf(yaw)};
         auto at = [&](float lx, float lz) {
             return site.p + x * lx + z * lz;
@@ -927,7 +929,7 @@ float Ridgeback::building_cut(V3 a, V3 b) const
             circle(at(-3.2f, 0), 2.0f), circle(at(3.2f, 0), 2.0f);
             break;
         case FALLS:
-            circle(at(0, -2.0f), 3.6f);
+            circle(at(0, -3.2f), 3.6f), circle(at(-3.7f, -2.6f), 2.7f), circle(at(3.7f, -2.6f), 2.7f);
             break;
         case GIANT:
             circle(at(0, 0), 2.2f);

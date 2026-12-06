@@ -260,25 +260,29 @@ void build_prop(Model &m, int kind)
         m.hull(p, 8, rock_color, &red);
         break;
     }
-    case FALLS: {  // a ledge of rock, water pouring over it in white sheets
-        static uint32_t grey = 0x76726A;
-        for (int s = -1; s <= 1; s += 2) {  // two shoulders of rock either side of the cascade
-            V3 p[8];
-            for (int k = 0; k < 8; ++k) {
-                const float x = float(s) * ((k & 1) ? 4.6f : 1.4f) * ((k & 4) ? 0.85f : 1.f), y = (k & 4) ? 4.2f + 0.6f * float(k & 1) : 0;
-                p[k] = {x, y, (k & 2) ? -0.2f : -3.4f};
-            }
-            m.hull(p, 8, rock_color, &grey);
+    case FALLS: {  // water pouring white over a rock lip into a pool (+z: toward the river), the lip's rock round it
+        // the notch: its face the cascade's, its top the stream running out from under the rock behind to the lip
+        const int back = m.box({-1.5f, 0, -4.6f}, {1.5f, 4.0f, -1.0f}, 0x6A665E, 0.1f);
+        constexpr uint32_t GREY = 0x8A857B, MOSS = 0x6E7650;  // (moss on the rock's tops)
+        for (int s = -1; s <= 1; s += 2) {  // its shoulders: high by the notch, falling away outward and back
+            const float x = float(s);
+            const V3 a[4] = {{x * 1.3f, 0, -0.2f}, {x * 4.7f, 0, -0.9f}, {x * 4.4f, 0, -4.6f}, {x * 1.3f, 0, -5.0f}};
+            const V3 b[4] = {{x * 1.45f, 5.0f + 0.3f * x, -0.9f}, {x * 3.8f, 2.4f, -1.6f}, {x * 3.6f, 2.0f, -3.9f}, {x * 1.45f, 5.4f, -4.3f}};
+            m.loft(a, b, 4, GREY, 0.12f, GREY, MOSS);
         }
-        const int back = m.box({-1.5f, 0, -3.6f}, {1.5f, 3.9f, -1.0f}, 0x6A665E, 0.1f);
+        const V3 a[4] = {{-2.3f, 0, -3.9f}, {2.2f, 0, -3.9f}, {1.9f, 0, -5.6f}, {-2.0f, 0, -5.8f}};  // the rock behind, over the notch
+        const V3 b[4] = {{-1.7f, 5.3f, -4.1f}, {1.6f, 4.8f, -4.0f}, {1.3f, 5.6f, -5.0f}, {-1.2f, 4.9f, -5.3f}};
+        m.loft(a, b, 4, GREY, 0.12f, GREY, MOSS);
         V3 q[4];
-        for (int k = 0; k < 5; ++k) {  // the cascade down the ledge's face
+        for (int k = 0; k < 5; ++k) {  // the cascade down the lip's face
             const float x = -1.3f + 0.52f * float(k);
-            q[0] = {x, 0.1f, -1.0f}, q[1] = {x + 0.46f, 0.1f, -1.0f}, q[2] = {x + 0.46f, 3.85f, -1.0f}, q[3] = {x, 3.85f, -1.0f};
+            q[0] = {x, 0.1f, -1.0f}, q[1] = {x + 0.46f, 0.1f, -1.0f}, q[2] = {x + 0.46f, 3.95f, -1.0f}, q[3] = {x, 3.95f, -1.0f};
             m.decal(m.face(back, 5), q, 4, (k & 1) ? 0xEAF6FC : 0xC4E2F2, 0.9f, 0.5f);
         }
-        q[0] = {-1.5f, 3.9f, -3.6f}, q[1] = {1.5f, 3.9f, -3.6f}, q[2] = {1.5f, 3.9f, -1.0f}, q[3] = {-1.5f, 3.9f, -1.0f};
+        q[0] = {-1.3f, 4.0f, -3.9f}, q[1] = {1.3f, 4.0f, -3.9f}, q[2] = {1.3f, 4.0f, -1.6f}, q[3] = {-1.3f, 4.0f, -1.6f};
         m.decal(m.face(back, 3), q, 4, 0x6AA8C8, 0.9f);  // the stream above it
+        q[0] = {-1.3f, 4.0f, -1.6f}, q[1] = {1.3f, 4.0f, -1.6f}, q[2] = {1.3f, 4.0f, -1.0f}, q[3] = {-1.3f, 4.0f, -1.0f};
+        m.decal(m.face(back, 3), q, 4, 0xDCEEF6, 0.9f, 0.4f);  // white where it tips over the lip
         break;
     }
     case GIANT:  // drawn as a tree (Scenery::draw_site), its roots here
@@ -1027,6 +1031,25 @@ void Scenery::draw_cell(uint16_t *fb, const Camera &cam, World &w, const View &v
             }
         }
     }
+    if (c.stream && dist < 24) {  // a falls' stream: a glint running down it
+        const World::Stream &m = w.stream(c.stream - 1);
+        const V3 mid{x0 + CELL / 2, 0, z0 + CELL / 2};
+        int e = 0;
+        float best = 1e9f;
+        for (int k = 0; k + 1 < World::Stream::N; ++k) {  // (the piece of it nearest)
+            const V3 d = (m.p[k] + m.p[k + 1]) * 0.5f - mid;
+            if (d.x * d.x + d.z * d.z < best) {
+                best = d.x * d.x + d.z * d.z, e = k;
+            }
+        }
+        const V3 d = norm(V3{m.p[e + 1].x - m.p[e].x, 0, m.p[e + 1].z - m.p[e].z});
+        const V3 g = mid + d * (2.4f * fmodf(v.time * 0.8f + hash2(i, j, 83), 1.f) - 1.2f) + V3{d.z, 0, -d.x} * (0.6f * hash2(i, j, 84) - 0.3f);
+        if (g.x > x0 && g.x < x0 + CELL && g.z > z0 && g.z < z0 + CELL) {
+            const V3 g2 = g + d * 0.3f;
+            cam.edge_world(fb, {g.x, w.hf.ground(g.x, g.z).h + 0.05f, g.z}, {g2.x, w.hf.ground(g2.x, g2.z).h + 0.05f, g2.z},
+                           to565(mixc(c3(0xE8F4FA), c3(l.haze), l.fog(dist))));
+        }
+    }
     // ruts worn into the trail (fresh snow and drifted sand fill them); after rain, puddles in them that hold the sky
     const float filled = reg == SNOW || reg == DESERT ? w.condition(GROUND, reg) : 0.f;
     if (c.trail < 2.6f && !c.wet && dist < 26 && reg != SNOW && reg != DESERT && w.wet > 0.25f && hash2(i, j, 77) < (w.wet - 0.2f) * 0.9f) {
@@ -1350,7 +1373,7 @@ void Scenery::draw_tree(uint16_t *fb, const Camera &cam, World &w, const View &v
 void Scenery::draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v, int s)
 {
     const Site &site = w.site(s);
-    const float yaw = site_yaw(s);
+    const float yaw = w.place_yaw(s);
     const V3 p{site.p.x, w.hf.ground(site.p.x, site.p.z).h - 0.05f, site.p.z};
     PropShader sh;
     sh.L = &v.light;
@@ -1374,7 +1397,8 @@ void Scenery::draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v
         xf.x = xf.x * cosf(roll) + xf.y * sinf(roll);
         xf.y = norm(cross(xf.z, xf.x));
     }
-    if (site.kind == FALLS) {  // the pool at its foot
+    const float dist = length(p - cam.pos);
+    if (site.kind == FALLS && dist > DRAW) {  // the pool at its foot, out past the near land (on it, its cells' colour)
         V3 q[12];
         for (int k = 0; k < 12; ++k) {
             const float a = float(k) * TAU / 12;
@@ -1388,6 +1412,29 @@ void Scenery::draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v
     o.outline = 0;
     const bool open = site.kind == CABIN && (v.restored >> s & 1);
     draw_model(fb, cam, v.light, open ? cabin_open_ : props_[site.kind], xf, frame_, sh, o, nullptr, nullptr, nullptr);
+    const float facing = dot(xf.z, cam.pos - xf.at({0, 0, -1}));
+    if (site.kind == FALLS && dist < 45 && facing > -1) {
+        // white water running down the face, a streak at a time (seen from in front), and spray off the pool, rising
+        // and drifting on the wind (not from behind the rock)
+        const Light &l = v.light;
+        const uint16_t white = to565(mixc(l.lit(0xF4FAFF, xf.z, p, cam.pos, 0, 0.5f), c3(l.haze), l.fog(dist)));
+        for (int k = 0; k < 4 && facing > 0; ++k) {
+            const float x = -1.05f + 0.62f * float(k), y = 3.9f - fmodf(v.time * 3.4f + hash2(s, k, 31) * 4, 3.8f), y0 = std::max(0.1f, y - 0.8f);
+            const V3 q[4] = {xf.at({x - 0.08f, y, -0.97f}), xf.at({x + 0.08f, y, -0.97f}), xf.at({x + 0.08f, y0, -0.97f}), xf.at({x - 0.08f, y0, -0.97f})};
+            cam.tint_world(fb, q, 4, white, 20);
+        }
+        const V3 side = norm(cross(V3{0, 1, 0}, cam.fwd)), up{0, 1, 0};
+        for (int k = 0; k < 2 && dist < 30; ++k) {
+            const float t = fmodf(v.time * 0.55f + float(k) / 2, 1.f), r = 0.35f + 0.4f * t;
+            const V3 c = xf.at({-0.5f + 1.0f * float(k), 0.4f + 1.3f * t, -0.6f + 1.1f * t}) + v.wind * (0.4f * t);
+            V3 q[6];
+            for (int i = 0; i < 6; ++i) {
+                const float a = float(i) * TAU / 6;
+                q[i] = c + side * (r * cosf(a)) + up * (r * 0.8f * sinf(a));
+            }
+            cam.tint_world(fb, q, 6, white, int(13 * (1 - t)) + 3);
+        }
+    }
     if (open) {  // smoke from the chimney, drifting with the wind; the windows lit at dusk
         const V3 side = norm(cross(V3{0, 1, 0}, cam.fwd)), up{0, 1, 0};
         for (int k = 0; k < 4; ++k) {
