@@ -372,6 +372,77 @@ void trails_by_name()
           "trail progress by name: kept by the trails' names, a save from before them by its land's rules");
 }
 
+// A trail board as an older build keeps it ("RBT1", then each run: land, used, trail, leader, ghost's samples, the four
+// best times, its start and its ghost), a run along a trail's flags at 7 m/s with a sample a second (0.5 m steps),
+// moved east by `east` m.
+int board_run(uint8_t *out, uint32_t land, uint32_t used, int trail, const games::rb::Challenge &c, float east)
+{
+    int8_t ghost[240][2];
+    int n = 0;
+    float x = 0, z = 0;  // (the ghost so far, off the trailhead)
+    for (int f = 1; f < c.n && n < 240; ++f) {
+        const float ax = c.flag[f - 1].x - c.flag[0].x, az = c.flag[f - 1].z - c.flag[0].z, bx = c.flag[f].x - c.flag[0].x, bz = c.flag[f].z - c.flag[0].z;
+        const float len = sqrtf((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
+        for (float u = 7; n < 240; u += 7) {
+            const float k = std::min(1.f, u / std::max(len, 0.1f));
+            const int dx = int(lroundf((ax + (bx - ax) * k + east - x) * 2)), dz = int(lroundf((az + (bz - az) * k - z) * 2));
+            ghost[n][0] = int8_t(std::clamp(dx, -127, 127)), ghost[n][1] = int8_t(std::clamp(dz, -127, 127));
+            x += float(ghost[n][0]) * 0.5f, z += float(ghost[n][1]) * 0.5f;
+            ++n;
+            if (k >= 1) {
+                break;
+            }
+        }
+    }
+    int at = 0;
+    auto put = [&](const void *v, int len) {
+        memcpy(out + at, v, size_t(len));
+        at += len;
+    };
+    const uint8_t head[3] = {uint8_t(trail), 0, uint8_t(n)};  // (trail, leader: the first driver, ghost's samples)
+    const uint16_t best[4] = {uint16_t(600 + trail), 0, 0, 0};
+    const int8_t start[2] = {int8_t(lroundf(east * 2)), 0};
+    put(&land, 4), put(&used, 4), put(head, 3), put(best, 8), put(start, 2), put(ghost, 2 * n);
+    return at;
+}
+
+// The trail board on a land laid out anew: a run kept before trails were stamped (an older build's) stays while its
+// ghost still runs the trail by every flag (stamped as the trail's from then), goes with its times when it doesn't;
+// another land's runs wait for their own land.
+void board_stamps()
+{
+    std::unique_ptr<games::rb::World> w(new games::rb::World);
+    w->build(games::rb::FIRST_LAND, 0);
+    static uint8_t blob[8192], out[8192];
+    const uint32_t tag = 0x31544252, other = 0x1234567;
+    int n = 0;
+    memcpy(blob, &tag, 4), n = 4;
+    n += board_run(blob + n, games::rb::FIRST_LAND, 1, 12, w->challenge(12), 0);  // (a ridge crawl as it lies)
+    n += board_run(blob + n, games::rb::FIRST_LAND, 2, 3, w->challenge(3), 40);   // (a trail laid out 40 m to the west of this run)
+    n += board_run(blob + n, other, 3, 3, w->challenge(3), 40);                   // (another land's)
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    static const char *const names[4] = {"A", "B", "C", "D"};
+    games::ridgeback_board_set(*g, blob, n, 0, names);
+    uint32_t seq = 0;
+    const int m = games::ridgeback_board_get(*g, out, sizeof(out), &seq);
+    int kept = 0, stamped = 0, dropped = 1, waits = 0;
+    for (int at = 4; at + 21 <= m;) {
+        uint32_t land = 0;
+        memcpy(&land, out + at, 4);
+        const int trail = out[at + 8], ghost_n = out[at + 10];
+        if (land == games::rb::FIRST_LAND && (trail & 15) == 12) {
+            ++kept, stamped += trail >> 4 ? 1 : 0;
+        }
+        dropped -= land == games::rb::FIRST_LAND && (trail & 15) == 3 ? 1 : 0;
+        waits += land == other && trail == 3 ? 1 : 0;
+        at += 21 + 2 * ghost_n;
+    }
+    printf("    board of %d bytes given, %d kept: the crawl's run %s, the moved trail's %s, another land's %s\n", n, m, stamped ? "stamped" : kept ? "kept" : "gone",
+           dropped ? "gone" : "kept", waits ? "kept" : "gone");
+    check(m > 4 && kept == 1 && stamped == 1 && dropped == 1 && waits == 1, "the trail board: an old run raced only on a trail it was run on");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -382,6 +453,7 @@ int main()
     records();
     summit_names();
     trails_by_name();
+    board_stamps();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -267,6 +267,7 @@ public:
     uint32_t set_board(const uint8_t *board, int len, int driver, const char *const *names)
     {
         board_read(board, len);
+        board_land();  // (this land's runs checked against its trails)
         driver_ = std::clamp(driver, 0, BOARD_DRIVERS - 1);
         for (int d = 0; d < BOARD_DRIVERS && names; ++d) {
             snprintf(driver_names_[d], sizeof(driver_names_[d]), "%s", names[d] ? names[d] : "");
@@ -481,6 +482,7 @@ private:
         uint32_t seed = 0, used = 0;  // the land; when it was last run (the least used goes, for a new one)
         uint8_t trail = 0, leader = 0xFF, ghost_n = 0;
         uint8_t shift = 0;  // the ghost's samples are 1 << shift seconds apart (kept in the leader byte's high bits)
+        uint8_t stamp = 0;  // its trail's shape when run (trail_stamp; 0: from before stamps), in the trail byte's high bits
         uint16_t best[BOARD_DRIVERS] = {};  // tenths of a second (0: none yet)
         int8_t start[2] = {};               // where the leader's run began, off the trailhead (0.5 m)
         int8_t ghost[GHOST_MAX][2] = {};    // and each second's way from the last (0.5 m)
@@ -497,6 +499,9 @@ private:
     int ghost_shift_ = 0;
     V3 ghost_pts_[GHOST_MAX + 1];  // its run as points (the trailhead's ground under them)
     int board_find(uint32_t seed, int trail) const;
+    uint8_t trail_stamp(int t) const;              // a trail's shape, 1..15 (its flags to the metre)
+    bool ghost_fits(const BoardEntry &b) const;    // its ghost runs this land's trail as it lies, by every flag
+    void board_land();                             // this land's runs checked against its trails: the stale dropped
     void run_begin();
     void run_sample(float dt);
     void run_end();

@@ -1227,6 +1227,7 @@ void Ridgeback::index_lines()
             ++line;
         }
     }
+    board_land();  // (and the trail board's runs on this land checked against its trails)
 }
 
 int Ridgeback::trail_by_name(int name) const

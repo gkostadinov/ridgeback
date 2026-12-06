@@ -17,11 +17,82 @@ void say_time(char *out, int n, int tenths)
 int Ridgeback::board_find(uint32_t seed, int trail) const
 {
     for (int e = 0; e < BOARD_ENTRIES; ++e) {
-        if (board_[e].used && board_[e].seed == seed && board_[e].trail == trail) {
+        if (board_[e].used && board_[e].seed == seed && board_[e].trail == trail && (seed != world_.seed() || board_[e].stamp == trail_stamp(trail))) {
             return e;
         }
     }
     return -1;
+}
+
+// A trail's shape as a stamp (1..15): its flags to the metre. A run is kept with its trail's stamp, so one kept before
+// the trail was laid out anew (by another build's rules) is known not to be of it.
+uint8_t Ridgeback::trail_stamp(int t) const
+{
+    const Challenge &c = world_.challenge(std::clamp(t, 0, std::max(0, world_.challenge_count() - 1)));
+    uint32_t h = 2166136261u ^ uint32_t(c.n) ^ uint32_t(c.level) << 8;
+    for (int f = 0; f < c.n; ++f) {
+        h = (h ^ uint32_t(lroundf(c.flag[f].x))) * 16777619u;
+        h = (h ^ uint32_t(lroundf(c.flag[f].z))) * 16777619u;
+    }
+    return uint8_t(1 + h % 15);
+}
+
+// Whether a kept run is of this land's trail as it lies: its ghost comes by every flag in turn, near enough to have
+// counted, the samples' spacing allowed for (the truck turns between them; the run ends between two, after its last
+// sample; a run from before the ghost's spacing grew stops at its last sample, short of the flags after).
+bool Ridgeback::ghost_fits(const BoardEntry &b) const
+{
+    if (b.trail >= world_.challenge_count() || b.ghost_n < 2) {
+        return false;
+    }
+    const Challenge &c = world_.challenge(b.trail);
+    const float T = float(1 << b.shift), slack = 3 + 0.75f * T * T;  // (runs driven on every trail needed 2.5 m at most)
+    auto ring = [&](int k) {  // (as challenges() has it)
+        const bool last = k + 1 >= c.n;
+        return (c.level >= 4 ? (last ? 4.5f : 3.f) : last ? 7.5f : 5.5f) + slack;
+    };
+    auto off = [](V3 f, V3 a, V3 q) {  // a flag's distance off a sample's leg
+        const float dx = q.x - a.x, dz = q.z - a.z, u = clampf(((f.x - a.x) * dx + (f.z - a.z) * dz) / (dx * dx + dz * dz + 1e-6f), 0, 1);
+        return sqrtf(sq(a.x + dx * u - f.x) + sq(a.z + dz * u - f.z));
+    };
+    V3 p{c.flag[0].x + float(b.start[0]) * 0.5f, 0, c.flag[0].z + float(b.start[1]) * 0.5f};
+    int k = 1;  // the next flag to come by
+    for (int i = 0; i < b.ghost_n && k < c.n; ++i) {
+        const V3 q = p + V3{float(b.ghost[i][0]) * 0.5f, 0, float(b.ghost[i][1]) * 0.5f};
+        while (k < c.n && off(c.flag[k], p, q) <= ring(k)) {
+            ++k;
+        }
+        p = q;
+    }
+    if (k + 1 == c.n) {  // (the last flag: reached after the last sample)
+        return flat_dist(c.flag[k], p) <= ring(k) + 17 * T;
+    }
+    if (k < c.n && b.ghost_n >= GHOST_MAX && b.shift == 0 && k > 1) {  // (a run cut short: on its way to the next flag)
+        return flat_dist(c.flag[k], p) <= flat_dist(c.flag[k], c.flag[k - 1]) + ring(k);
+    }
+    return k >= c.n;
+}
+
+// This land's runs on the board checked against its trails (the land made, the board given): a run kept before its
+// trail was laid out anew (an older build's, or stamped for another shape of the trail) goes, its times with it, unless
+// its ghost still runs the trail as it lies: then it is stamped as the trail's. So no time is ever shown or raced on a
+// trail it wasn't run on.
+void Ridgeback::board_land()
+{
+    if (!world_.built()) {
+        return;
+    }
+    for (BoardEntry &b : board_) {
+        if (!b.used || b.seed != world_.seed() || (b.trail < world_.challenge_count() && b.stamp == trail_stamp(b.trail))) {
+            continue;
+        }
+        if (ghost_fits(b)) {
+            b.stamp = trail_stamp(b.trail);
+        } else {
+            b = BoardEntry{};
+        }
+        ++board_seq_;  // (changed: the app keeps it so)
+    }
 }
 
 // A run begins at a trail's sign: the clock from nought, its way kept a sample a second; the board's times for this
@@ -109,7 +180,7 @@ void Ridgeback::run_end()
             }
         }
         board_[e] = BoardEntry{};
-        board_[e].seed = world_.seed(), board_[e].trail = uint8_t(ch_);
+        board_[e].seed = world_.seed(), board_[e].trail = uint8_t(ch_), board_[e].stamp = trail_stamp(ch_);
     }
     BoardEntry &b = board_[e];
     b.used = ++board_seq_;
@@ -154,7 +225,9 @@ bool Ridgeback::ghost_at(V3 *p, float *yaw) const
     return int(u) <= n;  // (their run over: no ghost)
 }
 
-// The board as the app keeps it: "RBT1", then each entry in use (its land, trail, leader, times, the ghost's run).
+// The board as the app keeps it: "RBT1", then each entry in use (its land, trail and stamp, leader, times, the ghost's
+// run). An older build finds no trail of its own in a stamped entry (its trail byte past 15): its trails were laid out
+// by other rules.
 int Ridgeback::board_write(uint8_t *out, int cap) const
 {
     Writer w{out, cap};
@@ -165,7 +238,7 @@ int Ridgeback::board_write(uint8_t *out, int cap) const
         }
         w.put(b.seed);
         w.put(b.used);
-        w.put(b.trail);
+        w.put(uint8_t(b.trail | b.stamp << 4));
         w.put(uint8_t(b.leader < BOARD_DRIVERS ? b.leader | b.shift << 4 : 0xFF));  // (the ghost's spacing in the high bits)
         w.put(b.ghost_n);
         for (uint16_t t : b.best) {
@@ -190,6 +263,7 @@ void Ridgeback::board_read(const uint8_t *d, int len)
     for (int e = 0; e < BOARD_ENTRIES && r.size - r.n >= 19; ++e) {
         BoardEntry &b = board_[e];
         b.seed = r.get<uint32_t>(), b.used = r.get<uint32_t>(), b.trail = r.get<uint8_t>(), b.leader = r.get<uint8_t>();
+        b.stamp = uint8_t(b.trail >> 4), b.trail &= 0x0F;
         if (b.leader != 0xFF) {
             b.shift = uint8_t(std::min(b.leader >> 4, 5)), b.leader &= 0x0F;
         }
