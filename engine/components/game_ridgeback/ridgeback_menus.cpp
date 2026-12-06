@@ -905,8 +905,10 @@ void Ridgeback::open_menu(MenuKind k)
     default:
         break;
     }
-    if (confirm_menu_ == k && confirm_row_ >= 0 && confirm_row_ < MENU_ROWS && wall_ - confirm_at_ < 5) {  // a dear purchase (or an expedition's end) waiting: the row says so
-        snprintf(menu_.note[confirm_row_], sizeof(menu_.note[0]), "%s", k == M_CONFIRM ? "Tap again: it ends" : "Tap again: buy");
+    // a dear purchase (or an expedition's end) waiting: the row says so (an end's note short, its long row words kept whole;
+    // the toast says what the tap does)
+    if (confirm_menu_ == k && confirm_row_ >= 0 && confirm_row_ < MENU_ROWS && wall_ - confirm_at_ < 5) {
+        snprintf(menu_.note[confirm_row_], sizeof(menu_.note[0]), "%s", k == M_CONFIRM ? "Tap again" : "Tap again: buy");
     }
 }
 

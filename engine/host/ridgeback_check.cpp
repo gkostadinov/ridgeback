@@ -303,7 +303,7 @@ void ending()
     g->debug(7, 8);  // the new expedition card (M_CONFIRM)
     const uint32_t ev = tap(over);
     const games::Menu *m = g->menu();
-    const bool asked = m && m->open && !strcmp(m->note[1], "Tap again: it ends") && (ev & games::EV_SAVE) && land() == first && !games::ridgeback_ended(*g);
+    const bool asked = m && m->open && !strcmp(m->note[1], "Tap again") && (ev & games::EV_SAVE) && land() == first && !games::ridgeback_ended(*g);
     for (int i = 0; i < 6 * 30; ++i) {  // (6 s, the card up: the tap waited for goes)
         tap(none);
     }
