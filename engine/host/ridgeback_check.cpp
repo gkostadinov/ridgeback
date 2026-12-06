@@ -249,6 +249,20 @@ void trucks()
     g->debug(7, 3);  // the garage (M_GARAGE): its tyres' row, fitted (the pips) and next
     const bool fitted = m->open && (m->pips[1] & 15) == 2 && (m->pips[0] & 15) == 0;
     check(compared && told && fitted, "a new truck: how it compares, and its own part at the second tier (the Burro's tyres)");
+    // whichever of the five is driven, a row tells three differences at most (a fourth runs past its line on the panel)
+    int most = 0;
+    for (int t = 0; t < 5; ++t) {
+        g->debug(20, t);  // (driven: that truck)
+        g->debug(7, 14);
+        for (int r = 0; r < 5; ++r) {
+            int said = strncmp(m->sub[r], "vs ", 3) ? 0 : 1;
+            for (const char *c = m->sub[r]; said && *c; ++c) {
+                said += *c == ',';
+            }
+            most = std::max(most, said);
+        }
+    }
+    check(most > 0 && most <= 3, "each truck's row tells three differences at most, whichever is driven");
 }
 
 // Driving, each set up by the debug ops (20: the truck and its tiers, 21: set down on a steady grade, 22: where it is,

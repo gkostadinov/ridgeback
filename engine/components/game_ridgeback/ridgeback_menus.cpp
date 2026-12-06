@@ -837,9 +837,10 @@ void Ridgeback::open_menu(MenuKind k)
                 deco(t, ICON_TRUCK, "Keeps its parts; new ones get the first tier");
                 continue;
             }
-            // any other: how it compares to the one driven, its biggest differences first, as many as fit (each a
-            // log of the ratio, weighed by how much it tells: its speed, pull, grip, weight, crates, how high its
-            // weight sits, how hard knocks hit it, its winch, its low gears, its float in sand, its turn)
+            // any other: how it compares to the one driven, its three biggest differences that fit (a fourth can run
+            // past the row's line in the app's font; each a log of the ratio, weighed by how much it tells: its speed,
+            // pull, grip, weight, crates, how high its weight sits, how hard knocks hit it, its winch, its low gears,
+            // its float in sand, its turn)
             static const char *const MORE[11] = {"quicker", "more pull", "more grip", "heavier", "", "steadier", "tougher", "stronger winch", "lower gears", "floats on sand", "turns tighter"};
             static const char *const LESS[11] = {"slower", "less pull", "less grip", "lighter", "", "tips sooner", "less tough", "weaker winch", "taller gears", "sinks in sand", "turns wider"};
             const TruckInfo &A = TRUCKS[t], &D = TRUCKS[vehicle_];
@@ -850,7 +851,7 @@ void Ridgeback::open_menu(MenuKind k)
                                 };
             char cmp[48];
             int len = snprintf(cmp, sizeof(cmp), "vs %s:", D.name), told = 0, used = 0;
-            for (;;) {
+            while (told < 3) {
                 int k = -1;
                 for (int i = 0; i < 11; ++i) {
                     if (!(used >> i & 1) && fabsf(d[i]) >= 0.06f && (k < 0 || fabsf(d[i]) > fabsf(d[k]))) {
