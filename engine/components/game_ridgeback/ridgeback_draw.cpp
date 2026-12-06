@@ -2608,9 +2608,14 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             }
             break;
         }
-        case K_SITE:
-            draw_site(fb, fading(reach + (w.site(it.a).kind == GIANT ? 10 : 6) - it.depth), w, v, it.a);
+        case K_SITE: {
+            // (a lookout, an arch, falls or a giant tree shows past the reach too, hazy, until the near one stands
+            // over it whole: not faded, or it would thin out as the hazy one goes)
+            const int kind = w.site(it.a).kind;
+            const bool far_too = kind == TOWER || kind == GIANT || kind == ARCH || kind == FALLS;
+            draw_site(fb, far_too ? cam : fading(reach + 6 - it.depth), w, v, it.a);
             break;
+        }
         case K_GATE:
             draw_gate(fb, fading(reach + 5 - it.depth), w, v, it.a);
             break;
