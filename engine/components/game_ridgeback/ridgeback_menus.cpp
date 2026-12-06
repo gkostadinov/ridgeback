@@ -1155,13 +1155,13 @@ void Ridgeback::open_menu(MenuKind k)
             snprintf(sub, sizeof(sub), "%c%s weather; your own from here on", toupper(fam->name[0]), fam->name + 1);
         }
         deco(0, fam ? ICON_WATER : ICON_PEAK, fam ? sub : "Rougher; the family's next, their times shared");
-        row(1, true, "", "Start over from scratch");
-        deco(1, ICON_CLOSE, "The trucks and Marks go too");
-        row(2, true, "", "A land of your own");
+        row(1, true, "", "A land of your own");
         if (own) {
             snprintf(sub, sizeof(sub), "Same trucks, %s weather; no one else's", own->name);
         }
-        deco(2, ICON_PIN, own ? sub : "Same trucks, rougher; no one else drives it");
+        deco(1, ICON_PIN, own ? sub : "Same trucks, rougher; no one else drives it");
+        row(2, true, "", "Start over from scratch");
+        deco(2, ICON_CLOSE, "The trucks and Marks go too");
         snprintf(menu_.close, sizeof(menu_.close), "Not now");  // (short: the band's button holds ~10 letters)
         break;
     }
@@ -1603,10 +1603,10 @@ void Ridgeback::choose(int c)
             return;
         }
         confirm_menu_ = -1;
-        if (c == 0 || c == 2) {  // (the family's next land; a land of your own)
+        if (c == 0 || c == 1) {  // (the family's next land; a land of your own)
             ended_ = true;
-            new_land(c == 2);
-        } else if (c == 1) {
+            new_land(c == 1);
+        } else if (c == 2) {  // (all from scratch)
             ended_ = true;
             new_expedition(FIRST_LAND ^ (uint32_t(jobs_done_ + 1) * 2654435761u) ^ uint32_t(lifetime_), 0, true);
             toast("A new expedition: a new land awaits");

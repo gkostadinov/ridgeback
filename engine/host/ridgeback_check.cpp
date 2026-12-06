@@ -752,7 +752,7 @@ void newer_save()
           "one that isn't a save, or is cut short: refused the same");
 }
 
-// The new expedition card's rows (the family's next land, start over, a land of your own) end an expedition only on
+// The new expedition card's rows (the family's next land, a land of your own, start over) end an expedition only on
 // a second tap within 5 s: the first says so and has it saved as it stands (the app sets that save aside as the last
 // expedition when ridgeback_ended() says, once); a tap after 5 s, or after the card was closed, is a first tap again.
 void ending()
@@ -773,7 +773,7 @@ void ending()
     };
     const uint32_t first = land();
     Input over, closed, none;
-    over.choice = 1, closed.choice = -2;  // start over from scratch; the card's way out
+    over.choice = 2, closed.choice = -2;  // start over from scratch; the card's way out
     auto tap = [&](const Input & in) {
         g->step(DT, in);
         return g->take_events();
@@ -781,11 +781,11 @@ void ending()
     g->debug(7, 8);  // the new expedition card (M_CONFIRM)
     const uint32_t ev = tap(over);
     const games::Menu *m = g->menu();
-    const bool asked = m && m->open && !strcmp(m->note[1], "Tap again") && (ev & games::EV_SAVE) && land() == first && !games::ridgeback_ended(*g);
+    const bool asked = m && m->open && !strcmp(m->note[2], "Tap again") && (ev & games::EV_SAVE) && land() == first && !games::ridgeback_ended(*g);
     for (int i = 0; i < 6 * 30; ++i) {  // (6 s, the card up: the tap waited for goes)
         tap(none);
     }
-    const bool lapsed = !m->note[1][0];
+    const bool lapsed = !m->note[2][0];
     tap(over);
     tap(closed);
     g->debug(7, 8);
@@ -803,7 +803,7 @@ void ending()
         const uint32_t twice = tap(pick);
         return waits && land() != was && (twice & games::EV_SAVE) && games::ridgeback_ended(*g) && !games::ridgeback_ended(*g);
     };
-    const bool next = ends(0), own = ends(2);
+    const bool next = ends(0), own = ends(1);
     printf("    asked %d, lapsed %d, kept %d, ended %d; the family's next land %d, a land of your own %d\n", asked, lapsed, kept, ended, next, own);
     check(asked && lapsed && kept && ended && next && own, "every row that ends the expedition does so only on a second tap within 5 s");
 }
@@ -1279,7 +1279,7 @@ void family_lands()
         }
         g->debug(7, 8);  // the new expedition card (M_CONFIRM)
         Input pick;
-        pick.choice = k == 2 ? 2 : 0;  // a new land, same trucks; a land of your own
+        pick.choice = k == 2 ? 1 : 0;  // a new land, same trucks; a land of your own
         g->step(DT, pick);
         g->step(DT, pick);  // (tapped again: it ends this expedition)
         for (int i = 0; i < 10; ++i) {
@@ -1654,7 +1654,7 @@ void words()
         Input drop;
         drop.choice = 4;  // (abandoned)
         step(drop);
-        for (int row = 1; row <= 2; ++row) {  // (start over, a land of your own: waiting for the second tap, then closed)
+        for (int row = 1; row <= 2; ++row) {  // (a land of your own, start over: waiting for the second tap, then closed)
             Input once;
             once.choice = row;
             g->debug(7, 8);
@@ -3053,14 +3053,14 @@ void land_weather_and_places()
     gr->load(blob, n);
     gr->debug(7, 8);  // the new expedition card (M_CONFIRM)
     const bool rougher =
-        !strcmp(gr->menu()->sub[0], "Rougher; the family's next, their times shared") && !strcmp(gr->menu()->sub[2], "Same trucks, rougher; no one else drives it");
+        !strcmp(gr->menu()->sub[0], "Rougher; the family's next, their times shared") && !strcmp(gr->menu()->sub[1], "Same trucks, rougher; no one else drives it");
     blob[SAVE_GEN + 2] = 3;  // (three: the next is the fourth new land)
     auto card = [&](const Temper * named[3]) {
         auto gw = games::make_ridgeback();
         gw->reset(2, false);
         gw->load(blob, n);
         gw->debug(7, 8);
-        named[0] = named[2] = nullptr;
+        named[0] = named[1] = nullptr;
         for (const Temper *t : kinds) {
             if (!t) {
                 continue;
@@ -3069,15 +3069,15 @@ void land_weather_and_places()
             snprintf(line[0], sizeof(line[0]), "%c%s weather; the family's, times shared", toupper(t->name[0]), t->name + 1);
             snprintf(line[1], sizeof(line[1]), "Same trucks, %s weather; no one else's", t->name);
             named[0] = !strcmp(gw->menu()->sub[0], line[0]) ? t : named[0];
-            named[2] = !strcmp(gw->menu()->sub[2], line[1]) ? t : named[2];
+            named[1] = !strcmp(gw->menu()->sub[1], line[1]) ? t : named[1];
         }
     };
     const Temper *named[3] = {};
     float dist = 1000;
-    for (card(named); named[0] == named[2] && dist < 1400; card(named)) {
+    for (card(named); named[0] == named[1] && dist < 1400; card(named)) {
         poke<float>(blob, AT_DISTANCE, dist += 37);
     }
-    bool reached = named[0] && named[2] && named[0] != named[2], mixed_all = true;
+    bool reached = named[0] && named[1] && named[0] != named[1], mixed_all = true;
     int reach_n[3] = {};
     uint32_t land[3] = {};
     Hud h[3];
@@ -3087,7 +3087,7 @@ void land_weather_and_places()
         gw->load(blob, n);
         gw->debug(7, 8);
         Input pick;
-        pick.choice = row;  // a new land, same trucks; start over; a land of your own
+        pick.choice = row;  // a new land, same trucks; a land of your own; start over
         gw->step(DT, pick);
         gw->step(DT, pick);  // (tapped again: it ends this expedition)
         gw->hud(&h[row]);
@@ -3096,14 +3096,14 @@ void land_weather_and_places()
         int at = 0;
         const uint8_t *made = save_record(reach[row], reach_n[row], games::rb::TAG_LAND, &at);
         mixed_all = mixed_all && made && made[0] == 1 && land[row] != FIRST_LAND;
-        if (row != 1) {
+        if (row != 2) {
             reached = reached && reach[row][SAVE_GEN + 2] == 4 && land_temper(land[row], 4) == named[row] && strstr(h[row].toast, named[row]->name);
         }
     }
-    reached = reached && reach[1][SAVE_GEN + 2] == 0 && land[0] != land[2];
+    reached = reached && reach[2][SAVE_GEN + 2] == 0 && land[0] != land[1];
     printf("    4 weathers over 400 later lands (%d to %d of them each), none before the fourth new land; the card, at %.0f m: \"%s\" and \"%s\", then\n"
            "    \"%s\" and \"%s\"\n",
-           least, most, double(dist), named[0] ? named[0]->name : "", named[2] ? named[2]->name : "", h[0].toast, h[2].toast);
+           least, most, double(dist), named[0] ? named[0]->name : "", named[1] ? named[1]->name : "", h[0].toast, h[1].toast);
     check(early == 0 && odd == 0 && kinds[3] && least >= 60 && most <= 160 && shaped && rougher && reached,
           "a later land's weather: from the fourth new land, by its seed, named on the new-land card for each row's land and on arrival");
     // that land's places mixed (the family's next, one of your own, Start over), kept so through a save, and a save from
@@ -3118,11 +3118,11 @@ void land_weather_and_places()
     bool mixed_again = kept && made2 && made2[0] == 1;
     // (a save from before the record: one of your own land's. The family's are made one way only: one of theirs
     // without it went through an older build, and comes back as it was, older_build()'s)
-    const uint8_t *own_made = save_record(reach[2], reach_n[2], games::rb::TAG_LAND, &at);
-    memmove(reach[2] + at, reach[2] + at + 4, size_t(reach_n[2] - at - 4));  // (the record taken out: a save from before it)
+    const uint8_t *own_made = save_record(reach[1], reach_n[1], games::rb::TAG_LAND, &at);
+    memmove(reach[1] + at, reach[1] + at + 4, size_t(reach_n[1] - at - 4));  // (the record taken out: a save from before it)
     auto g3 = games::make_ridgeback();
     g3->reset(2, false);
-    const bool older = own_made && g3->load(reach[2], reach_n[2] - 4);
+    const bool older = own_made && g3->load(reach[1], reach_n[1] - 4);
     const int n3 = g3->save(again, sizeof(again));
     const uint8_t *made3 = save_record(again, n3, games::rb::TAG_LAND, &at);
     const bool as_then = older && made3 && made3[0] == 0;
@@ -3612,7 +3612,7 @@ void counted_one()
     s.g->debug(7, 8);
     const games::Menu &end = *s.g->menu();
     const bool offers = strstr(log.sub[5], "next land") && strstr(log.sub[5], "yours") && strstr(log.sub[5], "start over") && strstr(end.row[0], "new land") &&
-                        strstr(end.row[1], "Start over") && strstr(end.row[2], "of your own");
+                        strstr(end.row[1], "of your own") && strstr(end.row[2], "Start over");
     Input shut;
     shut.choice = -2;
     s.step(shut);
@@ -4191,7 +4191,7 @@ void trunk_stays_behind()
         Input tap;
         if (way < 2) {
             g->debug(7, M_CONFIRM);
-            tap.choice = way == 0 ? 0 : 2;
+            tap.choice = way == 0 ? 0 : 1;
         } else {
             g->debug(60, 0);  // (the land crossed at Frost Pass's top: its card)
             for (int t = 0; t < 600 && !(g->menu()->open && !strcmp(g->menu()->title, "Expedition complete")); ++t) {
