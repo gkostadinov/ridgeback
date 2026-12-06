@@ -122,7 +122,8 @@ const char *const HAPTIC_NAMES[3] = {"Off", "Light", "Full"};
 const char *const BRIGHT_NAMES[5] = {"Auto", "25%", "50%", "75%", "100%"};
 constexpr int BRIGHT_LEVELS[5] = {0, 25, 50, 75, 100};  // (the panel's brightness, per cent; 0: auto)
 constexpr int PILL_W = 84, PILL_H = 28;
-constexpr int VIBE_X = TC_X + 24, VIBE_W = 150;  // the second page's Vibe Mode button (in the volume's place)
+constexpr int VIBE_X = TC_X + 24, VIBE_W = RB_VIBE_W;  // the second page's Vibe Mode button (in the volume's place)
+static_assert(VOL_H == RB_VIBE_H, "the Vibe Mode button's height (rb_settings_note.h: the host check measures its words)");
 // The battery (its gauge's charge): low, the title and the pause card say so; nearly empty while playing, the game is
 // saved and paused (once, until it is charged) before the board gives out.
 constexpr int BAT_LOW = 15, BAT_EMPTY = 5;
@@ -1010,14 +1011,17 @@ const char *ribbon_line()
         return S.write_err[RB_WRITE_PHOTO] == ESP_ERR_NVS_NOT_ENOUGH_SPACE ? "Couldn't keep the photo: the board's storage is full."
                : "Couldn't keep the photo: the board's storage gave an error.";
     }
-    if (testing.load(std::memory_order_relaxed)) {  // (test mode: every line but those)
-        return TEST_LINE;
-    }
-    if (S.state[d] >= RB_SAVE_NEWER) {
+    // (a save this build can't read: every line; in test mode every other one (the odd ones: the hot note and a photo
+    // take the even), the test's line between: it says why the copy aside Start a new one asks for isn't kept then)
+    const bool test = testing.load(std::memory_order_relaxed) != 0;
+    if (S.state[d] >= RB_SAVE_NEWER && (!test || S.ribbon % 2 == 1)) {
         return unread_line(d);
     }
     if (S.board_locked && S.ribbon % 3 == 1) {  // (another build's trail board: every third line)
         return "The trail board is another Ridgeback's: kept as it is, so the times set here aren't kept on it.";
+    }
+    if (test) {  // (test mode: every line the notes above leave)
+        return TEST_LINE;
     }
     if (S.store_len[d] <= 0) {
         return TAGLINE;
@@ -1298,10 +1302,13 @@ void draw_settings(rb_overlay_t *o)
         draw_volume(o, VOL_TITLE_Y, true);
         return;
     }
-    const bool armed = S.vibe_at && esp_timer_get_time() - S.vibe_at < CONFIRM_US;  // (a second tap leaves for it)
-    raised(o, VIBE_X, VOL_TITLE_Y, VIBE_W, VOL_H + 4, VOL_H / 2, armed ? RUST : PAPER_L, armed ? RUST_D : PAPER_E, 255, false);
-    rb_text(o, RB_TEXT_16, VIBE_X, VOL_TITLE_Y + (VOL_H - rb_text_height(RB_TEXT_16)) / 2, VIBE_W, RB_ALIGN_CENTER, armed ? CREAM : INK, 255, 0, 1,
-            armed ? "Tap again" : "Vibe Mode");
+    // (a second tap leaves for it; in test mode it waits, dimmed, till the test ends: the board is kept as it is)
+    static const char *const vibe_words[3] = RB_VIBE_WORDS;
+    const bool test = testing.load(std::memory_order_relaxed) != 0;
+    const bool armed = !test && S.vibe_at && esp_timer_get_time() - S.vibe_at < CONFIRM_US;
+    raised(o, VIBE_X, VOL_TITLE_Y, VIBE_W, VOL_H + 4, VOL_H / 2, armed ? RUST : PAPER_L, armed ? RUST_D : PAPER_E, test ? 120 : 255, false);
+    rb_text(o, RB_TEXT_16, VIBE_X, VOL_TITLE_Y + (VOL_H - rb_text_height(RB_TEXT_16)) / 2, VIBE_W, RB_ALIGN_CENTER, armed ? CREAM : INK,
+            test ? 140 : 255, 0, 1, vibe_words[test ? 2 : armed ? 1 : 0]);
     char version[48];
     snprintf(version, sizeof(version), "Ridgeback %s", esp_app_get_description()->version);
     const int rx = VIBE_X + VIBE_W + 12, rw = TC_X + TC_W - 24 - rx;
@@ -2200,6 +2207,10 @@ void settings_tap(int tx, int ty)
         *v[row] = !*v[row];
         S.prefs.controls[S.prefs.driver] = controls_now();  // (the driving one's own)
     } else if (in_box(tx, ty, VIBE_X - 6, VOL_TITLE_Y - 6, VIBE_W + 12, VOL_H + 12)) {
+        if (testing.load(std::memory_order_relaxed)) {  // (test mode: it waits till the test ends, dimmed; a tap does nothing)
+            S.vibe_at = 0;
+            return;
+        }
         const int64_t now = esp_timer_get_time();
         const bool armed = S.vibe_at && now - S.vibe_at < CONFIRM_US;
         if (armed && now - S.vibe_at < CARD_GUARD) {

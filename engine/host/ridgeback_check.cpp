@@ -4513,6 +4513,25 @@ void settings_note()
 #endif
 }
 
+// The settings card's Vibe Mode button: its words (as it is, tapped once, and dimmed in test mode) in one line of the
+// app's 16 px between its rounded ends.
+void vibe_button()
+{
+#if defined(APP_FONT) && defined(RB_VIBE_WORDS)
+    static const char *const words[] = RB_VIBE_WORDS;  // (the app's)
+    constexpr int N = int(sizeof(words) / sizeof(words[0])), INSIDE = RB_VIBE_W - RB_VIBE_H;
+    int in = 0, widest = 0;
+    for (const char *w : words) {
+        in += fits(1, INSIDE, 1, w);
+        widest = std::max(widest, text_width(1, w, w + strlen(w)));
+    }
+    printf("    the Vibe Mode button's words: %d of %d within its %d pixels between the rounded ends (the widest %d)\n", in, N, INSIDE, widest);
+    check(N == 3 && in == N, "the Vibe Mode button's words, the test mode's too, fit between its rounded ends");
+#else
+    printf("    (the app's font or the Vibe Mode button's words are not beside the engine: not measured)\n");
+#endif
+}
+
 // Places that look as their names say: The Snowcat, The Lost Bus and The Hay Wain each their own (all three were the
 // same teal pickup), Old Windpump a windpump (a fire lookout), Ivy Bridge its own bridge (the desert's red arch), a
 // lookout still a lookout; every look some name's. In the first land and 24 more (half of mixed places) each place's
@@ -5706,6 +5725,7 @@ int main()
     land_card_back();
     outlines_go_first();
     settings_note();
+    vibe_button();
     falls_trail_ends();
     wreck_hauled_card();
     animals_as_drawn();
