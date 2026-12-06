@@ -219,6 +219,8 @@ void stick_task(void *)
 {
     mosaico_module_mgr_init(nullptr);  // (idempotent)
     mosaico_joystick_handle_t stick = nullptr;
+    // (one whose letting go failed: its memory and its slot's claim still held, let go again before another is opened)
+    mosaico_joystick_handle_t stale = nullptr;
     int reads = 0, misses = 0;
     bool told = false;  // (the clash: said once)
     const auto show = [](const rb_stick_t &s) {
@@ -229,6 +231,9 @@ void stick_task(void *)
     for (;;) {
         rb_stick_t now = {};
         if (!stick) {
+            if (stale && mosaico_joystick_del(stale) == ESP_OK) {
+                stale = nullptr;
+            }
             now.clash = stick_clash();
             if (now.clash && !told) {
                 ESP_LOGW(TAG, "Joystick module (left) left alone: the Interaction module (right) needs its ADC; swap them round to use both");
@@ -236,8 +241,10 @@ void stick_task(void *)
             told = now.clash;
             mosaico_joystick_config_t cfg = MOSAICO_JOYSTICK_DEFAULT_CONFIG();
             cfg.discovery_timeout_ms = 300;
-            if (now.clash || mosaico_joystick_new(&cfg, &stick) != ESP_OK) {
-                stick = nullptr;
+            if (stale || now.clash || mosaico_joystick_new(&cfg, &stick) != ESP_OK) {
+                if (stick) {  // (an open that failed and couldn't undo itself hands its handle back)
+                    stale = stick, stick = nullptr;
+                }
                 show(now);
                 vTaskDelay(pdMS_TO_TICKS(5000));  // a short look now and then
                 continue;
@@ -253,7 +260,7 @@ void stick_task(void *)
         }
         if (err != ESP_OK || (++reads % 100 == 0 && stick_clash())) {
             // removed (ESP_ERR_NOT_FOUND), unread for a second, or the Interaction module fitted beside it: let go
-            mosaico_joystick_del(stick);
+            stale = mosaico_joystick_del(stick) == ESP_OK ? nullptr : stick;
             stick = nullptr;
             ESP_LOGI(TAG, "Joystick module %s", err == ESP_ERR_NOT_FOUND ? "removed" : err != ESP_OK ? "unread for a second: looked for again" : "let go");
         } else {
