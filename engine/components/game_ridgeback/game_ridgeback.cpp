@@ -1713,6 +1713,7 @@ void Ridgeback::new_expedition(uint32_t land, float rough, bool mixed)
     auto_low_ = auto_air_ = false;
     weather_ = weather_goal_ = Weather{};
     weather_wait_ = 90;
+    desert_shower_ = false, dry_t_ = 1e6f;  // (no rain on the mesas of late: the last driver's shower brings out no tortoise)
     world_.wet = world_.drift = world_.fresh = 0, ground_told_ = 0;
     {
         // (the first a little sooner: within half a day to a day, at a time of its own each time the game starts)

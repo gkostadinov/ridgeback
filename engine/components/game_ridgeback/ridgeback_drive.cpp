@@ -1697,7 +1697,9 @@ void Ridgeback::wildlife(float dt)
         if (a.flee > 0) {
             a.flee -= dt;
             want_speed = RUN[a.kind];
-            want_yaw = atan2f(away.x, away.z) + ((a.kind == JACKRABBIT || a.kind == HARE) ? 0.6f * sinf(a.phase * 0.4f) : 0);  // (the hares zigzag)
+            if (a.kind != TORTOISE) {  // (one drawn in stays as it was, not turning either)
+                want_yaw = atan2f(away.x, away.z) + ((a.kind == JACKRABBIT || a.kind == HARE) ? 0.6f * sinf(a.phase * 0.4f) : 0);  // (the hares zigzag)
+            }
         } else {
             if ((a.turn_wait -= dt) <= 0) {  // graze, then amble a few steps
                 a.turn_wait = rng_.range(2, 6);

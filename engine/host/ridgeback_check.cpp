@@ -3194,9 +3194,10 @@ void damaged_numbers()
 
 // The rarer animals: each one's call and its bolting heard on a small speaker (a fifth of each above 300 Hz; 100 m off
 // at most a quarter as loud as near by). An elk met at dawn in the pines and not at noon, a lynx on the snow by night
-// and not by day, a tortoise on the mesas in a shower and not when long dry (the truck stopped, those about sent off
-// every ten seconds so others come); each heard as the game says it (EV_CALL, Hud::call): one 40 m off its own call,
-// one close by its bolting (an elk's hooves, a lynx's quick feet, a tortoise's hiss into its shell).
+// and not by day, a tortoise on the mesas in a shower and not when long dry, nor for the next driver after the last
+// one's shower (the truck stopped, those about sent off every ten seconds so others come); each heard as the game says
+// it (EV_CALL, Hud::call): one 40 m off its own call, one close by its bolting (an elk's hooves, a lynx's quick feet, a
+// tortoise's hiss into its shell).
 void rare_animals()
 {
     using namespace games::rb;
@@ -3222,6 +3223,22 @@ void rare_animals()
     static const Meet MEETS[3] = {{PINE, 26, 0, ELK, games::CALL_ELK, games::CALL_HOOVES, 50}, {SNOW, 2, 0, LYNX, games::CALL_LYNX, games::CALL_PATTER, 50},
         {DESERT, 45, 1, TORTOISE, games::CALL_SHELL, games::CALL_HISS, 45}
     };
+    auto about = [](Scene & s, int kind, int seconds) {  // (the seconds one of this kind is about, each one counted)
+        int n = 0;
+        for (int t = 0; t < 30 * seconds; ++t) {
+            s.g->step(DT, {});
+            s.g->take_events();
+            if (t % 30 == 29) {
+                s.g->debug(65, t % 300 == 299);  // (every tenth second: sent off)
+                const Hud h = s.hud();
+                int k = -1, at = 7, used = 0;
+                while (sscanf(h.toast + at, " %d%n", &k, &used) == 1) {
+                    n += k == kind, at += used;
+                }
+            }
+        }
+        return n;
+    };
     int met[3][2] = {}, called[3] = {}, bolted[3] = {};
     bool set = true;
     for (int i = 0; i < 3; ++i) {
@@ -3235,18 +3252,7 @@ void rare_animals()
             }
             s.g->debug(3, off ? w.off_hour : w.hour);
             s.g->debug(63, off ? 0 : w.rain);
-            for (int t = 0; t < 30 * 100; ++t) {
-                s.g->step(DT, {});
-                s.g->take_events();
-                if (t % 30 == 29) {
-                    s.g->debug(65, t % 300 == 299);  // (every tenth second: sent off)
-                    const Hud h = s.hud();
-                    int k = -1, at = 7, used = 0;
-                    while (sscanf(h.toast + at, " %d%n", &k, &used) == 1) {
-                        met[i][off] += k == w.kind, at += used;
-                    }
-                }
-            }
+            met[i][off] = about(s, w.kind, 100);
             if (!off) {  // (one 40 m off: its call; one close by: it bolts)
                 s.g->debug(66, w.kind + 16 * 40);
                 for (int t = 0; t < 60; ++t) {
@@ -3261,13 +3267,30 @@ void rare_animals()
             }
         }
     }
+    int left = -1;
+    {
+        // (the next driver on the same game, as the app has it: a shower over the mesas, the title, then their save, in
+        // the mesas by day with no rain of their own: no tortoise, the last driver's shower not theirs)
+        Scene s;
+        s.blob[AT_OPENED] = 4;
+        if (s.load() && s.g->debug(64, DESERT)) {
+            s.g->debug(63, 1);
+            s.step();
+            s.g->reset(7, true);
+            s.step();
+            s.g->resume(9, s.blob, s.n);
+            s.g->debug(64, DESERT);
+            s.g->debug(3, 45);
+            left = about(s, TORTOISE, 80);
+        }
+    }
     printf("    the rarer calls on a small speaker: %s; 100 m off at most %.2f of near\n", small ? "each" : "not all", far_ratio);
     printf("    met (seconds about in 100, at its time and not): an elk at dawn %d, at noon %d; a lynx by night %d, by day %d; a tortoise in a shower %d, "
-           "dry %d; their calls heard %d, %d, %d; bolting %d, %d, %d\n",
-           met[0][0], met[0][1], met[1][0], met[1][1], met[2][0], met[2][1], called[0], called[1], called[2], bolted[0], bolted[1], bolted[2]);
-    check(small && far_ratio < 0.25 && set && met[0][0] > 0 && met[1][0] > 0 && met[2][0] > 0 && !met[0][1] && !met[1][1] && !met[2][1] && called[0] == 1 &&
-          called[1] == 1 && called[2] == 1 && bolted[0] == 1 && bolted[1] == 1 && bolted[2] == 1,
-          "the rarer animals at their times and weather (an elk at dawn, a lynx by night, a tortoise after rain), heard calling and bolting");
+           "dry %d (the next driver after a shower, in 80: %d); their calls heard %d, %d, %d; bolting %d, %d, %d\n",
+           met[0][0], met[0][1], met[1][0], met[1][1], met[2][0], met[2][1], left, called[0], called[1], called[2], bolted[0], bolted[1], bolted[2]);
+    check(small && far_ratio < 0.25 && set && met[0][0] > 0 && met[1][0] > 0 && met[2][0] > 0 && !met[0][1] && !met[1][1] && !met[2][1] && !left &&
+          called[0] == 1 && called[1] == 1 && called[2] == 1 && bolted[0] == 1 && bolted[1] == 1 && bolted[2] == 1,
+          "the rarer animals at their times and weather (an elk at dawn, a lynx by night, a tortoise after rain, not the last driver's), heard calling and bolting");
 }
 
 // The message said in the next steps (as the HUD shows each, after those before it) that begins with these words, if
