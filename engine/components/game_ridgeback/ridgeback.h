@@ -25,8 +25,7 @@ const char *region_name(int r);
 
 struct Palette {
     uint32_t zenith, haze, far_hills, near_hills, cloud;
-    V3 sun;
-    uint32_t sun_col, amb_col;
+    uint32_t sun_col, amb_col;  // (the sun's way across the sky is the whole land's: Ridgeback::set_light)
     float sun_k, amb_k, fog0, fog1;
     uint32_t ground[3], high[2], tuft, flower, trail[2], soft[2], stone[2], strata, bank[2], water, rock[2], track;
 };

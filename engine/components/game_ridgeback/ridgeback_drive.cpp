@@ -198,8 +198,9 @@ void Ridgeback::set_light(View *v) const
     const float e = sun_elevation(), night = dusk(), golden = smoothstep(0.45f, 0.08f, e) * (1 - night);
     const float storm = weather_.storm, flash = weather_.flash > 0.6f ? 1.f : weather_.flash * 0.8f;  // (a strike, a flicker after)
     const float overcast = std::min(0.95f, weather_.cloud * 0.65f + weather_.rain * 0.2f + storm * 0.3f);
-    const V3 pal_sun = norm(V3{mixf(a.sun.x, b.sun.x, B.k), 0, mixf(a.sun.z, b.sun.z, B.k)});
-    const float az = atan2f(pal_sun.x, pal_sun.z) + (tod_ - 0.5f) * 1.4f;
+    // one sun over the whole land, by the clock: up in the east at six, in the south at noon, down in the west at six
+    // (the compass's east is +x, its north +z); by night the moon goes on round from where the sun went down
+    const float az = PI / 2 + (tod_ - 0.25f) * TAU;
     const float el = std::max(0.12f, fabsf(e) * 0.95f);  // the moon lights the night from about where the sun was
     Light &l = v->light;
     l.sun = norm(V3{sinf(az) * cosf(el), sinf(el), cosf(az) * cosf(el)});
