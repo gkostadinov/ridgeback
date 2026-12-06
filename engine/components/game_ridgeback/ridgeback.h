@@ -178,6 +178,7 @@ public:
     void land(const FxBit &b, bool wet) override;
     SurfaceLook surface_look(uint8_t surface) const override;
     float grip_k = 1;  // the tyres' own grip (the garage), times the rain's
+    float sand_k = 1;  // how deep the tyres sink in the desert's sand, times (the truck's: the Jackal's float)
     // The ground as the weather leaves it (0..1, Ridgeback::weather_step): soaked by rain in the woods (dirt to mud),
     // sand drifted over the mesas by a sandstorm, fresh snow deep on the peaks. Each eases off after.
     float wet = 0, drift = 0, fresh = 0;
