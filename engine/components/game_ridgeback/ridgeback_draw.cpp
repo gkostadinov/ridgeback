@@ -1651,27 +1651,98 @@ void Scenery::draw_outer(uint16_t *fb, const Camera &cam, const World &w, const 
     const Light &l = v.light;
     constexpr float S = 2 * World::COARSE;  // a block: 2 x 2 coarse cells, 32 m
     const C3 haze = c3(l.haze);
+    // a region's landmark (its mark on the skyline from 330 m on) drawn out to 330 m whatever the far range, hazed
+    // toward the tone the skyline gives it there rather than into the haze: from 200 m in, a shape that comes off the
+    // skyline whole, not a pale smudge that the haze takes before the skyline has it (one or the other: from where
+    // the skyline was worked out, as it has it)
+    const World::Landform *mark[NREGIONS];
+    float reach2[NREGIONS];
+    int nm = 0;
+    for (int f = 0; f < w.landform_count() && nm < NREGIONS; ++f) {
+        const World::Landform &L = w.landform(f);
+        const float d = sqrtf((L.x - cam.pos.x) * (L.x - cam.pos.x) + (L.z - cam.pos.z) * (L.z - cam.pos.z));
+        // (its footprint's reach, below: a mesa's ramp, a ridge's e^-1.6q at 2.44, a peak's bell)
+        const float reach = (L.kind == 1 ? std::max(std::max(2.6f * L.len, 5.2f * L.h), std::max(L.len, L.r)) : L.kind == 0 ? 1.57f * std::max(L.len, L.r) : L.r) + S;
+        if (L.marked && d + reach > 140 && (L.x - sky_at_.x) * (L.x - sky_at_.x) + (L.z - sky_at_.z) * (L.z - sky_at_.z) < OUTER_MAX * OUTER_MAX) {
+            reach2[nm] = reach * reach, mark[nm++] = &L;
+        }
+    }
+    // (inside a mark's footprint: 0 where it raises the land a fiftieth of its height or less, 1 from a seventh, by
+    // its shape as World::landform_h raises it: a ridge by e^-1.6q, a peak by (1 - q)^2; *upper: by a third or more)
+    auto foot = [&](float x, float z, bool * upper) {
+        float m = 0;
+        *upper = false;
+        for (int k = 0; k < nm; ++k) {
+            const World::Landform &L = *mark[k];
+            const float dx = x - L.x, dz = z - L.z;
+            if (dx * dx + dz * dz > reach2[k]) {
+                continue;
+            }
+            const float u = dx * L.ca + dz * L.sa, a = dz * L.ca - dx * L.sa;
+            if (L.kind == 0) {
+                const float q = (u / L.len) * (u / L.len) + (a / L.r) * (a / L.r);
+                m = std::max(m, smoothstep(2.44f, 1.19f, q)), *upper |= q < 0.66f;
+            } else if (L.kind == 1) {  // (a mesa: its top, and the ramp up its +long end)
+                float h = smoothstep(1.f, 0.82f, sqrtf((u / L.len) * (u / L.len) + (a / L.r) * (a / L.r)));
+                const float wide = L.r * 0.5f, ramp = std::max(2.6f * L.len, 5.2f * L.h);
+                if (u > 0 && fabsf(a) < wide + 22) {
+                    h = std::max(h, smoothstep(ramp, 0.36f * ramp, u) * smoothstep(wide + 22, wide, fabsf(a)));
+                }
+                m = std::max(m, smoothstep(0.02f, 0.15f, h)), *upper |= h > 0.33f;
+            } else {
+                const float q = (u * u + a * a) / (L.r * L.r);
+                m = std::max(m, smoothstep(0.86f, 0.61f, q)), *upper |= q < 0.42f;
+            }
+        }
+        return m;
+    };
+    static_assert(WORLD_Z / (2 * World::COARSE) <= 256, "a block's row in j's low byte (above it, its mark's footprint)");
+    int n = 0;
+    auto add = [&](int i, int j, float reach, bool past) {  // (in view: past the ring, a mark's upper slopes alone)
+        const float cx = (float(i) + 0.5f) * S - HALF_W, cz = (float(j) + 0.5f) * S;
+        bool upper = false;
+        float m = past ? foot(cx, cz, &upper) : 0, d;
+        if ((past && !upper) || !in_view(cam, {cx, w.coarse_h(cx, cz), cz}, S * 0.8f + 4, reach + S, &d)) {
+            return;
+        }
+        m = nm && !past ? foot(cx, cz, &upper) : m;
+        far_[n++] = {d, int16_t(i), int16_t(j | int(m * 63 + 0.5f) << 8 | (past ? 0x4000 : 0))};
+    };
     const int i0 = std::max(0, int((cam.pos.x - r1 + HALF_W) / S)), i1 = std::min(int(2 * HALF_W / S) - 1, int((cam.pos.x + r1 + HALF_W) / S));
     const int j0 = std::max(0, int((cam.pos.z - r1) / S)), j1 = std::min(int(WORLD_Z / S) - 1, int((cam.pos.z + r1) / S));
-    int n = 0;
     for (int j = j0; j <= j1; ++j) {
         for (int i = i0; i <= i1; ++i) {
             const float cx = (float(i) + 0.5f) * S - HALF_W, cz = (float(j) + 0.5f) * S;
             const float dd = sqrtf((cx - cam.pos.x) * (cx - cam.pos.x) + (cz - cam.pos.z) * (cz - cam.pos.z));
-            if (dd < r0 - S * 0.7f || dd > r1 + S * 0.7f || n >= MAX_FAR) {
-                continue;
-            }
-            float d;
-            if (in_view(cam, {cx, w.coarse_h(cx, cz), cz}, S * 0.8f + 4, r1 + S, &d)) {
-                far_[n++] = {d, int16_t(i), int16_t(j)};
+            if (dd >= r0 - S * 0.7f && dd <= r1 + S * 0.7f && n < MAX_FAR) {
+                add(i, j, r1, false);
             }
         }
     }
+    for (int k = 0; k < nm; ++k) {  // past the ring to 330 m, a mark's upper slopes (its foot there is out of sight)
+        const World::Landform &L = *mark[k];
+        const float up = L.kind == 1 ? std::max(std::max(L.len, L.r), 0.75f * std::max(2.6f * L.len, 5.2f * L.h)) : L.kind == 0 ? 0.82f * std::max(L.len, L.r) : 0.65f * L.r;
+        const int bi0 = std::max(0, int((L.x - up + HALF_W) / S)), bi1 = std::min(int(2 * HALF_W / S) - 1, int((L.x + up + HALF_W) / S));
+        const int bj0 = std::max(0, int((L.z - up) / S)), bj1 = std::min(int(WORLD_Z / S) - 1, int((L.z + up) / S));
+        for (int j = bj0; j <= bj1; ++j) {
+            for (int i = bi0; i <= bi1; ++i) {
+                const float cx = (float(i) + 0.5f) * S - HALF_W, cz = (float(j) + 0.5f) * S;
+                const float dd = sqrtf((cx - cam.pos.x) * (cx - cam.pos.x) + (cz - cam.pos.z) * (cz - cam.pos.z));
+                if (dd > r1 + S * 0.7f && dd <= OUTER_MAX && n < MAX_FAR) {
+                    add(i, j, OUTER_MAX, true);
+                }
+            }
+        }
+    }
+    // (the skyline's mark: its tone as the sky draws it, a little under its top; all of it in clear air, none in a
+    // storm's or the night's thick air, where the haze closes in short of r1)
+    const float clear = clampf(l.fog1 / std::max(r1, 1.f), 0, 1);
+    const C3 tone = mixc(v.sky.landmark, v.sky.haze, 0.4f);
     std::sort(far_, far_ + n, [](const FarItem & a, const FarItem & b) {
         return a.d > b.d;
     });
     for (int k = 0; k < n; ++k) {
-        const int i = far_[k].i, j = far_[k].j;
+        const int i = far_[k].i, j = far_[k].j & 0xFF;
         const float x0 = float(i) * S - HALF_W, z0 = float(j) * S;
         const float h00 = w.coarse_h(x0, z0), h10 = w.coarse_h(x0 + S, z0), h01 = w.coarse_h(x0, z0 + S), h11 = w.coarse_h(x0 + S, z0 + S);
         if (fabsf(x0) > HALF_W - S || fabsf(x0 + S) > HALF_W - S) {
@@ -1679,9 +1750,20 @@ void Scenery::draw_outer(uint16_t *fb, const Camera &cam, const World &w, const 
         }
         const V3 q[4] = {{x0, h00, z0}, {x0 + S, h10, z0}, {x0 + S, h11, z0 + S}, {x0, h01, z0 + S}};
         const V3 nrm = norm(V3{(h00 + h01 - h10 - h11) * 0.5f, S, (h00 + h10 - h01 - h11) * 0.5f});
+        if ((far_[k].j & 0x4000) && dot(nrm, cam.pos - q[0]) <= 0) {
+            continue;  // (a mark's far side, past the ring: behind its near side)
+        }
         const uint32_t base = w.outer_block_colour(i, j);  // (woods, water, snow)
         const C3 lit = modulate(c3(base), l.light_at(nrm));
-        cam.poly_world(fb, q, 4, shaded(to565(mixc(lit, haze, l.fog(far_[k].d))), cloud_shadow(x0 + S / 2, z0 + S / 2) * (1 - l.fog(far_[k].d))));
+        float fog = l.fog(far_[k].d);
+        C3 col = mixc(lit, haze, fog);
+        const float m = float(far_[k].j >> 8 & 63) * (1.f / 63) * smoothstep(r0 + 8, r0 + 70, far_[k].d) * clear * clear;
+        if (m > 0) {  // (a landmark's: hazed as if the haze reached further, and into its skyline tone by 330 m)
+            const float g = std::min(fog, 0.97f * smoothstep(l.fog0, 1.25f * OUTER_MAX, far_[k].d));
+            col = mixc(col, mixc(mixc(lit, haze, g), tone, smoothstep(OUTER_MAX - 90, OUTER_MAX, far_[k].d)), m);
+            fog = mixf(fog, g, m);
+        }
+        cam.poly_world(fb, q, 4, shaded(to565(col), cloud_shadow(x0 + S / 2, z0 + S / 2) * (1 - fog)));
     }
 }
 
