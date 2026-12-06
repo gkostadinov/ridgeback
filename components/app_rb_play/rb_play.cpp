@@ -578,10 +578,11 @@ void draw_play_hud(rb_overlay_t *o, const games::Hud &h, int64_t now)
     const int note_y = NOTE_Y + (h.cargo >= 0 && !h.map ? 24 : 0);
     if (h.toast[0] && now < S.toast_until) {
         note(o, note_y, 400, h.toast, 245 - int(60 * h.night));
-    } else if (h.line[0]) {
+    } else if (h.line[0]) {  // (by night on leather in cream, as the Marks are: dimmed canvas under dimmed ink read at 1.8:1)
+        const bool dark = h.night >= 0.5f;  // (where the HUD's key steps: int(night * 4) is 2)
         const int lw = std::min(PW - 120, rb_text_width(RB_TEXT_13, h.line) + 28), lx = (PW - lw) / 2;
-        rb_fill_round(o, lx, note_y, lw, 22, 11, PAPER_L, 215 - int(90 * h.night));
-        rb_text(o, RB_TEXT_13, lx + 14, note_y + 3, lw - 28, RB_ALIGN_CENTER, INK, na, 1, 1, h.line);  // (too long: an ellipsis)
+        rb_fill_round(o, lx, note_y, lw, 22, 11, dark ? LEATHER : PAPER_L, dark ? 225 - int(70 * h.night) : 215 - int(90 * h.night));
+        rb_text(o, RB_TEXT_13, lx + 14, note_y + 3, lw - 28, RB_ALIGN_CENTER, dark ? CREAM : INK, na, 1, 1, h.line);  // (too long: an ellipsis)
     }
     rb_fill_circle(o, PAUSE_X, PAUSE_Y, PAUSE_R, LEATHER, 225 - int(70 * h.night));  // pause: two bars on a leather button
     rb_fill_round(o, PAUSE_X - 7, PAUSE_Y - 9, 5, 18, 2, CREAM, na);
