@@ -5618,6 +5618,40 @@ void marks_past_nought()
     check(nearest < 25, "the ground's marks are drawn where the land's cells run below nought, each found by its cell as defined");
 }
 
+// A step of no time (0 s, less, or NaN, as a host's tool may give): the world waits, nothing in it turns NaN, and it
+// goes on as before when time runs again.
+void no_time_steps()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    Input go;
+    go.y = 1;
+    auto drive = [&](float dt, int frames) {
+        for (int i = 0; i < frames; ++i) {
+            g->step(dt, go);
+            g->take_events();
+        }
+    };
+    drive(DT, 60);
+    const Where a = where(*g);
+    const float NONE[] = {0.f, -DT, -0.f, NAN, -NAN};
+    for (const float dt : NONE) {
+        drive(dt, 3);
+    }
+    const Where b = where(*g);
+    drive(DT, 60);
+    const Where c = where(*g);
+    static uint8_t blob[2048];
+    const int n = g->save(blob, sizeof(blob));
+    auto h = games::make_ridgeback();
+    const bool loads = n > 0 && h->resume(1, blob, n);
+    const bool finite = std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && std::isfinite(c.up);
+    printf("    driving at %.1f m/s; after 15 steps of no time moved %.2f m, then %.1f m in 2 s (finite %d, its save loads %d)\n", double(a.speed),
+           double(b.to(a)), double(c.to(b)), finite, loads);
+    check(b.to(a) == 0 && finite && c.to(b) > 5 && loads, "a step of no time (none, less, NaN): the world waits and goes on as before");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -5710,6 +5744,7 @@ int main()
     standing_said();
     test_mode();
     marks_past_nought();
+    no_time_steps();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

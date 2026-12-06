@@ -825,10 +825,15 @@ void Ridgeback::step(float dt, const Input &input_in)
     kmh_ = fabsf(kmh - float(kmh_)) > 0.75f ? int(std::min(kmh, 999.f) + 0.5f) : kmh_;
     level_ = demo_ || bot_ ? 1 : uint8_t(std::min<int>(input_in.level, 2));
     day_in_ = input_in.day;
-    if (!menu_.open && !map_open_) {  // the frames' pace (for the vistas; not a card's, whose frames may be kept, not drawn)
+    // a step of no time (none, less or NaN, as a host's tool may give): its input taken, the world waits. Told by its
+    // bits, as a save's numbers are: fast-math takes every float to be finite, so a compare can't be trusted with a NaN
+    uint32_t dt_bits;
+    memcpy(&dt_bits, &dt, sizeof(dt_bits));
+    const bool no_time = dt_bits - 1u >= 0x7F800000u;  // (time: past nought, up to infinity; nought less 1 wraps round past all)
+    if (!menu_.open && !map_open_ && !no_time) {  // the frames' pace (for the vistas; not a card's, whose frames may be kept, not drawn)
         dt_avg_ += (std::min(dt, 0.2f) - dt_avg_) * 0.05f;
     }
-    dt = std::min(dt, 0.1f);
+    dt = no_time ? 0.f : std::min(dt, 0.1f);
     toasts(dt);
     stall_t_ = std::max(0.f, stall_t_ - dt);  // (a stall dies away under a card or the map too)
     thud_ = 0, heard_level_ = 0;
@@ -889,7 +894,7 @@ void Ridgeback::step(float dt, const Input &input_in)
     }
     // (a finger or a button, or a card's new words: the picture may change; the world moving changes it)
     scene_seq_ += input_in.action || input_in.tap_x >= 0 || input_in.button >= 0 || input_in.choice != -1 || input_in.look || menu_.seq != card;
-    if (menu_.open || map_open_) {  // the world waits while a card or the map is up
+    if (menu_.open || map_open_ || no_time) {  // the world waits while a card or the map is up
         refresh_hud_line();
         return;
     }
