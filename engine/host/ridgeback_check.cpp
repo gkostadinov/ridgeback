@@ -1475,7 +1475,9 @@ const char *card_cut(const games::Menu &m)
 
 // Every card's words, and the status line, as the app draws them (its font, its card), in eight lands made anew (their
 // places' names on the job board, the logbook, the camp's card), and every place's name on its own card: none cut, at
-// its buffer's end or by the app (no ellipsis, no word split).
+// its buffer's end or by the app (no ellipsis, no word split). With them a new driver's first card, the new expedition
+// card's rows waiting for their second tap, the status line at a camp as each way to drive has it, and a driver well
+// known: the job board, the paint shop's pennants, a part handed over for a tow with change, a call on the radio.
 void words()
 {
 #ifdef APP_FONT
@@ -1501,12 +1503,33 @@ void words()
         g->step(DT, in);
         g->take_events();
     };
-    Input pick;
-    pick.choice = 0;
-    int lines = 0, lines_cut = 0;
+    Input pick, shut;
+    pick.choice = 0, shut.choice = -2;
+    step({});
+    look(*g->menu(), "the welcome card");  // (a new driver's first, the camp's)
+    step(shut);
+    int lines = 0, lines_cut = 0, at_camp = 0;
+    auto line = [&](const char *where) {  // (the status line: whole, and whether it names the job board)
+        Hud h;
+        g->hud(&h);
+        ++lines;
+        if (strlen(h.line) + 1 >= sizeof(h.line) || !fits(0, 480 - 120 - 28, 1, h.line)) {
+            ++lines_cut;
+            if (!first[0]) {
+                snprintf(first, sizeof(first), "%s: \"%s\"", where, h.line);
+            }
+        }
+        return strstr(h.line, "job board") != nullptr;
+    };
     for (int land = 0; land < 8; ++land) {
         for (int i = 0; i < 10; ++i) {
             step({});
+        }
+        for (int way = 0; way < 3; ++way) {  // idle at the camp: its job board, as a controller, a tilt and thumbs open it
+            Input how;
+            how.pad = way == 0, how.absolute = way == 1;
+            step(how);
+            at_camp += line("the status line at a camp");
         }
         for (int k = 1; k <= 20; ++k) {  // every card by its kind (the camp's first: it puts up the board's jobs)
             g->debug(7, k);
@@ -1525,28 +1548,53 @@ void words()
         }
         g->debug(7, 1), g->debug(7, 2);  // a job from the board: the status line, and the truck's card, name it
         step(pick);
-        Hud h;
-        g->hud(&h);
-        ++lines;
-        if (strlen(h.line) + 1 >= sizeof(h.line) || !fits(0, 480 - 120 - 28, 1, h.line)) {
-            ++lines_cut;
-            if (!first[0]) {
-                snprintf(first, sizeof(first), "the status line: \"%s\"", h.line);
-            }
-        }
+        line("the status line with a job");
         g->debug(7, 7);
         look(*g->menu(), "the truck's card, with a job");
         g->debug(7, 2);
         Input drop;
         drop.choice = 4;  // (abandoned)
         step(drop);
+        for (int row = 1; row <= 2; ++row) {  // (start over, a land of your own: waiting for the second tap, then closed)
+            Input once;
+            once.choice = row;
+            g->debug(7, 8);
+            step(once);
+            look(*g->menu(), "the new expedition card, a row waiting");
+            step(shut);
+        }
         g->debug(7, 8);  // a new land, same trucks
         step(pick);
+        look(*g->menu(), "the new expedition card, a row waiting");
         step(pick);  // (tapped again: it ends this expedition)
     }
-    printf("    %d places' names, %d cards in 8 lands, %d status lines with a job: %d cut%s%s\n", names, cards - names, lines, cut + lines_cut,
-           first[0] ? ", the first " : "", first);
-    check(names > 100 && cut + lines_cut == 0, "no card's words are cut, nor the status line (as the app draws them)");
+    // a driver well known (1,500 reputation), the turbo V6 fitted and no Marks: the job board, the paint shop's pages,
+    // the tow card (the engine worth more than the tow), then the first call on the radio, six minutes in
+    Scene known;
+    static const uint8_t TURBO[10] = {3};
+    poke<int32_t>(known.blob, AT_REP, 1500);
+    poke<int32_t>(known.blob, AT_MARKS, 0);
+    known.blob[AT_OPENED] = 4;
+    memcpy(known.blob + AT_TIERS, TURBO, sizeof(TURBO));
+    known.load();
+    static const int KINDS[4] = {2, 10, 17, M_PAINT3};  // (the job board, the paint shop's second page, the tow card, its last page)
+    for (int k : KINDS) {
+        known.g->debug(7, k);
+        look(*known.g->menu(), "a well-known driver's card");
+    }
+    known.load();
+    const games::Menu *call = nullptr;
+    for (int i = 0; i < 30 * 400 && !(call && call->open); ++i) {
+        known.step();
+        call = known.g->menu();
+    }
+    const bool called = call && call->open && strstr(call->body, "by name");
+    if (called) {
+        look(*call, "a call on the radio");
+    }
+    printf("    %d places' names, %d cards in 8 lands and a well-known driver's, %d status lines (%d at a camp naming its job board): %d cut%s%s\n", names,
+           cards - names, lines, at_camp, cut + lines_cut, first[0] ? ", the first " : "", first);
+    check(names > 100 && at_camp == 24 && called && cut + lines_cut == 0, "no card's words are cut, nor the status line (as the app draws them)");
 #else
     printf("    (the app's font is not beside the engine: the words not measured)\n");
 #endif
