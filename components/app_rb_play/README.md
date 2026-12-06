@@ -94,8 +94,9 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   so the saves keep theirs: after a copy, a save and a last expedition written
   anew and then the largest rewrite (the trail board's at its length, or a
   save's at its cap); after a photo, the board's and a save's rewrites at their
-  caps. A save, last expedition or copy that doesn't go through is tried again
-  with the next save, and the pause card says so. A photo too, said for its
+  caps. A save, last expedition, copy or the settings that don't go through
+  are tried again with the next save, and the pause card says so (the log, for
+  the settings, once until they are written). A photo too, said for its
   driver only (the title's ribbon while they are chosen, their photo card, the
   pause card while they drive); one refused for room is tried again only once
   more room is free, and the log says so once for each change in the room.

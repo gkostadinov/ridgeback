@@ -72,7 +72,9 @@ static struct {
     // each driver's last expedition read at start; the one to keep next, its length (-1: none waiting; 0: none kept)
     uint8_t *last[RB_DRIVERS], *last_new[RB_DRIVERS], *last_out;
     int last_len[RB_DRIVERS], last_new_len[RB_DRIVERS];
-    rb_prefs_t prefs;     // the settings to write next
+    rb_prefs_t prefs;  // the settings to write next (the latest the game gave)
+    bool prefs_want;   // waiting: given, or their write didn't go through (then tried again with the next save)
+    bool prefs_said;   // one that didn't go through, said (once, until one does)
     uint16_t *photo[RB_DRIVERS];  // the badge photos read at start (PSRAM), and each driver's to write next (or remove)
     bool has_photo[RB_DRIVERS];
     uint16_t *photo_new[RB_DRIVERS];
@@ -247,6 +249,7 @@ static void want_prefs(const rb_prefs_t *prefs)
     }
     taskENTER_CRITICAL(&M.lock);
     M.prefs = *prefs;
+    M.prefs_want = true;
     taskEXIT_CRITICAL(&M.lock);
     xTaskNotify(M.main_task, ASK_PREFS, eSetBits);
 }
@@ -608,32 +611,63 @@ static void write_photo(void)
         }
     }
 }
-static void write_prefs(void)
+// The first of two results that isn't ESP_OK (the later one was tried all the same).
+static esp_err_t first_of(esp_err_t first, esp_err_t then)
+{
+    return first != ESP_OK ? first : then;
+}
+// The settings waiting (the latest the game gave), written: each value (NVS skips one unchanged), then the commit; one
+// that doesn't go through doesn't stop the rest. Not all through: they wait, tried again with the next save (or
+// settings), the log saying so once until a write goes through. What it came to (the first that didn't go through);
+// tried: whether any waited.
+static esp_err_t write_prefs(int *tried)
 {
     taskENTER_CRITICAL(&M.lock);
+    *tried = M.prefs_want;
     const rb_prefs_t p = M.prefs;
+    M.prefs_want = false;
     taskEXIT_CRITICAL(&M.lock);
+    if (!*tried) {
+        return ESP_OK;
+    }
     nvs_handle_t h;
-    if (nvs_open(GAMES_NS, NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u8(h, "tilt", p.tilt);
-        nvs_set_u8(h, "flip", p.flip);
-        nvs_set_u8(h, "sound", p.sound);
-        nvs_set_u8(h, "rb_pedals", p.pedals);
-        nvs_set_u8(h, ROOM_KEY, p.room);
-        nvs_set_u8(h, SPEED_KEY, p.speed);
-        nvs_set_u8(h, CAMERA_KEY, p.camera);
-        nvs_set_u8(h, VOLUME_KEY, p.volume);
-        nvs_set_u8(h, DRIVER_KEY, p.driver);
-        nvs_set_u32(h, BEST_KEY, p.best);
-        nvs_set_blob(h, LEVELS_KEY, p.level, sizeof(p.level));
-        nvs_set_blob(h, NEWS_KEY, p.news, sizeof(p.news));
-        nvs_set_blob(h, CONTROLS_KEY, p.controls, sizeof(p.controls));
-        nvs_set_u8(h, HAPTICS_KEY, p.haptics);
-        nvs_set_u8(h, MUSIC_KEY, p.music);
-        nvs_set_u8(h, BRIGHT_KEY, p.bright);
-        nvs_commit(h);
+    esp_err_t err = nvs_open(GAMES_NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = first_of(err, nvs_set_u8(h, "tilt", p.tilt));
+        err = first_of(err, nvs_set_u8(h, "flip", p.flip));
+        err = first_of(err, nvs_set_u8(h, "sound", p.sound));
+        err = first_of(err, nvs_set_u8(h, "rb_pedals", p.pedals));
+        err = first_of(err, nvs_set_u8(h, ROOM_KEY, p.room));
+        err = first_of(err, nvs_set_u8(h, SPEED_KEY, p.speed));
+        err = first_of(err, nvs_set_u8(h, CAMERA_KEY, p.camera));
+        err = first_of(err, nvs_set_u8(h, VOLUME_KEY, p.volume));
+        err = first_of(err, nvs_set_u8(h, DRIVER_KEY, p.driver));
+        err = first_of(err, nvs_set_u32(h, BEST_KEY, p.best));
+        err = first_of(err, nvs_set_blob(h, LEVELS_KEY, p.level, sizeof(p.level)));
+        err = first_of(err, nvs_set_blob(h, NEWS_KEY, p.news, sizeof(p.news)));
+        err = first_of(err, nvs_set_blob(h, CONTROLS_KEY, p.controls, sizeof(p.controls)));
+        err = first_of(err, nvs_set_u8(h, HAPTICS_KEY, p.haptics));
+        err = first_of(err, nvs_set_u8(h, MUSIC_KEY, p.music));
+        err = first_of(err, nvs_set_u8(h, BRIGHT_KEY, p.bright));
+        err = first_of(err, nvs_commit(h));
         nvs_close(h);
     }
+    if (err != ESP_OK) {
+        taskENTER_CRITICAL(&M.lock);  // (as the game left them, or newer ones it gave meanwhile: written then)
+        M.prefs_want = true;
+        taskEXIT_CRITICAL(&M.lock);
+        if (!M.prefs_said) {
+            nvs_stats_t stats = {0};
+            nvs_get_stats(NULL, &stats);
+            ESP_LOGW(TAG, "the settings weren't written (%s): NVS %u of %u entries used, %u available; tried again with each save, said once",
+                     esp_err_to_name(err), (unsigned)stats.used_entries, (unsigned)stats.total_entries, (unsigned)stats.available_entries);
+        }
+        M.prefs_said = true;
+    } else if (M.prefs_said) {
+        M.prefs_said = false;
+        ESP_LOGI(TAG, "the settings written, tried again");
+    }
+    return err;
 }
 
 // What was read (load_saved, load_board), as the game is given it: at start, and again as test mode ends.
@@ -652,12 +686,18 @@ static void give_kept(rb_play_config_t *c)
     c->board_locked = M.board_locked;
 }
 
-// What was asked for before test mode began and still waits to be tried again (a save, a last expedition or a photo that
-// didn't go through; the trail board as the game last gave it), put in place of what reload() read: the game goes on
-// as it was kept, as it would have without the test, and they are written with the next save. How many.
-static int as_kept(void)
+// What was asked for before test mode began and still waits to be tried again (a save, a last expedition, a photo or
+// the settings that didn't go through; the trail board as the game last gave it), put in place of what reload() read
+// (the settings: in prefs): the game goes on as it was kept, as it would have without the test, and they are written
+// with the next save. How many.
+static int as_kept(rb_prefs_t *prefs)
 {
     int n = 0;
+    taskENTER_CRITICAL(&M.lock);
+    if (M.prefs_want) {
+        *prefs = M.prefs, ++n;
+    }
+    taskEXIT_CRITICAL(&M.lock);
     for (int d = 0; d < RB_DRIVERS; ++d) {
         taskENTER_CRITICAL(&M.lock);
         if (M.save_len[d] > 0 && !M.locked[d]) {
@@ -714,7 +754,7 @@ static void reload(void)
         kept.prefs.volume = (uint8_t)M.volume;
         load_saved(&kept.prefs);
         load_board();
-        const int waiting = as_kept();
+        const int waiting = as_kept(&kept.prefs);
         give_kept(&kept);
         ESP_LOGI(TAG, "test mode's end: saved games read again: %d, %d, %d, %d bytes; driver %d; %d still to be written, given as kept", M.loaded_len[0],
                  M.loaded_len[1], M.loaded_len[2], M.loaded_len[3], kept.prefs.driver + 1, waiting);
@@ -834,8 +874,8 @@ void app_main(void)
         uint32_t asks = 0;
         xTaskNotifyWait(0, UINT32_MAX, &asks, portMAX_DELAY);
         // (what each write came to goes back to the game; a save set aside, or the last expedition kept, before one is
-        // written in its place: a copy of another build's or a last expedition not kept yet, before each save, a photo
-        // after it)
+        // written in its place: a copy of another build's or a last expedition not kept yet, before each save, the
+        // settings and a photo after it)
         int tried = 0;
         if (asks & (ASK_COPY | ASK_SAVE)) {
             const esp_err_t err = keep_copies(&tried);
@@ -855,8 +895,11 @@ void app_main(void)
         if (asks & ASK_SAVE) {
             rb_play_written(RB_WRITE_SAVE, write_save());
         }
-        if (asks & ASK_PREFS) {
-            write_prefs();
+        if (asks & (ASK_PREFS | ASK_SAVE)) {
+            const esp_err_t err = write_prefs(&tried);
+            if (tried > 0) {
+                rb_play_written(RB_WRITE_PREFS, err);
+            }
         }
         if (asks & (ASK_PHOTO | ASK_SAVE)) {
             write_photo();

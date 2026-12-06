@@ -4563,6 +4563,30 @@ void photo_lines()
 #endif
 }
 
+// The pause card's line for a write that didn't go through (a save, the trail board, a last expedition, a copy of the
+// old save, the settings; the storage full, or an error), in the app's words: whole in its two lines of 13 px, 360
+// pixels wide, as it is and as it leaves (with ". Going to the title screen...", in the app's buffer).
+void unsaved_lines()
+{
+#if defined(APP_FONT) && defined(RB_UNSAVED_WORDS)
+    static const char *const words[][2] = RB_UNSAVED_WORDS;
+    constexpr int N = int(sizeof(words) / sizeof(words[0]));
+    int whole = 0;
+    for (const auto &kind : words) {
+        for (const char *w : kind) {
+            char going[128];  // (the app's buffer)
+            const int len = snprintf(going, sizeof(going), "%s. Going to the title screen...", w);
+            whole += len < int(sizeof(going)) && fits(0, 360, 2, w) && fits(0, 360, 2, going);
+        }
+    }
+    printf("    a write that didn't go through: said whole on the pause card, as it is and as it leaves, in %d of %d (kinds by reasons)\n", whole,
+           2 * N);
+    check(N == 5 && whole == 2 * N, "the pause card says whole each write that didn't go through, the settings too, as it is and as it leaves");
+#else
+    printf("    (the app's font or its words for a write that didn't go through are not beside the engine: not measured)\n");
+#endif
+}
+
 // Places that look as their names say: The Snowcat, The Lost Bus and The Hay Wain each their own (all three were the
 // same teal pickup), Old Windpump a windpump (a fire lookout), Ivy Bridge its own bridge (the desert's red arch), a
 // lookout still a lookout; every look some name's. In the first land and 24 more (half of mixed places) each place's
@@ -5758,6 +5782,7 @@ int main()
     settings_note();
     vibe_button();
     photo_lines();
+    unsaved_lines();
     falls_trail_ends();
     wreck_hauled_card();
     animals_as_drawn();

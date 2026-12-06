@@ -1412,18 +1412,13 @@ void draw_title_card(rb_overlay_t *o)
 }
 
 // A write of app_main's that didn't go through (the last of its kind: a save, the trail board, a last expedition kept,
-// a copy of the save as the last version left it, the driving one's badge photo), in words for the pause card;
-// nullptr: none.
+// a copy of the save as the last version left it, the settings, the driving one's badge photo), in words for the pause
+// card (RB_UNSAVED_WORDS, the host check measures them); nullptr: none.
 const char *unsaved_note()
 {
-    static const char *const WORDS[4][2] = {
-        {"Couldn't save: the board's storage is full", "Couldn't save: the board's storage gave an error"},
-        {"Couldn't save the trail times: the board's storage is full", "Couldn't save the trail times: the board's storage gave an error"},
-        {"Couldn't keep the last expedition: the board's storage is full", "Couldn't keep the last expedition: the board's storage gave an error"},
-        {"Couldn't keep a copy of the old save: the board's storage is full", "Couldn't keep a copy of the old save: the board's storage gave an error"},
-    };
-    static const rb_write_t KINDS[4] = {RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITE_LAST, RB_WRITE_COPY};
-    for (int i = 0; i < 4; ++i) {
+    static const char *const WORDS[5][2] = RB_UNSAVED_WORDS;
+    static const rb_write_t KINDS[5] = {RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITE_LAST, RB_WRITE_COPY, RB_WRITE_PREFS};
+    for (int i = 0; i < 5; ++i) {
         const esp_err_t err = S.write_err[KINDS[i]];
         if (err != ESP_OK) {
             return WORDS[i][err != ESP_ERR_NVS_NOT_ENOUGH_SPACE];

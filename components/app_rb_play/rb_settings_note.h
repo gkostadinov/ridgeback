@@ -21,3 +21,14 @@
 // names them, one line of 360 under the camera.
 #define RB_PHOTO_NOT_KEPT {"%s's photo isn't kept: the board's storage is full", "%s's photo isn't kept: the board's storage gave an error"}
 #define RB_PHOTO_CARD_NOT_KEPT {"Not kept: the board's storage is full.", "Not kept: the board's storage gave an error."}
+
+// The pause card's line for a write of app_main's that didn't go through (rb_play.cpp's unsaved_note), as the storage
+// was full or gave an error: a save, the trail board, a last expedition kept, a copy of the old save, the settings. Two
+// lines of the app's 13 px, 360 pixels wide, as it is and as it leaves (with ". Going to the title screen...").
+#define RB_UNSAVED_WORDS { \
+    {"Couldn't save: the board's storage is full", "Couldn't save: the board's storage gave an error"}, \
+    {"Couldn't save the trail times: the board's storage is full", "Couldn't save the trail times: the board's storage gave an error"}, \
+    {"Couldn't keep the last expedition: the board's storage is full", "Couldn't keep the last expedition: the board's storage gave an error"}, \
+    {"Couldn't keep a copy of the old save: the board's storage is full", "Couldn't keep a copy of the old save: the board's storage gave an error"}, \
+    {"Couldn't save the settings: the board's storage is full", "Couldn't save the settings: the board's storage gave an error"}, \
+}
