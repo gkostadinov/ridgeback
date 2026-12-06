@@ -38,6 +38,10 @@ static const char *TAG = "ridgeback";
 #define LEVELS_KEY "rb_levels"  // (each driver's level: a byte each)
 #define BOARD_KEY "rb_board"    // (the trail board the drivers share)
 #define NEWS_KEY "rb_news"      // (a line for each driver's title: another beat their time)
+#define CONTROLS_KEY "rb_ctl"   // (each driver's own controls: a byte each, RB_CTL_*)
+#define HAPTICS_KEY "rb_haptics"
+#define MUSIC_KEY "rb_music"
+#define BRIGHT_KEY "rb_bright"
 static const char *const PHOTO_KEYS[RB_DRIVERS] = {"rb_photo1", "rb_photo2", "rb_photo3", "rb_photo4"};
 static const char *const SAVE_KEYS[RB_DRIVERS] = {"save9", "rb_save2", "rb_save3", "rb_save4"};
 // (each driver's last expedition, kept as they end it for a new one; and a save this build couldn't read, copied
@@ -45,29 +49,37 @@ static const char *const SAVE_KEYS[RB_DRIVERS] = {"save9", "rb_save2", "rb_save3
 static const char *const LAST_KEYS[RB_DRIVERS] = {"rb_last1", "rb_last2", "rb_last3", "rb_last4"};
 static const char *const ASIDE_KEYS[RB_DRIVERS] = {"rb_aside1", "rb_aside2", "rb_aside3", "rb_aside4"};
 enum { SAVE_CAP = RB_SAVE_READ_CAP };  // (a save read or written: this build's own stay under RB_SAVE_CAP)
-enum { ASK_HEALTHY = 1 << 0, ASK_BACK = 1 << 1, ASK_SAVE = 1 << 2, ASK_PREFS = 1 << 3, ASK_PHOTO = 1 << 4, ASK_BOARD = 1 << 5, ASK_ASIDE = 1 << 6, ASK_LAST = 1 << 7 };
+enum { ASK_HEALTHY = 1 << 0, ASK_BACK = 1 << 1, ASK_SAVE = 1 << 2, ASK_PREFS = 1 << 3, ASK_PHOTO = 1 << 4, ASK_BOARD = 1 << 5, ASK_ASIDE = 1 << 6, ASK_LAST = 1 << 7,
+       ASK_COPY = 1 << 8
+     };
 
+// What the game asks to have written waits in a place of each driver's own (PSRAM), so one driver's never takes the
+// place of another's not yet written (as one of each kind did, most of all in the seconds before app_main's loop
+// starts); app_main writes from a copy of its own (the _out ones), taken out of the lock.
 static struct {
     TaskHandle_t main_task;
     portMUX_TYPE lock;
-    uint8_t *save, *save_out;  // the blob to write next and its copy (PSRAM), its length and whose
-    int save_len, save_driver;
+    uint8_t *save[RB_DRIVERS], *save_out;  // each driver's save to write next, its length (0: none waiting)
+    int save_len[RB_DRIVERS];
     uint8_t *loaded[RB_DRIVERS];  // the blobs read at start
     int loaded_len[RB_DRIVERS];
     // a save that wouldn't read (too long: a later build's); and one this build can't read at all, never written over
     // until it is copied aside (app_main's own: only its task reads or changes it)
     bool big[RB_DRIVERS], locked[RB_DRIVERS];
-    int aside_driver;  // whose to copy aside next (the game asks)
-    uint8_t *last[RB_DRIVERS], *last_new, *last_out;  // each driver's last expedition read at start; the one to keep next, its copy (PSRAM)
-    int last_len[RB_DRIVERS], last_new_len, last_driver;
+    uint8_t aside_want;  // the drivers whose save to copy aside next (a bit each: the game asks)
+    uint8_t *copy[RB_DRIVERS];  // each driver's save as loaded, another build's, to keep aside next, its length (0: none)
+    int copy_len[RB_DRIVERS];
+    // each driver's last expedition read at start; the one to keep next, its length (-1: none waiting; 0: none kept)
+    uint8_t *last[RB_DRIVERS], *last_new[RB_DRIVERS], *last_out;
+    int last_len[RB_DRIVERS], last_new_len[RB_DRIVERS];
     rb_prefs_t prefs;     // the settings to write next
-    uint16_t *photo[RB_DRIVERS];  // the badge photos read at start (PSRAM), and the one to write next (or remove)
+    uint16_t *photo[RB_DRIVERS];  // the badge photos read at start (PSRAM), and each driver's to write next (or remove)
     bool has_photo[RB_DRIVERS];
-    uint16_t *photo_new;
+    uint16_t *photo_new[RB_DRIVERS];
+    uint8_t photo_want, photo_gone;  // (a bit each: one waiting; removed)
     uint8_t *board, *board_new, *board_out;  // the trail board read at start, the one to write next and its copy (PSRAM)
     int board_len, board_new_len;
-    int photo_driver;
-    bool photo_gone;
+    bool board_locked;  // one there this build can't keep whole (a later build's): kept as it is, never written over
 } M = {.lock = portMUX_INITIALIZER_UNLOCKED};
 
 static void load_saved(rb_prefs_t *prefs)
@@ -76,11 +88,18 @@ static void load_saved(rb_prefs_t *prefs)
     for (int d = 0; d < RB_DRIVERS; ++d) {
         prefs->level[d] = 1;  // (Normal)
     }
+    prefs->music = true, prefs->bright = 0, prefs->haptics = 1, prefs->right_thumb = false;
     nvs_handle_t h;
+    uint8_t v;
+    if (nvs_open("mshell", NVS_READONLY, &h) == ESP_OK) {  // (the vibration: as Glimdock had it until the game's is set)
+        if (nvs_get_u8(h, "haptics", &v) == ESP_OK) {
+            prefs->haptics = v ? 1 : 0;
+        }
+        nvs_close(h);
+    }
     if (nvs_open(GAMES_NS, NVS_READONLY, &h) != ESP_OK) {
         return;
     }
-    uint8_t v;
     if (nvs_get_u8(h, "tilt", &v) == ESP_OK) {
         prefs->tilt = v;
     }
@@ -101,6 +120,19 @@ static void load_saved(rb_prefs_t *prefs)
     }
     if (nvs_get_u8(h, CAMERA_KEY, &v) == ESP_OK) {
         prefs->camera = v;
+    }
+    if (nvs_get_u8(h, HAPTICS_KEY, &v) == ESP_OK) {
+        prefs->haptics = v > 2 ? 1 : v;
+    }
+    if (nvs_get_u8(h, MUSIC_KEY, &v) == ESP_OK) {
+        prefs->music = v;
+    }
+    if (nvs_get_u8(h, BRIGHT_KEY, &v) == ESP_OK) {
+        prefs->bright = v > 4 ? 0 : v;
+    }
+    size_t controls_len = sizeof(prefs->controls);  // (none kept: each driver takes the switches as they were)
+    if (nvs_get_blob(h, CONTROLS_KEY, prefs->controls, &controls_len) != ESP_OK || controls_len != sizeof(prefs->controls)) {
+        memset(prefs->controls, 0, sizeof(prefs->controls));
     }
     if (nvs_get_u8(h, VOLUME_KEY, &v) == ESP_OK) {
         prefs->volume = v > 100 ? 100 : v;
@@ -148,15 +180,37 @@ static void load_saved(rb_prefs_t *prefs)
     nvs_close(h);
 }
 
+// The trail board, its size first: one too long to read here, or of a kind this build doesn't know, is a later build's,
+// kept as it is (never taken for none and written over).
+static void load_board(void)
+{
+    nvs_handle_t h;
+    size_t len = 0;
+    M.board_len = 0, M.board_locked = false;
+    if (!M.board || nvs_open(GAMES_NS, NVS_READONLY, &h) != ESP_OK) {
+        return;
+    }
+    if (nvs_get_blob(h, BOARD_KEY, NULL, &len) == ESP_OK && len > 0) {
+        M.board_locked = len > RB_BOARD_CAP || nvs_get_blob(h, BOARD_KEY, M.board, &len) != ESP_OK;
+        M.board_len = M.board_locked ? 0 : (int)len;
+        M.board_locked = M.board_locked || rb_play_board_state(M.board, M.board_len) >= RB_SAVE_NEWER;
+    }
+    nvs_close(h);
+    if (M.board_locked) {
+        ESP_LOGW(TAG, "the trail board there (%u bytes) is another build's: kept as it is", (unsigned)len);
+        M.board_len = 0;
+    }
+}
+
 // ---- the game's requests (game task): copied, then written on app_main ---------------------------
 static void want_save(int driver, const uint8_t *data, int len)
 {
-    if (len <= 0 || len > SAVE_CAP || !M.save || !M.save_out || driver < 0 || driver >= RB_DRIVERS) {
+    if (len <= 0 || len > SAVE_CAP || driver < 0 || driver >= RB_DRIVERS || !M.save[driver] || !M.save_out) {
         return;
     }
     taskENTER_CRITICAL(&M.lock);
-    memcpy(M.save, data, (size_t)len);
-    M.save_len = len, M.save_driver = driver;
+    memcpy(M.save[driver], data, (size_t)len);
+    M.save_len[driver] = len;
     taskEXIT_CRITICAL(&M.lock);
     xTaskNotify(M.main_task, ASK_SAVE, eSetBits);
 }
@@ -169,14 +223,15 @@ static void want_prefs(const rb_prefs_t *prefs)
 }
 static void want_photo(int driver, const uint16_t *photo)
 {
-    if (driver < 0 || driver >= RB_DRIVERS || !M.photo_new) {
+    if (driver < 0 || driver >= RB_DRIVERS || !M.photo_new[driver]) {
         return;
     }
     taskENTER_CRITICAL(&M.lock);
     if (photo) {
-        memcpy(M.photo_new, photo, RB_PHOTO_BYTES);
+        memcpy(M.photo_new[driver], photo, RB_PHOTO_BYTES);
     }
-    M.photo_driver = driver, M.photo_gone = !photo;
+    M.photo_want |= (uint8_t)(1 << driver);
+    M.photo_gone = (uint8_t)(photo ? M.photo_gone & ~(1 << driver) : M.photo_gone | 1 << driver);
     taskEXIT_CRITICAL(&M.lock);
     xTaskNotify(M.main_task, ASK_PHOTO, eSetBits);
 }
@@ -197,20 +252,31 @@ static void want_aside(int driver)
         return;
     }
     taskENTER_CRITICAL(&M.lock);
-    M.aside_driver = driver;
+    M.aside_want |= (uint8_t)(1 << driver);
     taskEXIT_CRITICAL(&M.lock);
     xTaskNotify(M.main_task, ASK_ASIDE, eSetBits);
 }
+static void want_copy(int driver, const uint8_t *data, int len)
+{
+    if (len <= 0 || len > SAVE_CAP || !data || driver < 0 || driver >= RB_DRIVERS || !M.copy[driver]) {
+        return;
+    }
+    taskENTER_CRITICAL(&M.lock);
+    memcpy(M.copy[driver], data, (size_t)len);
+    M.copy_len[driver] = len;
+    taskEXIT_CRITICAL(&M.lock);
+    xTaskNotify(M.main_task, ASK_COPY, eSetBits);
+}
 static void want_last(int driver, const uint8_t *data, int len)
 {
-    if (len < 0 || len > SAVE_CAP || (len > 0 && !data) || !M.last_new || !M.last_out || driver < 0 || driver >= RB_DRIVERS) {
+    if (len < 0 || len > SAVE_CAP || (len > 0 && !data) || driver < 0 || driver >= RB_DRIVERS || !M.last_new[driver] || !M.last_out) {
         return;
     }
     taskENTER_CRITICAL(&M.lock);
     if (len > 0) {
-        memcpy(M.last_new, data, (size_t)len);
+        memcpy(M.last_new[driver], data, (size_t)len);
     }
-    M.last_new_len = len, M.last_driver = driver;
+    M.last_new_len[driver] = len;
     taskEXIT_CRITICAL(&M.lock);
     xTaskNotify(M.main_task, ASK_LAST, eSetBits);
 }
@@ -243,6 +309,10 @@ static esp_err_t write_board(void)
     const int len = M.board_new_len;
     memcpy(M.board_out, M.board_new, (size_t)len);
     taskEXIT_CRITICAL(&M.lock);
+    if (len > 0 && M.board_locked) {  // (one this build can't keep whole: kept as it is)
+        ESP_LOGW(TAG, "the trail board there is another build's: not written over");
+        return ESP_ERR_INVALID_STATE;
+    }
     return len > 0 ? write_blob(BOARD_KEY, M.board_out, (size_t)len, "the trail board") : ESP_OK;
 }
 static void want_back(void)
@@ -250,25 +320,33 @@ static void want_back(void)
     xTaskNotify(M.main_task, ASK_BACK, eSetBits);
 }
 
+// Each driver's save waiting, written (what the first that didn't go through came to; else ESP_OK).
 static esp_err_t write_save(void)
 {
-    taskENTER_CRITICAL(&M.lock);  // (a copy taken out of the lock: the game may ask again while it is written)
-    const int len = M.save_len, driver = M.save_driver;
-    memcpy(M.save_out, M.save, (size_t)len);
-    taskEXIT_CRITICAL(&M.lock);
-    if (len > 0 && M.locked[driver]) {  // (one this build can't read: kept as it is until it is copied aside)
-        ESP_LOGW(TAG, "driver %d's save can't be read here: not written over", driver + 1);
-        return ESP_ERR_INVALID_STATE;
+    esp_err_t first = ESP_OK;
+    for (int driver = 0; driver < RB_DRIVERS; ++driver) {
+        taskENTER_CRITICAL(&M.lock);  // (a copy taken out of the lock: the game may ask again while it is written)
+        const int len = M.save_len[driver];
+        if (len > 0) {
+            memcpy(M.save_out, M.save[driver], (size_t)len);
+            M.save_len[driver] = 0;
+        }
+        taskEXIT_CRITICAL(&M.lock);
+        esp_err_t err = ESP_OK;
+        if (len > 0 && M.locked[driver]) {  // (one this build can't read: kept as it is until it is copied aside)
+            ESP_LOGW(TAG, "driver %d's save can't be read here: not written over", driver + 1);
+            err = ESP_ERR_INVALID_STATE;
+        } else if (len > 0) {
+            err = write_blob(SAVE_KEYS[driver], M.save_out, (size_t)len, "the save");
+        }
+        first = first != ESP_OK ? first : err;
     }
-    return len > 0 ? write_blob(SAVE_KEYS[driver], M.save_out, (size_t)len, "the save") : ESP_OK;
+    return first;
 }
 // A save this build can't read, copied aside as it is in flash (ASIDE_KEYS) before a new expedition takes its place:
 // only then is its slot written again.
-static esp_err_t copy_aside(void)
+static esp_err_t copy_aside(int d)
 {
-    taskENTER_CRITICAL(&M.lock);
-    const int d = M.aside_driver;
-    taskEXIT_CRITICAL(&M.lock);
     nvs_handle_t h;
     size_t len = 0;
     uint8_t *blob = NULL;
@@ -295,31 +373,97 @@ static esp_err_t copy_aside(void)
     }
     return ESP_OK;
 }
+static esp_err_t copy_asides(void)
+{
+    taskENTER_CRITICAL(&M.lock);
+    const uint8_t want = M.aside_want;
+    M.aside_want = 0;
+    taskEXIT_CRITICAL(&M.lock);
+    esp_err_t first = ESP_OK;
+    for (int d = 0; d < RB_DRIVERS; ++d) {
+        if (want >> d & 1) {
+            const esp_err_t err = copy_aside(d);
+            first = first != ESP_OK ? first : err;
+        }
+    }
+    return first;
+}
+// Another build's save, kept aside as it was loaded (ASIDE_KEYS) before this build first writes over it, so a bad
+// upgrade can be undone: never over a copy aside this build can't read (that one is kept), nor again when the same.
+static void keep_copies(void)
+{
+    uint8_t *const blob = M.save_out;  // (app_main's copy, taken out of the lock: written before the saves are)
+    for (int d = 0; d < RB_DRIVERS; ++d) {
+        taskENTER_CRITICAL(&M.lock);
+        const int len = blob ? M.copy_len[d] : 0;
+        if (len > 0) {
+            memcpy(blob, M.copy[d], (size_t)len);
+            M.copy_len[d] = 0;
+        }
+        taskEXIT_CRITICAL(&M.lock);
+        if (len <= 0) {
+            continue;
+        }
+        nvs_handle_t h;
+        size_t there = 0;
+        uint8_t *kept = NULL;
+        bool keep = true;
+        if (nvs_open(GAMES_NS, NVS_READONLY, &h) == ESP_OK) {
+            if (nvs_get_blob(h, ASIDE_KEYS[d], NULL, &there) == ESP_OK && there > 0) {
+                kept = there <= SAVE_CAP ? heap_caps_malloc(there, MALLOC_CAP_SPIRAM) : NULL;
+                // (too long to read here, or not read: a later build's, kept)
+                keep = kept && nvs_get_blob(h, ASIDE_KEYS[d], kept, &there) == ESP_OK && rb_play_save_state(kept, (int)there) < RB_SAVE_NEWER &&
+                       !((int)there == len && !memcmp(kept, blob, (size_t)len));
+            }
+            nvs_close(h);
+        }
+        heap_caps_free(kept);
+        if (!keep) {
+            ESP_LOGI(TAG, "driver %d's save from another build: the copy aside there kept (%u bytes)", d + 1, (unsigned)there);
+        } else if (write_blob(ASIDE_KEYS[d], blob, (size_t)len, "the save from another build") == ESP_OK) {
+            ESP_LOGI(TAG, "driver %d's save from another build (%d bytes) kept aside before this one writes over it", d + 1, len);
+        }
+    }
+}
 // A driver's last expedition kept (or none: its key erased). Before a save in the same batch: the one it would write
 // over is kept first.
 static esp_err_t write_last(void)
 {
-    taskENTER_CRITICAL(&M.lock);
-    const int len = M.last_new_len, driver = M.last_driver;
-    memcpy(M.last_out, M.last_new, (size_t)len);
-    taskEXIT_CRITICAL(&M.lock);
-    return write_blob(LAST_KEYS[driver], len > 0 ? M.last_out : NULL, (size_t)len, "the last expedition");
+    esp_err_t first = ESP_OK;
+    for (int driver = 0; driver < RB_DRIVERS; ++driver) {
+        taskENTER_CRITICAL(&M.lock);
+        const int len = M.last_new_len[driver];
+        if (len > 0) {
+            memcpy(M.last_out, M.last_new[driver], (size_t)len);
+        }
+        M.last_new_len[driver] = -1;
+        taskEXIT_CRITICAL(&M.lock);
+        if (len >= 0) {
+            const esp_err_t err = write_blob(LAST_KEYS[driver], len > 0 ? M.last_out : NULL, (size_t)len, "the last expedition");
+            first = first != ESP_OK ? first : err;
+        }
+    }
+    return first;
 }
 static void write_photo(void)
 {
     static uint8_t blob[RB_PHOTO_BYTES];  // (app_main's: a copy taken out of the lock)
-    taskENTER_CRITICAL(&M.lock);
-    const int driver = M.photo_driver;
-    const bool gone = M.photo_gone;
-    memcpy(blob, M.photo_new, RB_PHOTO_BYTES);
-    taskEXIT_CRITICAL(&M.lock);
-    nvs_handle_t h;
-    if (nvs_open(GAMES_NS, NVS_READWRITE, &h) == ESP_OK) {
-        const esp_err_t err = gone ? nvs_erase_key(h, PHOTO_KEYS[driver]) : nvs_set_blob(h, PHOTO_KEYS[driver], blob, RB_PHOTO_BYTES);
-        if ((err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) || nvs_commit(h) != ESP_OK) {
-            ESP_LOGW(TAG, "the photo wasn't written (%s)", esp_err_to_name(err));
+    for (int driver = 0; driver < RB_DRIVERS; ++driver) {
+        taskENTER_CRITICAL(&M.lock);
+        const bool want = M.photo_want >> driver & 1, gone = M.photo_gone >> driver & 1;
+        if (want && !gone) {
+            memcpy(blob, M.photo_new[driver], RB_PHOTO_BYTES);
         }
-        nvs_close(h);
+        M.photo_want &= (uint8_t)~(1 << driver);
+        taskEXIT_CRITICAL(&M.lock);
+        nvs_handle_t h;
+        if (want && nvs_open(GAMES_NS, NVS_READWRITE, &h) == ESP_OK) {
+            const esp_err_t err = gone ? nvs_erase_key(h, PHOTO_KEYS[driver]) : nvs_set_blob(h, PHOTO_KEYS[driver], blob, RB_PHOTO_BYTES);
+            if ((err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) || nvs_commit(h) != ESP_OK) {
+                ESP_LOGW(TAG, "the photo wasn't written (%s)", esp_err_to_name(err));
+            }
+            nvs_close(h);
+        }
     }
 }
 static void write_prefs(void)
@@ -341,6 +485,10 @@ static void write_prefs(void)
         nvs_set_u32(h, BEST_KEY, p.best);
         nvs_set_blob(h, LEVELS_KEY, p.level, sizeof(p.level));
         nvs_set_blob(h, NEWS_KEY, p.news, sizeof(p.news));
+        nvs_set_blob(h, CONTROLS_KEY, p.controls, sizeof(p.controls));
+        nvs_set_u8(h, HAPTICS_KEY, p.haptics);
+        nvs_set_u8(h, MUSIC_KEY, p.music);
+        nvs_set_u8(h, BRIGHT_KEY, p.bright);
         nvs_commit(h);
         nvs_close(h);
     }
@@ -392,16 +540,18 @@ void app_main(void)
     }
     ESP_LOGI(TAG, "internal RAM free: %u after the speaker, %u after the network, %u after Bluetooth, %u after the panel", (unsigned)ram0,
              (unsigned)ram1, (unsigned)ram2, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-    M.save = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
     M.save_out = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
-    M.last_new = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
     M.last_out = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
     for (int d = 0; d < RB_DRIVERS; ++d) {
+        M.save[d] = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
+        M.copy[d] = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
+        M.last_new[d] = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
+        M.last_new_len[d] = -1;  // (none waiting)
+        M.photo_new[d] = heap_caps_malloc(RB_PHOTO_BYTES, MALLOC_CAP_SPIRAM);
         M.loaded[d] = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
         M.last[d] = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
         M.photo[d] = heap_caps_malloc(RB_PHOTO_BYTES, MALLOC_CAP_SPIRAM);
     }
-    M.photo_new = heap_caps_malloc(RB_PHOTO_BYTES, MALLOC_CAP_SPIRAM);
     M.board = heap_caps_malloc(RB_BOARD_CAP, MALLOC_CAP_SPIRAM);
     M.board_new = heap_caps_malloc(RB_BOARD_CAP, MALLOC_CAP_SPIRAM);
     M.board_out = heap_caps_malloc(RB_BOARD_CAP, MALLOC_CAP_SPIRAM);
@@ -419,21 +569,16 @@ void app_main(void)
     }
     play.want_save = want_save;
     play.want_aside = want_aside;
+    play.want_copy = want_copy;
     play.want_last = want_last;
     play.want_prefs = want_prefs;
     play.want_back = want_back;
     play.want_photo = want_photo;
     play.want_board = want_board;
-    {
-        nvs_handle_t h;
-        size_t len = RB_BOARD_CAP;
-        if (M.board && nvs_open(GAMES_NS, NVS_READONLY, &h) == ESP_OK) {
-            M.board_len = nvs_get_blob(h, BOARD_KEY, M.board, &len) == ESP_OK ? (int)len : 0;
-            nvs_close(h);
-        }
-        play.board = M.board_len > 0 ? M.board : NULL;
-        play.board_len = M.board_len;
-    }
+    load_board();
+    play.board = M.board_len > 0 ? M.board : NULL;
+    play.board_len = M.board_len;
+    play.board_locked = M.board_locked;
     nvs_stats_t stats = {0};
     nvs_get_stats(NULL, &stats);
     ESP_LOGI(TAG, "saved games: %d, %d, %d, %d bytes; photos %d%d%d%d; driver %d; NVS %u of %u entries used", M.loaded_len[0], M.loaded_len[1],
@@ -463,8 +608,11 @@ void app_main(void)
         xTaskNotifyWait(0, UINT32_MAX, &asks, portMAX_DELAY);
         // (what each write came to goes back to the game; a save set aside, or the last expedition kept, before one is
         // written in its place)
+        if (asks & ASK_COPY) {
+            keep_copies();
+        }
         if (asks & ASK_ASIDE) {
-            rb_play_written(RB_WRITE_ASIDE, copy_aside());
+            rb_play_written(RB_WRITE_ASIDE, copy_asides());
         }
         if (asks & ASK_LAST) {
             rb_play_written(RB_WRITE_LAST, write_last());

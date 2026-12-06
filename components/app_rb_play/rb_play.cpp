@@ -16,6 +16,7 @@
 #include "bsp/power.h"
 #include "driver/i2c_master.h"
 #include "driver/temperature_sensor.h"
+#include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -82,16 +83,48 @@ constexpr int64_t CARD_BOUNCE = 120000;  // a card's taps count from this long a
 constexpr int64_t CARD_GUARD = 500000;   // ...but the same spot tapped again only after this (a double tap: no second buy)
 constexpr int TAP_MOVE = 18;
 constexpr float COUNTDOWN = 1.8f;      // the getting-ready count, s (the tilt levels as the board is held)
+// A board set down mid-drive, tilt steering (flat reads as up to full pedal): still for SET_DOWN_S with no touch, button
+// or stick, its tilt asking the truck to drive or the truck stopped, the game pauses (and the pause card lets the board
+// sleep). Still: gravity's direction within STILL_DEG of where it pointed as the stillness began, and the gyro's turn
+// under STILL_DPS (from its own offset, learned only while still: a gyro lying still reads a little turn), both
+// averaged over STILL_AVG s so a buzz from the motor or the speaker doesn't count. Desk-still only: a hand's sway and
+// drift are well past these. The log's stillness line (every STILL_LOG_US while playing) is what to set them by.
+constexpr float STILL_AVG = 0.4f, STILL_DEG = 0.25f, STILL_DPS = 0.5f, STILL_LEARN = 3;  // (s of the offset learned)
+constexpr float SET_DOWN_S = 2.5f, STOPPED_MS = 0.3f;
+constexpr float SET_DOWN_WAIT_S = 60;  // a card, the map or a summit's view up (the world waits, or a view to look at)
+constexpr float LIFT_DEG = 6;          // Resume with the board lying still waits for it lifted: this far from how it lay
+constexpr int64_t STILL_LOG_US = 3000000;
 constexpr uint8_t DEFAULT_IMU_MAP = 8; // Glimdock's mapping of the IMU's axes to the screen's (NVS mshell/imumap)
 constexpr int MINI_CX_FRAME = 31, MINI_CY_FRAME = 179;  // Ridgeback's minimap, in the frame's pixels (a tap there opens its map)
 constexpr int COMPASS_X_FRAME = 120, COMPASS_Y_FRAME = 78;  // and its compass (a tap there turns the view back behind the truck)
 
-constexpr int TOGGLES = 6;
-const char *TOGGLE_NAMES[TOGGLES] = {"Tilt", "Flip", "Sound", "Speed", "Pedals", "Room sensors"};
-const char *TOGGLE_WHAT[TOGGLES] = {"Steer and drive by tilting the board", "Tip the other way to drive forward", "The engine, the land and the music",
-                                    "The truck's speed over the minimap", "The module's buttons drive and brake", "Dims in the dark, wakes as you near"
-                                   };
-const char *TOGGLE_ALONE[TOGGLES] = {"", "", "", "", "With the Interaction module's buttons", "With the Interaction module's sensors"};
+// The settings card, two pages of six rows: the driving one's own controls (each driver keeps theirs) and the way to
+// the second, the board's own; under them the volume, or (the second) Vibe Mode, the version and the battery.
+constexpr int SET_ROWS = 6;
+enum { SET_TILT, SET_FLIP, SET_PEDALS, SET_THUMB, SET_MORE, SET_NOTE };               // the first page's rows
+enum { SET_SOUND, SET_MUSIC, SET_HAPTICS, SET_BRIGHT, SET_SPEED, SET_ROOM };         // the second's
+const char *const SET_NAMES[2][SET_ROWS] = {{"Tilt", "Flip", "Pedals", "Steering", "More settings", ""},
+    {"Sound", "Music", "Vibration", "Brightness", "Speed", "Room sensors"}
+};
+const char *const SET_WHAT[2][SET_ROWS] = {
+    {
+        "Steer and drive by tilting the board", "Tip the other way to drive forward", "The module's buttons drive and brake",
+        "Two thumbs: which one steers", "Sound, vibration, screen, Vibe Mode", ""
+    },
+    {
+        "The engine, the land and the music", "The tunes (not the engine or the land)", "The motor's knocks and rumble",
+        "Auto follows the room's light", "The truck's speed over the minimap", "Dims in the dark, wakes as you near"
+    }
+};
+const char *const SET_ALONE = "With the Interaction module";  // (Pedals and the room sensors, none fitted)
+const char *const HAPTIC_NAMES[3] = {"Off", "Light", "Full"};
+const char *const BRIGHT_NAMES[5] = {"Auto", "25%", "50%", "75%", "100%"};
+constexpr int BRIGHT_LEVELS[5] = {0, 25, 50, 75, 100};  // (the panel's brightness, per cent; 0: auto)
+constexpr int PILL_W = 84, PILL_H = 28;
+constexpr int VIBE_X = TC_X + 24, VIBE_W = 150;  // the second page's Vibe Mode button (in the volume's place)
+// The battery (its gauge's charge): low, the title and the pause card say so; nearly empty while playing, the game is
+// saved and paused (once, until it is charged) before the board gives out.
+constexpr int BAT_LOW = 15, BAT_EMPTY = 5;
 // Asleep: the title or the pause card left alone this long goes dark (no game drawn, the panel dim), until a touch, a
 // button or (the room sensors on) someone moving near the board wakes it.
 constexpr int64_t SLEEP_US = 180000000;
@@ -159,6 +192,20 @@ struct Finger {
     bool look = false, steer = false, pedal = false;
 };
 
+// How still the board lies (SET_DOWN_S), in the IMU's own axes.
+struct Stillness {
+    float g[3] = {0, 0, 1}, w[3] = {};  // gravity (g) and the gyro (degrees a second), averaged over STILL_AVG
+    float ref[3] = {0, 0, 1}, w0[3] = {};  // gravity's direction as this stillness began; the gyro then (its offset unknown)
+    float off[3] = {}, learned = 0;     // the gyro's own offset, learned only while still, and for how long (s)
+    float s = 0, level_s = 0;           // still for how long (s); gravity alone (its direction within STILL_DEG)
+    float deg = 0, dps = 0, n = 1;      // gravity's turn since the stillness began (degrees), the gyro's turn, gravity (g)
+    float peak_deg = 0, peak_dps = 0, peak_raw = 0;  // the most of each since the last log line (raw: a sample, not averaged)
+    float lay[3] = {0, 0, 1};           // where it last lay still (a Resume waits for it lifted from there), and when
+    int64_t lay_at = -10000000;
+    int64_t quiet_at = 0;               // the last touch, button or stick (or the count's end)
+    int64_t log_at = 0;
+};
+
 struct {
     rb_play_config_t cfg = {};
     rb_prefs_t prefs = {};
@@ -168,6 +215,9 @@ struct {
     // tilt
     float g[3] = {0, 0, 1}, pitch0 = 0, roll0 = 0;
     bool level_now = true;
+    // a board set down mid-drive: its stillness; paused so; a Resume waiting for it lifted
+    Stillness still;
+    bool set_down = false, lift_wait = false;
     // touch
     Finger f[2];
     int tap_sx = -1, tap_sy = -1;  // the last tap: where its finger went down (panel pixels)
@@ -208,9 +258,17 @@ struct {
     uint8_t *board = nullptr;               // the trail board the drivers share (PSRAM), its length, and the game's seq of it
     int board_len = 0;
     uint32_t board_seq = 0;
+    bool board_locked = false;              // the one there is another build's (rb_play_config_t): kept as it is, unwritten
     int heat = 0, heat_test = 0;            // 0 cool, 1 warm, 2 hot (HEAT_FRAME_US)
     int64_t heat_at = 0;
     int title_card = TC_NONE;               // a card over the title: the drivers, or the settings
+    int title_seen = TC_NONE, page_seen = 0;  // the one (and its page) the taps were last guarded for (card_at: when it changed)
+    int set_page = 0;                       // the settings card's page: 0 the driving one's controls, 1 the board's
+    int ctl_driver = -1;                    // whose controls are in use (prefs.controls: each driver's own)
+    int64_t vibe_at = 0;                    // Vibe Mode tapped once: a second tap within CONFIRM_US leaves for it
+    bool low_paused = false;                // the battery nearly empty: the game saved and paused (once, until charged)
+    rb_stick_t stick = {};                  // the Joystick module this frame (rb_input_stick), and its keys last frame
+    uint8_t stick_prev = 0;
     // a slow change asked for (seconds of making a land): its button is drawn pressed and the card says what comes
     // first, then (once that frame is out) it is made
     int busy = BUSY_NONE;
@@ -858,6 +916,59 @@ const char *unread_line(int d)
            : "This Ridgeback can't read the saved expedition. Start a new one keeps it aside, safe.";
 }
 
+// The battery: its charge known, not charging (its current going out), at or under a mark.
+bool battery_under(int mark)
+{
+    return S.bat_soc >= 0 && S.bat_ma <= 0 && S.bat_soc <= mark;
+}
+// The battery in a few words (the title, the pause card); "": not known.
+const char *battery_words()
+{
+    static char s[32];
+    if (S.bat_soc < 0) {
+        return "";
+    }
+    snprintf(s, sizeof(s), S.bat_ma > 0 ? "Charging: %d%%" : "Battery %d%%", std::clamp(S.bat_soc, 0, 100));
+    return s;
+}
+// The battery low, or nearly empty, as a line for the ribbon and the pause card; nullptr: neither.
+const char *battery_note()
+{
+    static char s[96];
+    if (!battery_under(BAT_LOW)) {
+        return nullptr;
+    }
+    snprintf(s, sizeof(s), battery_under(BAT_EMPTY) ? "The battery is nearly empty (%d%%): the game is saved. Charge the board to play on."
+             : "The battery is low (%d%%): charge the board soon.", S.bat_soc);
+    return s;
+}
+
+// Each driver's own controls (prefs.controls): the driving one's are in use (tilt, flip, pedals, right_thumb) and kept
+// as they change; another driver takes theirs (none kept yet: the ones in use, kept as theirs).
+uint8_t controls_now()
+{
+    return uint8_t(RB_CTL_KEPT | (S.prefs.tilt ? RB_CTL_TILT : 0) | (S.prefs.flip ? RB_CTL_FLIP : 0) | (S.prefs.pedals ? RB_CTL_PEDALS : 0) |
+                   (S.prefs.right_thumb ? RB_CTL_RIGHT : 0));
+}
+void use_controls()
+{
+    const int d = S.prefs.driver;
+    if (d == S.ctl_driver) {
+        return;
+    }
+    S.ctl_driver = d;
+    const uint8_t was = controls_now(), c = S.prefs.controls[d];
+    if (c & RB_CTL_KEPT) {
+        S.prefs.tilt = c & RB_CTL_TILT, S.prefs.flip = c & RB_CTL_FLIP, S.prefs.pedals = c & RB_CTL_PEDALS, S.prefs.right_thumb = c & RB_CTL_RIGHT;
+    }
+    if (controls_now() != was || c != controls_now()) {  // (theirs now in use, or kept as theirs: written)
+        S.prefs.controls[d] = controls_now();
+        if (S.cfg.want_prefs) {
+            S.cfg.want_prefs(&S.prefs);
+        }
+    }
+}
+
 // The ribbon's line: what the game is (a driver with no expedition), else their notes in turn and a tip.
 const char *ribbon_line()
 {
@@ -868,8 +979,14 @@ const char *ribbon_line()
     if (S.hot_note[0] && S.ribbon % 2 == 0) {  // (the board too hot: every other line)
         return S.hot_note;
     }
+    if (battery_note() && S.ribbon % 2 == 1) {  // (the battery low: every other line)
+        return battery_note();
+    }
     if (S.state[d] >= RB_SAVE_NEWER) {
         return unread_line(d);
+    }
+    if (S.board_locked && S.ribbon % 3 == 1) {  // (another build's trail board: every third line)
+        return "The trail board is another Ridgeback's: kept as it is, so the times set here aren't kept on it.";
     }
     if (S.store_len[d] <= 0) {
         return TAGLINE;
@@ -926,6 +1043,7 @@ void draw_title(rb_overlay_t *o)
 {
     rb_fill_fade(o, 0, 250, 175, 0);  // shade under the words, as Glimdock's title does
     rb_fill_fade(o, 330, 150, 0, 160);
+    rb_text(o, RB_TEXT_13, 0, 32, PW, RB_ALIGN_CENTER, battery_under(BAT_LOW) ? BRASS : CREAM2, 255, 0, 1, battery_words());  // (over the plaque)
     // the emblem breaking the left end of a stitched leather plaque, the name lettered beside it
     rb_fill_round(o, 56, 66, 380, 72, 18, BLACK, 90);
     rb_fill_round(o, 52, 60, 380, 72, 18, LEATHER, 240);
@@ -961,9 +1079,16 @@ void draw_title(rb_overlay_t *o)
     raised(o, SET_X, SET_Y, SET_W, SET_H + 4, SET_H / 2, PAPER_L, PAPER_E, 255, false);
     icon(o, games::ICON_COG, SET_X + 16, SET_Y + (SET_H - 24) / 2, INK, INK3, 255);
     rb_text(o, RB_TEXT_16, SET_X + 46, SET_Y + (SET_H - rb_text_height(RB_TEXT_16)) / 2, SET_W - 56, RB_ALIGN_LEFT, INK, 255, 0, 1, "Settings");
+    if (S.stick.fitted || S.stick.clash) {  // the Joystick module: how it plays (learning its stick: its card in the hint's place)
+        rb_text(o, RB_TEXT_13, 50, 414, PW - 100, RB_ALIGN_CENTER, CREAM2, 255, 1, 2, S.stick.fitted && S.stick.stage < 2 ? ""
+                : S.stick.fitted ? "The joystick steers and drives  \xC2\xB7  its keys 1 to 4 press the buttons, B is the tap  \xC2\xB7  drag to turn the view"
+                : "The joystick needs the right slot beside the Interaction module: swap them round to use both");
+        return;
+    }
     rb_text(o, RB_TEXT_13, 50, 414, PW - 100, RB_ALIGN_CENTER, CREAM2, 255, 1, 2,
             S.prefs.tilt ? (S.prefs.pedals && S.module ? "Tilt to steer, the module's buttons drive and brake  \xC2\xB7  drag to turn the view  \xC2\xB7  tap for the menu"
                             : "Tilt to steer and drive  \xC2\xB7  drag to turn the view  \xC2\xB7  tap for the menu, the minimap for the map")
+            : S.prefs.right_thumb ? "Right thumb steers, left thumb drives  \xC2\xB7  drag along the top to turn the view, tap it for the menu"
             : "Left thumb steers, right thumb drives  \xC2\xB7  drag along the top to turn the view, tap it for the menu");
 }
 
@@ -1094,6 +1219,65 @@ void draw_level_card(rb_overlay_t *o)
 }
 
 // Over the title: the drivers, a row each (a tap: that one drives), or the settings (a switch a row, the volume).
+// A setting's pill (a choice tapped round): its word on brass, or on paper for the first (off).
+void setting_pill(rb_overlay_t *o, int x, int y, const char *word, bool first)
+{
+    rb_fill_round(o, x, y + 3, PILL_W, PILL_H - 3, (PILL_H - 3) / 2, first ? PAPER_E : BRASS_D, 255);
+    rb_fill_round(o, x, y, PILL_W, PILL_H - 3, (PILL_H - 3) / 2, first ? PAPER_D : BRASS, 255);
+    rb_text(o, RB_TEXT_13, x, y + (PILL_H - 3 - rb_text_height(RB_TEXT_13)) / 2, PILL_W, RB_ALIGN_CENTER, INK, 255, 0, 1, word);
+}
+
+// The settings card's rows (SET_ROWS), and under them the volume, or Vibe Mode, the version and the battery.
+void draw_settings(rb_overlay_t *o)
+{
+    const int page = S.set_page;
+    for (int i = 0; i < SET_ROWS; ++i) {
+        const int y = TC_ROW0 + i * TC_ROW_H;
+        if (i < SET_ROWS - 1) {
+            rb_fill_round(o, TC_X + 20, y + TC_ROW_H - 4, TC_W - 40, 1, 0, PAPER_E, 255);
+        }
+        if (page == 0 && i == SET_NOTE) {  // (whose these are, and the AI key)
+            char note[112];
+            snprintf(note, sizeof(note), "These are %s's own: each driver keeps theirs. The AI key pauses and resumes the game.", DRIVER_NAMES[S.prefs.driver]);
+            rb_text(o, RB_TEXT_13, TC_X + 24, y + 3, TC_W - 48, RB_ALIGN_CENTER, INK2, 255, 1, 2, note);
+            continue;
+        }
+        const bool dim = ((page == 0 && i == SET_PEDALS) || (page == 1 && i == SET_ROOM)) && !S.module;  // (no module fitted)
+        rb_text(o, RB_TEXT_16, TC_X + 24, y + 2, 200, RB_ALIGN_LEFT, INK, dim ? 140 : 255, 0, 1, SET_NAMES[page][i]);
+        const bool pill = (page == 0 && i == SET_THUMB) || (page == 1 && (i == SET_HAPTICS || i == SET_BRIGHT));
+        rb_text(o, RB_TEXT_13, TC_X + 24, y + 22, pill ? TC_W - 56 - PILL_W : TC_W - 110, RB_ALIGN_LEFT, INK2, dim ? 140 : 255, 1, 1,  // (clear of it)
+                dim ? SET_ALONE : SET_WHAT[page][i]);
+        const int px = TC_X + TC_W - 24 - PILL_W, sx = TC_X + TC_W - 72;
+        if (page == 0 && i == SET_THUMB) {
+            setting_pill(o, px, y + 5, S.prefs.right_thumb ? "Right" : "Left", false);
+        } else if (page == 0 && i == SET_MORE) {
+            icon(o, games::ICON_NEXT, TC_X + TC_W - 62, y + 7, INK, INK3, 255);
+        } else if (page == 0) {
+            draw_switch(o, sx, y + 4, i == SET_TILT ? S.prefs.tilt : i == SET_FLIP ? S.prefs.flip : S.prefs.pedals, dim);
+        } else if (i == SET_HAPTICS) {
+            setting_pill(o, px, y + 5, HAPTIC_NAMES[std::min<int>(S.prefs.haptics, 2)], S.prefs.haptics == 0);
+        } else if (i == SET_BRIGHT) {
+            setting_pill(o, px, y + 5, BRIGHT_NAMES[std::min<int>(S.prefs.bright, 4)], false);
+        } else {
+            const bool on = i == SET_SOUND ? S.prefs.sound : i == SET_MUSIC ? S.prefs.music : i == SET_SPEED ? S.prefs.speed : S.prefs.room;
+            draw_switch(o, sx, y + 4, on, dim || (i == SET_MUSIC && !S.prefs.sound));
+        }
+    }
+    if (page == 0) {
+        draw_volume(o, VOL_TITLE_Y, true);
+        return;
+    }
+    const bool armed = S.vibe_at && esp_timer_get_time() - S.vibe_at < CONFIRM_US;  // (a second tap leaves for it)
+    raised(o, VIBE_X, VOL_TITLE_Y, VIBE_W, VOL_H + 4, VOL_H / 2, armed ? RUST : PAPER_L, armed ? RUST_D : PAPER_E, 255, false);
+    rb_text(o, RB_TEXT_16, VIBE_X, VOL_TITLE_Y + (VOL_H - rb_text_height(RB_TEXT_16)) / 2, VIBE_W, RB_ALIGN_CENTER, armed ? CREAM : INK, 255, 0, 1,
+            armed ? "Tap again" : "Vibe Mode");
+    char version[48];
+    snprintf(version, sizeof(version), "Ridgeback %s", esp_app_get_description()->version);
+    const int rx = VIBE_X + VIBE_W + 12, rw = TC_X + TC_W - 24 - rx;
+    rb_text(o, RB_TEXT_13, rx, VOL_TITLE_Y - 1, rw, RB_ALIGN_RIGHT, INK2, 255, 0, 1, version);
+    rb_text(o, RB_TEXT_13, rx, VOL_TITLE_Y + 17, rw, RB_ALIGN_RIGHT, battery_under(BAT_LOW) ? RUST : INK2, 255, 0, 1, battery_words());
+}
+
 void draw_title_card(rb_overlay_t *o)
 {
     if (S.title_card == TC_PHOTO) {
@@ -1105,8 +1289,10 @@ void draw_title_card(rb_overlay_t *o)
         return;
     }
     rb_fill_fade(o, 0, PH, 150, 150);
-    card(o, TC_X, TC_Y, TC_W, TC_H, S.title_card == TC_DRIVERS ? "Drivers" : "Settings", S.title_card == TC_DRIVERS ? games::ICON_TRUCK : games::ICON_COG, TC_W - 80);
-    rb_text(o, RB_TEXT_16, TC_X + TC_W - 92, TC_Y + 7 + (HEAD_H - rb_text_height(RB_TEXT_16)) / 2, 70, RB_ALIGN_RIGHT, CREAM, 255, 0, 1, "Done");
+    const bool more = S.title_card == TC_SETTINGS && S.set_page;  // (the settings' second page: its band goes back)
+    card(o, TC_X, TC_Y, TC_W, TC_H, S.title_card == TC_DRIVERS ? "Drivers" : more ? "More settings" : "Settings",
+         S.title_card == TC_DRIVERS ? games::ICON_TRUCK : games::ICON_COG, TC_W - 80);
+    rb_text(o, RB_TEXT_16, TC_X + TC_W - 92, TC_Y + 7 + (HEAD_H - rb_text_height(RB_TEXT_16)) / 2, 70, RB_ALIGN_RIGHT, CREAM, 255, 0, 1, more ? "Back" : "Done");
     if (S.title_card == TC_DRIVERS) {
         for (int d = 0; d < RB_DRIVERS; ++d) {
             const int y = TC_ROW0 + d * (TC_DRV_H + 6);
@@ -1159,19 +1345,7 @@ void draw_title_card(rb_overlay_t *o)
                 "Tap a driver to drive, their level to change it. Easy: cheap tows, no damage. Hard: dear fuel, a short slate.");
         return;
     }
-    const bool v[TOGGLES] = {S.prefs.tilt, S.prefs.flip, S.prefs.sound, S.prefs.speed, S.prefs.pedals, S.prefs.room};
-    for (int i = 0; i < TOGGLES; ++i) {
-        const int y = TC_ROW0 + i * TC_ROW_H;
-        const bool dim = i >= 4 && !S.module;  // (Pedals and the room sensors: dim without the module)
-        rb_text(o, RB_TEXT_16, TC_X + 24, y + 2, 200, RB_ALIGN_LEFT, INK, dim ? 140 : 255, 0, 1, TOGGLE_NAMES[i]);
-        rb_text(o, RB_TEXT_13, TC_X + 24, y + 22, TC_W - 110, RB_ALIGN_LEFT, INK2, dim ? 140 : 255, 1, 1,  // (one line, clear of the switch)
-                dim ? TOGGLE_ALONE[i] : TOGGLE_WHAT[i]);
-        draw_switch(o, TC_X + TC_W - 72, y + 4, v[i], dim);
-        if (i < TOGGLES - 1) {
-            rb_fill_round(o, TC_X + 20, y + TC_ROW_H - 4, TC_W - 40, 1, 0, PAPER_E, 255);
-        }
-    }
-    draw_volume(o, VOL_TITLE_Y, true);
+    draw_settings(o);
 }
 
 // A write of app_main's that didn't go through (the last of its kind: a save, the trail board, a last expedition kept),
@@ -1197,6 +1371,8 @@ void draw_paused(rb_overlay_t *o)
 {
     rb_fill_fade(o, 0, PH, 150, 150);
     card(o, 40, 108, 400, 342, "Paused", games::ICON_NONE, 380);
+    rb_text(o, RB_TEXT_13, 280, 115 + (HEAD_H - rb_text_height(RB_TEXT_13)) / 2, 140, RB_ALIGN_RIGHT, battery_under(BAT_LOW) ? HI : CREAM2, 255, 0, 1,
+            battery_words());  // (the battery, at the band's end)
     rb_text(o, RB_TEXT_13, 60, 168, PW - 120, RB_ALIGN_CENTER, INK2, 255, 1, 1, S.goal);  // (what is next: under the band)
     raised(o, 140, 196, 200, 58, 27, RUST, RUST_D, 255, false);
     rb_text(o, RB_TEXT_20, 140, 196 + (54 - rb_text_height(RB_TEXT_20)) / 2, 200, RB_ALIGN_CENTER, CREAM, 255, 0, 1, "Resume");
@@ -1210,6 +1386,9 @@ void draw_paused(rb_overlay_t *o)
     rb_text(o, RB_TEXT_13, 60, 404, PW - 120, RB_ALIGN_CENTER, INK2, 255, 1, 2,
             leaving ? going
             : unsaved ? unsaved
+            : S.lift_wait ? "Lift the board to play on, or Resume again to play as it lies."
+            : battery_note() ? battery_note()
+            : S.set_down ? "The board was set down, so the game paused."
             : S.hot_note[0] ? S.hot_note
             : S.heat ? "The board is warm: the game runs a little slower until it cools."
             : "Tilt levels to how you hold the board on resume.");
@@ -1320,6 +1499,15 @@ bool update_hud(int64_t now)
         const size_t n = strlen(key);
         snprintf(key + n, sizeof(key) - n, "|%u", unsigned(saves));
     }
+    {
+        // (the board set down: the pause card says so, and a Resume waiting for it lifted; the settings' page and its
+        // new ones, Vibe Mode tapped once; the battery)
+        const size_t n = strlen(key);
+        const bool vibe = S.vibe_at && now - S.vibe_at < CONFIRM_US;
+        snprintf(key + n, sizeof(key) - n, "|%d|%d|%d|%d|%d", int(S.set_down) + 2 * int(S.lift_wait) + 4 * S.set_page + 8 * int(vibe) + 16 * int(S.low_paused),
+                 S.prefs.right_thumb + 2 * S.prefs.music + 4 * S.prefs.haptics + 16 * S.prefs.bright, S.bat_soc, S.bat_ma > 0,
+                 S.stick.fitted ? S.stick.stage : S.stick.clash ? -2 : -1);  // (and the Joystick module's calibration)
+    }
     if (!strcmp(key, S.drawn)) {
         return false;
     }
@@ -1357,6 +1545,15 @@ bool update_hud(int64_t now)
         draw_paused(o);
         break;
     }
+    if (S.stick.fitted && S.stick.stage < 2) {  // the Joystick module learning its stick: what to do, over whatever is up
+        const int y = S.mode == Mode::Title ? 398 : 100;  // (the title: in its hint's place)
+        rb_fill_round(o, 63, y + 3, 360, 58, 14, BLACK, 90);
+        rb_fill_round(o, 60, y, 360, 58, 14, LEATHER, 245);
+        stitch(o, 64, y + 4, 352, 50, LEATHER_L, 10);
+        rb_text(o, RB_TEXT_16, 70, y + 6, 340, RB_ALIGN_CENTER, CREAM, 255, 0, 1, S.stick.stage == 0 ? "Circle the joystick round its edge" : "Now let the joystick go");
+        rb_text(o, RB_TEXT_13, 70, y + 30, 340, RB_ALIGN_CENTER, CREAM2, 255, 0, 1,
+                S.stick.stage == 0 ? "a few times: it learns how far it reaches" : "it learns where its middle is");
+    }
     return true;
 }
 
@@ -1380,6 +1577,109 @@ void read_tilt(const rb_motion_t &m)
     for (int k = 0; k < 3; ++k) {
         S.g[k] += 0.5f * (v[k] - S.g[k]);
     }
+}
+
+// The angle between two directions, degrees (any lengths; exact to a small angle, as acos near 1 isn't).
+float angle_to(const float u[3], const float v[3])
+{
+    const float cx = u[1] * v[2] - u[2] * v[1], cy = u[2] * v[0] - u[0] * v[2], cz = u[0] * v[1] - u[1] * v[0];
+    return atan2f(sqrtf(cx * cx + cy * cy + cz * cz), u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) * 57.29578f;
+}
+
+// How still the board lies, each frame (SET_DOWN_S).
+void measure_still(const rb_motion_t &m, float dt, int64_t now)
+{
+    Stillness &k = S.still;
+    if (!m.ok) {
+        k.s = k.level_s = 0;
+        return;
+    }
+    const float a = std::min(1.0f, dt / STILL_AVG);
+    float n = 0;
+    for (int i = 0; i < 3; ++i) {
+        k.g[i] += a * (m.accel[i] - k.g[i]);
+        k.w[i] += a * (m.gyro[i] - k.w[i]);
+        n += k.g[i] * k.g[i];
+    }
+    k.n = sqrtf(n);
+    k.deg = angle_to(k.ref, k.g);
+    k.peak_deg = std::max(k.peak_deg, k.deg);
+    if (k.deg < STILL_DEG && k.n > 0.8f && k.n < 1.2f) {
+        k.level_s += dt;
+    } else {  // (gravity turned: a stillness begins again from here)
+        k.level_s = 0;
+        for (int i = 0; i < 3; ++i) {
+            k.ref[i] = k.g[i] / std::max(k.n, 1e-3f), k.w0[i] = k.w[i];
+        }
+    }
+    const bool learned = k.learned >= STILL_LEARN;
+    float w = 0, steady = 0, raw = 0;
+    for (int i = 0; i < 3; ++i) {
+        const float d = k.w[i] - (learned ? k.off[i] : k.w0[i]), e = k.w[i] - k.w0[i], r = m.gyro[i] - (learned ? k.off[i] : k.w[i]);
+        w += d * d, steady += e * e, raw += r * r;
+    }
+    k.dps = sqrtf(w);
+    k.peak_dps = std::max(k.peak_dps, k.dps), k.peak_raw = std::max(k.peak_raw, sqrtf(raw));
+    if (k.level_s > 0 && k.dps < STILL_DPS) {
+        k.s += dt;
+        if (k.s > 1) {  // (a while still: the gyro's own offset learned, and where it lies)
+            for (int i = 0; i < 3; ++i) {
+                k.off[i] = k.learned > 0 ? k.off[i] + std::min(1.0f, dt / 2) * (k.w[i] - k.off[i]) : k.w[i];
+                k.lay[i] = k.g[i] / k.n;
+            }
+            k.learned += dt, k.lay_at = now;
+        }
+        return;
+    }
+    k.s = 0;
+    if (sqrtf(steady) >= STILL_DPS) {  // (the gyro's turn changed: its stillness begins again from here)
+        for (int i = 0; i < 3; ++i) {
+            k.w0[i] = k.w[i];
+        }
+    } else if (learned && k.level_s > 4) {  // (gravity unmoved, the gyro steady, yet the offset reads a turn: it drifted,
+        k.learned = 0;                       // as it does as the board warms, and is learned again)
+    }
+}
+
+// The stillness numbers, a line every few seconds while playing: what SET_DOWN_S's marks are set by, from a desk's log.
+void log_still(int64_t now)
+{
+    Stillness &k = S.still;
+    if (now < k.log_at) {
+        return;
+    }
+    k.log_at = now + STILL_LOG_US;
+    ESP_LOGI(TAG, "still %.1f s (gravity alone %.1f s): gravity turned %.2f deg (most %.2f), gyro %.2f dps (most %.2f, a sample %.1f), "
+             "%.3f g; its offset %.2f %.2f %.2f (%s)", double(k.s), double(k.level_s), double(k.deg), double(k.peak_deg), double(k.dps),
+             double(k.peak_dps), double(k.peak_raw), double(k.n), double(k.off[0]), double(k.off[1]), double(k.off[2]),
+             k.learned >= STILL_LEARN ? "learned" : "learning");
+    k.peak_deg = k.peak_dps = k.peak_raw = 0;
+}
+
+// A board set down mid-drive (SET_DOWN_S): paused now? asked: the pedal the game is given (the tilt's, unless a stick or
+// the module's keys took it); pad: a controller is on.
+bool set_down_now(float asked, bool pad, int64_t now)
+{
+    const Stillness &k = S.still;
+    if (!S.prefs.tilt || S.scanning || now - k.quiet_at < int64_t(SET_DOWN_S * 1e6f)) {
+        return false;
+    }
+    const bool waits = S.menu.open || S.hud.map || S.hud.cinematic > 0.5f;  // (the world waits, or a view to look at)
+    const bool drives = !waits && asked != 0;
+    if (pad && !drives) {  // (a controller's: the board stood where it is on purpose, the truck stopped by its player)
+        return false;
+    }
+    return drives ? k.s >= SET_DOWN_S : k.s >= (waits ? SET_DOWN_WAIT_S : SET_DOWN_S) && (waits || S.hud.speed < STOPPED_MS);
+}
+
+// The board lying still, or so a moment ago (a tap on its glass jolts it); lifted from where it lay.
+bool lying(int64_t now)
+{
+    return S.still.s > 1 || now - S.still.lay_at < 1500000;
+}
+bool lifted()
+{
+    return angle_to(S.still.lay, S.still.g) > LIFT_DEG;
 }
 
 // The fingers to the game's input (and the HUD's taps), as Glimdock's Games app does.
@@ -1418,7 +1718,7 @@ games::Input read_controls(const rb_touch_t &t, int64_t now, bool *pause_tap, in
             f.x = t.x[best], f.y = t.y[best];
             if (thumbs && f.button >= 0 && abs(f.x - f.sx) + abs(f.y - f.sy) > TAP_MOVE * 3 / 2) {  // a thumb that slid off a button: it steers
                 f.button = -1;
-                f.steer = f.sx < PW / 2, f.pedal = !f.steer, f.look = false;
+                f.steer = (f.sx < PW / 2) != S.prefs.right_thumb, f.pedal = !f.steer, f.look = false;
             }
             continue;
         }
@@ -1467,7 +1767,7 @@ games::Input read_controls(const rb_touch_t &t, int64_t now, bool *pause_tap, in
                         f.look = true;  // the map up: any finger drags it
                     } else if (thumbs) {
                         f.look = f.sy < TOP_BAND;
-                        f.steer = !f.look && f.sx < PW / 2;
+                        f.steer = !f.look && (f.sx < PW / 2) != S.prefs.right_thumb;  // (the steering thumb's half)
                         f.pedal = !f.look && !f.steer;
                     } else {
                         f.look = true;  // tilt steers: a finger turns the view
@@ -1493,6 +1793,27 @@ games::Input read_controls(const rb_touch_t &t, int64_t now, bool *pause_tap, in
         }
     }
     return in;
+}
+
+// The Joystick module's part of the input, once it has learned its stick: it steers and drives (with tilt steering
+// always, in the tilt's place; with two thumbs, while it is pushed), its keys 1 to 4 press the HUD's buttons and B is
+// the tap.
+void stick_input(games::Input &in, uint8_t pressed)
+{
+    if (!S.stick.fitted || S.stick.stage != 2) {
+        return;
+    }
+    if (fabsf(S.stick.x) > 0.1f || fabsf(S.stick.y) > 0.1f || S.prefs.tilt) {  // (a stick a hair off its middle: the thumbs drive)
+        in.x = S.stick.x, in.y = S.stick.y, in.absolute = true;
+    }
+    if (S.mode == Mode::Play && !S.menu.open) {
+        for (int k = 1; k < RB_STICK_KEYS; ++k) {
+            if (pressed & (1 << k)) {
+                in.button = k - 1;
+            }
+        }
+        in.action = in.action || (pressed & 1);
+    }
 }
 
 // A tap's position on the menu card (rows, close) or the title screen.
@@ -1532,6 +1853,10 @@ void start_play(bool fresh)
                 return;
             }
             S.done[d] = S.game->progress();  // (a save from before progress was kept: known from here)
+            if (games::ridgeback_other_build(*S.game) && S.cfg.want_copy) {  // (another build's: kept aside as it was first)
+                S.cfg.want_copy(d, S.store[d], S.store_len[d]);
+                ESP_LOGI(TAG, "%s's save is another build's: a copy kept aside", DRIVER_NAMES[d]);
+            }
         } else {
             S.game->reset(seed, false);
         }
@@ -1547,6 +1872,21 @@ void start_play(bool fresh)
     S.mode = Mode::Ready;
     S.ready_left = COUNTDOWN;
     S.level_now = true;
+    S.set_down = S.lift_wait = false;
+}
+
+// Resume (a tap, the AI key): at once, unless tilt steers and the board lies still (the count would level the tilt to
+// it lying there, and lifting it would read as full pedal): then once it is lifted. Asked again while it waits: at once.
+// (The Joystick module, once it has learned its stick, steers in the tilt's place: at once.)
+void resume(int64_t now)
+{
+    const bool tilt = S.prefs.tilt && !(S.stick.fitted && S.stick.stage == 2);
+    if (tilt && !S.lift_wait && lying(now) && !lifted()) {
+        S.lift_wait = true;
+        ESP_LOGI(TAG, "resume: once the board is lifted");
+        return;
+    }
+    start_play(false);
 }
 
 // An expedition ended for a new one (the logbook's A new land, Start over): its last save (made as the card asked for
@@ -1581,7 +1921,7 @@ void bring_back(int d)
 // The trail board, if a run changed it: kept for all the drivers.
 void keep_board()
 {
-    if (!S.board) {
+    if (!S.board || S.board_locked) {  // (another build's there: kept as it is, these runs' times not kept)
         return;
     }
     const int n = games::ridgeback_board_get(*S.game, S.board, RB_BOARD_CAP, &S.board_seq);
@@ -1737,11 +2077,86 @@ void take_writes(int64_t now)
     }
 }
 
+// A tap on the settings card, under its band: a row's setting changed (and kept), the volume, the second page, or
+// Vibe Mode (tapped twice).
+void settings_tap(int tx, int ty)
+{
+    int row = -1;
+    for (int i = 0; i < SET_ROWS; ++i) {
+        if (in_box(tx, ty, TC_X + 10, TC_ROW0 + i * TC_ROW_H - 4, TC_W - 20, TC_ROW_H)) {
+            row = i;
+        }
+    }
+    if (S.set_page == 0) {
+        set_volume(volume_tap(tx, ty, VOL_TITLE_Y));
+        if (row == SET_MORE) {
+            S.set_page = 1, S.vibe_at = 0;
+        }
+        if (row < 0 || row >= SET_MORE) {
+            return;
+        }
+        bool *const v[4] = {&S.prefs.tilt, &S.prefs.flip, &S.prefs.pedals, &S.prefs.right_thumb};
+        *v[row] = !*v[row];
+        S.prefs.controls[S.prefs.driver] = controls_now();  // (the driving one's own)
+    } else if (in_box(tx, ty, VIBE_X - 6, VOL_TITLE_Y - 6, VIBE_W + 12, VOL_H + 12)) {
+        const int64_t now = esp_timer_get_time();
+        const bool armed = S.vibe_at && now - S.vibe_at < CONFIRM_US;
+        if (armed && now - S.vibe_at < CARD_GUARD) {
+            return;  // (a double tap: not a second one)
+        }
+        if (armed) {
+            ESP_LOGI(TAG, "to Vibe Mode");
+            S.vibe_at = 0;
+            if (S.cfg.want_back) {
+                S.cfg.want_back();
+            }
+        } else {
+            S.vibe_at = now;  // (the first: the button asks for a second)
+        }
+        rb_input_haptic_play(RB_HAPTIC_TAP);
+        return;
+    } else {
+        switch (row) {
+        case SET_SOUND:
+            S.prefs.sound = !S.prefs.sound;
+            break;
+        case SET_MUSIC:
+            S.prefs.music = !S.prefs.music;
+            rb_audio_music(S.prefs.music);
+            break;
+        case SET_HAPTICS:  // (round it goes, and a knock to feel the new one by)
+            S.prefs.haptics = uint8_t((S.prefs.haptics + 1) % 3);
+            rb_input_haptic_level(S.prefs.haptics);
+            rb_input_haptic_play(RB_HAPTIC_CLUNK);
+            break;
+        case SET_BRIGHT:
+            S.prefs.bright = uint8_t((S.prefs.bright + 1) % 5);
+            break;
+        case SET_SPEED:
+            S.prefs.speed = !S.prefs.speed;
+            break;
+        case SET_ROOM:
+            S.prefs.room = !S.prefs.room;
+            break;
+        default:
+            return;
+        }
+    }
+    if (S.cfg.want_prefs) {
+        S.cfg.want_prefs(&S.prefs);
+    }
+}
+
 void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
 {
+    if (!card_tap_counts(S.tap_t0, tx, ty)) {
+        return;  // (a card came or went under a quick second tap there, or a finger's bounce: not a tap on what is there now)
+    }
+    S.last_tap_x = tx, S.last_tap_y = ty;
     if (S.title_card != TC_NONE) {
-        if (S.title_card == TC_LEVEL && !card_tap_counts(S.tap_t0, tx, ty)) {
-            return;  // (Play tapped twice, or a finger's bounce: not a level picked)
+        if (S.title_card == TC_SETTINGS && S.set_page && in_box(tx, ty, TC_X, TC_Y, TC_W, 7 + HEAD_H)) {
+            S.set_page = 0;  // (the settings' second page, its band: Back)
+            return;
         }
         if (!in_box(tx, ty, TC_X, TC_Y, TC_W, TC_H) || ty < TC_Y + 7 + HEAD_H) {  // (off the card, or its band: Done)
             S.title_card = S.title_card == TC_PHOTO ? TC_DRIVERS : TC_NONE;
@@ -1806,22 +2221,14 @@ void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
             }
             return;
         }
-        set_volume(volume_tap(tx, ty, VOL_TITLE_Y));
-        for (int i = 0; i < TOGGLES; ++i) {
-            if (in_box(tx, ty, TC_X + 10, TC_ROW0 + i * TC_ROW_H - 4, TC_W - 20, TC_ROW_H)) {
-                bool *v[TOGGLES] = {&S.prefs.tilt, &S.prefs.flip, &S.prefs.sound, &S.prefs.speed, &S.prefs.pedals, &S.prefs.room};
-                *v[i] = !*v[i];
-                if (S.cfg.want_prefs) {
-                    S.cfg.want_prefs(&S.prefs);
-                }
-            }
-        }
+        settings_tap(tx, ty);
         return;
     }
     if (in_box(tx, ty, DRV_X - 6, DRV_Y - 6, DRV_W + 12, DRV_H + 10)) {
         S.title_card = TC_DRIVERS;
     } else if (in_box(tx, ty, SET_X - 10, SET_Y - 6, SET_W + 20, SET_H + 14)) {
         S.title_card = TC_SETTINGS;
+        S.set_page = 0, S.vibe_at = 0;
     } else if (in_box(tx, ty, PLAY_X - 10, PLAY_Y - 8, PLAY_W + 20, PLAY_H + 16)) {
         play_pressed();
         rb_input_haptic_play(RB_HAPTIC_TAP);
@@ -1909,6 +2316,7 @@ void update_heat(int64_t now)
     float bc = 0;
     if (battery_read(&soc, &ma, &bc)) {
         S.bat_c = bc + float(S.heat_test), S.bat_soc = soc, S.bat_ma = ma;
+        S.low_paused = S.low_paused && !(ma > 0 || soc > BAT_EMPTY + 2);  // (charged a little, or charging: it may pause again)
     }
     if (S.bat_c >= BAT_ALARM_C) {
         snprintf(S.hot_note, sizeof(S.hot_note), "The board is hot (its battery %.0f C): let it cool, out of the sun and off the charger", double(S.bat_c));
@@ -1999,8 +2407,8 @@ void cpu_line(char *out, int cap)
 // steps of a few percent (a sleep or a wake at once), and only once it is worth one (no hunting round a level).
 void update_brightness(int64_t now)
 {
-    int target = S.bright_base;
-    if (S.light >= 0) {
+    int target = S.prefs.bright ? BRIGHT_LEVELS[std::min<int>(S.prefs.bright, 4)] : S.bright_base;  // (a level set: as it is)
+    if (S.light >= 0 && !S.prefs.bright) {
         // (by the light's octaves: dark 35% of Glimdock's brightness, a dim lamp about two thirds, a lit room near all
         // of it, daylight all)
         const float k = log2f(1 + S.light) / 6;  // (64 counts and up: 1)
@@ -2050,6 +2458,8 @@ void game_task(void *)
         rb_input_touch(&touch);
         rb_input_motion(&motion);
         read_tilt(motion);
+        measure_still(motion, dt, now);
+        use_controls();  // (the driving one's own: another driver picked, theirs)
         bool pause_tap = false;
         int title_tap = -1;
         games::Input in = read_controls(touch, now, &pause_tap, &title_tap);
@@ -2063,13 +2473,28 @@ void game_task(void *)
         S.pad_prev = pad.connected ? pad.buttons : 0;
         bool left = false, right = false;
         S.module = rb_input_buttons(&left, &right);
+        int key = rb_input_key_clicks();  // the AI key: a click pauses, and resumes
+        // the Joystick module: its stick steers and drives once it has learned it, its keys 1 to 4 press the HUD's
+        // buttons and B is the tap
+        rb_input_stick(&S.stick);
+        uint8_t stick_keys = 0;
+        for (int k = 0; k < RB_STICK_KEYS; ++k) {
+            stick_keys = uint8_t(stick_keys | (S.stick.keys[k] ? 1 << k : 0));
+        }
+        uint8_t stick_pressed = uint8_t(stick_keys & ~S.stick_prev);
+        S.stick_prev = stick_keys;
+        const bool stick_on = S.stick.fitted && S.stick.stage == 2;
+        const bool stick_moved = stick_on && (fabsf(S.stick.x) > 0.3f || fabsf(S.stick.y) > 0.3f);
         // someone there: a finger, a button, a stick; asleep, it wakes (and that touch or button does nothing more)
         const bool sticks = pad.connected && (fabsf(pad.lx) > 0.3f || fabsf(pad.ly) > 0.3f || fabsf(pad.rx) > 0.3f || fabsf(pad.ry) > 0.3f ||
                                               pad.lt > 0.3f || pad.rt > 0.3f);
         const bool was_asleep = S.asleep;
-        update_room(now, dt, touch.n > 0 || pressed || sticks || left || right);
+        update_room(now, dt, touch.n > 0 || pressed || sticks || left || right || key || stick_moved || stick_pressed);
+        if (touch.n > 0 || pressed || sticks || left || right || key || stick_moved || stick_pressed) {
+            S.still.quiet_at = now;  // (someone there: not a board set down)
+        }
         if (was_asleep || S.swallow) {
-            in = games::Input{}, pressed = 0, title_tap = -1, pause_tap = false;
+            in = games::Input{}, pressed = 0, title_tap = -1, pause_tap = false, key = 0, stick_pressed = 0;
             S.swallow = S.swallow && touch.n > 0;  // (until that finger lifts)
         }
         if (pad.connected) {
@@ -2079,6 +2504,7 @@ void game_task(void *)
             const float steer = dz(pad.lx), drive = pad.triggers ? pad.rt - pad.lt : -dz(pad.ly);
             if (steer != 0 || fabsf(drive) > 0.05f) {  // the sticks drive while they are moved (else touch or tilt does)
                 in.x = steer, in.y = drive, in.absolute = true;
+                S.still.quiet_at = now;  // (a player at the controller, however gently: not a board set down)
             }
             in.pad = true;
             if (fabsf(pad.rx) > 0.15f || fabsf(pad.ry) > 0.15f) {
@@ -2107,7 +2533,9 @@ void game_task(void *)
                 set_volume(std::clamp(S.prefs.volume + ((pressed & RB_PAD_RIGHT) ? 10 : -10), 0, 100));  // the d-pad: the volume
             } else if (S.mode == Mode::Title && S.title_card == TC_LEVEL && (pressed & (RB_PAD_UP | RB_PAD_DOWN | RB_PAD_B1 | RB_PAD_START))) {
                 if (pressed & (RB_PAD_B1 | RB_PAD_START)) {
-                    pick_level(S.menu_sel);
+                    if (now - S.card_at > CARD_GUARD) {  // (START pressed twice: the card came up, no level picked yet)
+                        pick_level(S.menu_sel);
+                    }
                 } else {
                     S.menu_sel = std::clamp(S.menu_sel + ((pressed & RB_PAD_DOWN) ? 1 : -1), 0, 2);
                 }
@@ -2126,13 +2554,18 @@ void game_task(void *)
                 S.busy = BUSY_TITLE;
             }
         }
+        stick_input(in, stick_pressed);
+        if (stick_on && (S.stick.x != 0 || S.stick.y != 0)) {
+            S.still.quiet_at = now;  // (a thumb on the stick, however light: not a board set down)
+        }
         if (S.module) {  // the Interaction module: pedals (the game asks for them)
             in.module = true, in.module_left = left, in.module_right = right;
             in.left = in.left || left, in.right = in.right || right;
-            if (S.prefs.pedals && S.prefs.tilt && !pad.connected) {  // (its buttons drive and brake; tilting forward and back does
+            if (S.prefs.pedals && S.prefs.tilt && !pad.connected && !stick_on) {  // (its buttons drive and brake; tilting forward and back does
                 in.y = 0;                                             // nothing, so the board can be set down without the truck rolling off)
             }
         }
+        const float asked = in.y;  // (the pedal the game is given, before a card takes the input)
         take_writes(now);  // (app_main's: a save that didn't go through, one kept aside)
         const bool tapped = in.tap_x >= 0 || title_tap >= 0;
         if (S.busy && S.busy_shown) {  // the button pressed and the card's word are out: the slow part now
@@ -2148,6 +2581,7 @@ void game_task(void *)
             ESP_LOGI(TAG, "%s in %d ms", title ? "the title made" : "the expedition loaded", int((esp_timer_get_time() - t0) / 1000));
             continue;  // (the next frame is the new screen's)
         }
+        const bool empty = battery_under(BAT_EMPTY) && !S.low_paused;  // (the battery nearly empty: playing, saved and paused once)
         switch (S.mode) {
         case Mode::Title:
             if (!S.asleep && S.title_card != TC_PHOTO) {  // (asleep, or the camera's card up: the land stands still, not drawn)
@@ -2159,12 +2593,22 @@ void game_task(void *)
             break;
         case Mode::Ready:
             S.level_now = true;  // the tilt levels to the board as held until the count ends
+            S.still.quiet_at = now;  // (a set-down's wait starts as play does: the count is no board left alone)
             if ((S.ready_left -= dt) <= 0) {
                 S.mode = Mode::Play;
             }
             break;
         case Mode::Play:
-            if (pause_tap && !S.menu.open) {
+            log_still(now);
+            if ((pause_tap && !S.menu.open) || (key && !S.scanning) || empty || set_down_now(asked, pad.connected || stick_on, now)) {
+                S.set_down = !pause_tap && !key && !empty;  // (set down: the pause card says so)
+                if (empty) {
+                    S.low_paused = true;
+                    ESP_LOGW(TAG, "the battery nearly empty (%d%%): saved and paused", S.bat_soc);
+                }
+                if (S.set_down) {
+                    ESP_LOGI(TAG, "set down: paused (still %.1f s, pedal %.2f, %.1f m/s)", double(S.still.s), double(asked), double(S.hud.speed));
+                }
                 S.mode = Mode::Paused;
                 keep_save();
                 games::ridgeback_goal(*S.game, S.goal, sizeof(S.goal));
@@ -2242,9 +2686,19 @@ void game_task(void *)
             }
             break;
         case Mode::Paused:
+            S.lift_wait = S.lift_wait && !S.asleep;  // (asleep: a Resume asked before is forgotten)
+            if (S.lift_wait && !S.busy && lifted()) {  // (Resume waited for the board lifted: on now, the count levels it as held)
+                ESP_LOGI(TAG, "lifted: on again");
+                start_play(false);
+                break;
+            }
+            if (key && !S.busy) {  // (the AI key: as Resume)
+                resume(now);
+                break;
+            }
             if (tapped && !S.busy) {
                 if (in_box(tx, ty, 130, 196, 220, 70)) {
-                    start_play(false);
+                    resume(now);
                 } else if (in_box(tx, ty, 130, 264, 220, 66)) {
                     S.busy = BUSY_TITLE;  // (seconds of making the title's land: the button shows it pressed first)
                     rb_input_haptic_play(RB_HAPTIC_TAP);
@@ -2275,6 +2729,9 @@ void game_task(void *)
         S.menu = m ? *m : games::Menu{};
         if (S.menu.open && S.menu.seq != S.card_seen) {
             S.card_seen = S.menu.seq, S.card_at = now;
+        }
+        if (S.title_card != S.title_seen || S.set_page != S.page_seen) {  // (a title card came, went, gave way to another or
+            S.title_seen = S.title_card, S.page_seen = S.set_page, S.card_at = now;  // turned its page: guarded as the game's are)
         }
         // the camera: open while one of its cards is up (the game asks for the scan's; the title's is the photo's)
         const bool scan = S.mode == Mode::Play && S.hud.scan;
@@ -2343,7 +2800,7 @@ void game_task(void *)
             if (S.hud.music || S.hud.crunch > 0 || S.hud.wade > 0 || S.hud.reel > 0 || S.hud.strain > 0) {  // round the truck, and the music (on under a card)
                 const bool still = aside;
                 rb_audio_world(still ? 0 : S.hud.crunch, S.hud.ground, still ? 0 : S.hud.wade, still ? 0 : S.hud.reel, still ? 0 : S.hud.strain,
-                               S.hud.music, S.hud.key, S.hud.pulse);
+                               S.hud.music, S.hud.key, S.mode == Mode::Paused ? 0 : S.hud.pulse);  // (paused: the run's beat rests)
             }
         } else if (S.prefs.sound && S.mode == Mode::Title) {  // the title: its own music (every region's tunes in turn), the land soft under it
             rb_audio_ambient(S.hud.ambient_wind * 0.4f, S.hud.ambient_rain * 0.4f, S.hud.ambient_birds * 0.5f, S.hud.ambient_crickets * 0.5f, S.hud.ambient_land);
@@ -2415,9 +2872,12 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
     S.cfg = *config;
     S.prefs = config->prefs;
     S.prefs.driver = std::min<uint8_t>(S.prefs.driver, RB_DRIVERS - 1);
+    rb_input_haptic_level(S.prefs.haptics);
+    rb_audio_music(S.prefs.music);
     S.cam = static_cast<uint16_t *>(heap_caps_malloc(size_t(RB_CAMERA_SIDE) * RB_CAMERA_SIDE * 2, MALLOC_CAP_SPIRAM));
     S.board = static_cast<uint8_t *>(heap_caps_malloc(RB_BOARD_CAP, MALLOC_CAP_SPIRAM));
-    if (S.board && config->board && config->board_len > 0) {
+    S.board_locked = config->board_locked || games::ridgeback_board_state(config->board, config->board_len) >= RB_SAVE_NEWER;
+    if (S.board && config->board && config->board_len > 0 && !S.board_locked) {
         S.board_len = std::min(config->board_len, int(RB_BOARD_CAP));
         memcpy(S.board, config->board, size_t(S.board_len));
     }
@@ -2483,4 +2943,9 @@ void rb_play_written(rb_write_t what, esp_err_t err)
 int rb_play_save_state(const uint8_t *save, int len)
 {
     return games::ridgeback_save_state(save, len);
+}
+
+int rb_play_board_state(const uint8_t *board, int len)
+{
+    return games::ridgeback_board_state(board, len);
 }

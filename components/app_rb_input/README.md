@@ -28,19 +28,29 @@ publishes snapshots under a spinlock.
   the other four, a strip up its side, show the colours
   `rb_input_lights()` was last given (app_rb_play's: the game's lights). ESP-Iris RPC 0x4744/50 shows a colour on each of its six LEDs for 20 s
   (18 bytes, r g b each), to see which is where.
-- **Haptics:** unless Glimdock's haptics setting is off, the vibration motor
-  (PWM strength) runs from a 10 ms esp_timer tick: `rb_input_haptic_play()`
-  plays a pattern (a tap, a splash, thunder, a warning, a clunk, a find, a
-  cheer, a landing, a knock, the end; a weightier one cuts in on a lighter
-  one) over the rumble `rb_input_rumble()` holds (0..1, gone 250 ms after it
-  was last given). `rb_input_haptic_strength()` plays one softer (a landing
-  as hard as it was, by its air time; thunder far off): each step from where
-  the motor first turns (~28 %) up to its own. The knock is the heaviest
-  pattern, longer and stronger than any landing.
+- **Joystick module:** a third task (`rb_stick`, priority 4, core 0, PSRAM
+  stack) looks for it in either slot (a short look every 5 s), then reads it
+  every 10 ms; `rb_input_stick()` gives its stick (-1..1, 0 in its dead zone)
+  and its five keys once it has learned the stick (each time it is fitted:
+  circled round its edge, then let go; the stage says which). In the left
+  slot beside an Interaction module in the right it is left alone (both need
+  the ADC's first unit; `clash` says so): swapped round, both work.
+- **The AI key:** the board's own key beside the screen (the BSP's button
+  driver); `rb_input_key_clicks()` gives its clicks since the last call.
+- **Haptics:** the vibration motor (PWM strength) runs from a 10 ms
+  esp_timer tick: `rb_input_haptic_play()` plays a pattern (a tap, a splash,
+  thunder, a warning, a clunk, a find, a cheer, a landing, a knock, the end;
+  a weightier one cuts in on a lighter one) over the rumble
+  `rb_input_rumble()` holds (0..1, gone 250 ms after it was last given).
+  `rb_input_haptic_strength()` plays one softer (a landing as hard as it
+  was, by its air time; thunder far off): each step from where the motor
+  first turns (~28 %) up to its own. The knock is the heaviest pattern,
+  longer and stronger than any landing.
 - **Haptic level:** `rb_input_haptic_level()` is the game's setting, at any
   time: 0 off (nothing plays, no rumble), 1 light (as above: the default), 2
   full (each pattern a third stronger, up to 100 %; the rumble from 28 % up to
-  100 % instead of 80 %). Glimdock's own setting off still keeps the motor
-  off at every level.
-- **Dependencies:** esp-mosaico-bsp, mosaico_module_interact, mosaico_module_mgr,
-  esp_lcd, esp_timer, esp_iris, nvs_flash, touch_sensor_lowlevel.
+  100 % instead of 80 %). Glimdock's own setting (`mshell/haptics`) is only
+  the level app_main starts with until the game's is kept.
+- **Dependencies:** esp-mosaico-bsp, mosaico_module_interact,
+  mosaico_module_joystick, mosaico_module_mgr, esp_lcd, esp_timer, esp_iris,
+  nvs_flash, touch_sensor_lowlevel.

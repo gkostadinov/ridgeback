@@ -31,6 +31,11 @@ const PartInfo &part_info(int p)
     return PARTS[std::clamp(p, 0, NPARTS - 1)];
 }
 
+// This build's place in the order builds came, as its saves say it (TAG_BUILD): one up with every release whose saves
+// an older build would read otherwise (new records, or ones read otherwise), so a save of another build is known as
+// one (an older build's, or a newer one's) and the app keeps it aside before this build first writes over it.
+constexpr uint16_t SAVE_BUILD = 1;
+
 Ridgeback::Ridgeback()
 {
     world_.splats = &splats_;
@@ -56,7 +61,7 @@ void Ridgeback::start(bool demo, bool keep_land)
 {
     ++scene_seq_;
     demo_ = demo, over_ = false, events_ = 0;
-    refused_ = ended_ = false;  // (a run begun afresh: its saves are its own)
+    refused_ = ended_ = false, other_build_ = false;  // (a run begun afresh: its saves are its own)
     reveal_t_ = 0;  // (a part's reveal ends with its run: not on into the title or the next driver's)
     welcome_ = !demo;
     way_n_ = way_n_open_ = 0;  // (Easy's way along the trails: the last driver's no more)
@@ -333,6 +338,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
     for (int i = 0; i < n_records; ++i) {
         load_record(records[i].tag, records[i].d, records[i].len);
     }
+    other_build_ = gen != WORLD_GEN || save_build_ != SAVE_BUILD;  // (its land's rules or its records another build's)
     if (towed_in) {
         tow_at_ = distance_;  // (Self-reliant from the tow just made: the record was kept before it)
     }
@@ -608,6 +614,9 @@ void Ridgeback::save_records(Writer &w) const
     // the world's places and weather
     // sound
     // the app's settings
+    put_record(w, TAG_BUILD, [](Writer & o) {  // (the build that wrote it)
+        o.put(SAVE_BUILD);
+    });
     // albums and the expedition's end
     w.put(uint8_t(TAG_END));
 }
@@ -662,6 +671,11 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
     // the world's places and weather
     // sound
     // the app's settings
+    case TAG_BUILD: {
+        const uint16_t build = r.get<uint16_t>();
+        save_build_ = r.ok ? build : save_build_;
+        break;
+    }
     // albums and the expedition's end
     default:  // (a later build's: not this one's to read)
         break;
@@ -686,6 +700,7 @@ void Ridgeback::reset_records()
     // the world's places and weather
     // sound
     // the app's settings
+    save_build_ = 0;  // (none: a build from before it)
     // albums and the expedition's end
 }
 
@@ -1113,6 +1128,7 @@ void Ridgeback::hud(Hud *out) const
     // (or the weight shifting off one side's wheels, before they lift)
     out->tip = demo_ || map_open_ ? 0.f : truck_.by.y < 0.25f ? 1.f : clampf(std::max((lean - 24) / 14, (side_load_ - TIP_LOAD) / 0.2f), 0, 1);
     out->reversing = !demo_ && truck_.ctl.throttle < -0.05f;
+    out->speed = demo_ ? 0.f : fabsf(truck_.speed());
     out->jolt = demo_ || map_open_ ? 0.f : jolt_;
     out->thud = thud_;
     out->call = heard_, out->call_level = heard_level_;
@@ -1494,7 +1510,7 @@ void Ridgeback::new_expedition(uint32_t land, float rough, bool mixed)
     }
     menu_ = Menu{};
     menu_kind_ = M_NONE;
-    toast_[0] = 0;
+    toast_[0] = 0, n_queued_ = 0, toast_left_ = 0;  // (the last expedition's messages, waiting or showing, go with it)
     apply_parts();
     fuel_ = tank();
     world_.open_regions = 1;
@@ -1543,6 +1559,7 @@ void Ridgeback::new_land(bool own)
     camp_ = world_.nearest_camp({0, 0, 30}, 0);
     fuel_ = tank(), condition_ = 1;
     spawn_at_camp(camp_);
+    n_queued_ = 0;  // (messages waiting name the last land's places: gone with it)
     const Temper *t = land_temper(land, lands_);
     if (t) {
         storm_wait_ = std::min(storm_wait_, 3 * DAY / t->storms);  // (its storms as often as it has them from now)
@@ -1929,6 +1946,11 @@ int ridgeback_save_state(const uint8_t *save, int len)
 bool ridgeback_ended(Game &g)
 {
     return static_cast<rb::Ridgeback &>(g).take_ended();
+}
+
+bool ridgeback_other_build(Game &g)
+{
+    return static_cast<const rb::Ridgeback &>(g).other_build();
 }
 
 void ridgeback_level(Game &g, int level)

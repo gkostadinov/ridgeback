@@ -34,7 +34,19 @@ typedef struct {
     uint32_t best;           // the best score kept
     uint8_t level[RB_DRIVERS];  // each driver's level: 0 Easy, 1 Normal, 2 Hard (games::Input::level)
     char news[RB_DRIVERS][48];  // a line for each driver's title, said once there ("Hawk beat your time on Red Steps"); "": none
+    // Each driver's own controls (RB_CTL_* bits; 0: none kept yet, they take the ones in use): the driving one's are
+    // tilt, flip, pedals and right_thumb.
+    uint8_t controls[RB_DRIVERS];
+    bool right_thumb;        // two thumbs: the right one steers, the left drives (else the other way round)
+    uint8_t haptics;         // the vibration motor: 0 off, 1 light, 2 full (rb_input_haptic_level)
+    bool music;              // the music (rb_audio_music; off: the engine, the land and the effects play on)
+    uint8_t bright;          // the panel: 0 auto (Glimdock's, dimmed in a dark room by the room sensors), 1..4 a fixed level
 } rb_prefs_t;
+#define RB_CTL_TILT 1
+#define RB_CTL_FLIP 2
+#define RB_CTL_PEDALS 4
+#define RB_CTL_RIGHT 8   // (the right thumb steers)
+#define RB_CTL_KEPT 0x80  // (kept: the bits are theirs)
 
 // What app_main's flash writes came to (rb_play_written): a save, the trail board, a save set aside, a driver's last
 // expedition kept.
@@ -51,6 +63,7 @@ typedef struct {
     int volume;           // the volume the speaker started at, 0..100 (as prefs.volume)
     const uint8_t *board;  // the trail board the drivers share (their best times, the leader's ghost), or NULL
     int board_len;
+    bool board_locked;     // one there this build can't keep whole (past RB_BOARD_CAP, another build's kind): kept as it is
     // Called from the game task; copy what you need and return at once.
     void (*want_save)(int driver, const uint8_t *data, int len);
     void (*want_prefs)(const rb_prefs_t *prefs);
@@ -60,6 +73,9 @@ typedef struct {
     // The driver's save, one this build can't read (a newer build's, or damaged): copy it aside, as it is in flash,
     // before a new expedition is saved in its place. Answered by rb_play_written(RB_WRITE_ASIDE, ...).
     void (*want_aside)(int driver);
+    // The driver's save as it was loaded, another build's: kept aside all the same before this build first writes over
+    // it (so a bad upgrade can be undone), unless the copy aside there now is one this build can't read.
+    void (*want_copy)(int driver, const uint8_t *data, int len);
     void (*want_last)(int driver, const uint8_t *data, int len);  // keep this as the driver's last expedition (NULL: none)
 } rb_play_config_t;
 
@@ -72,6 +88,8 @@ void rb_play_written(rb_write_t what, esp_err_t err);
 // can't read. For main.c: a save this build can't read is never written over before it is copied aside.
 typedef enum { RB_SAVE_NONE, RB_SAVE_READABLE, RB_SAVE_NEWER, RB_SAVE_DAMAGED } rb_save_state_t;
 int rb_play_save_state(const uint8_t *save, int len);
+// And a kept trail board (games::ridgeback_board_state): one this build can't keep whole is never written over.
+int rb_play_board_state(const uint8_t *board, int len);
 
 #ifdef __cplusplus
 }

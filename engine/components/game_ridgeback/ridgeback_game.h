@@ -274,6 +274,7 @@ enum SaveTag : uint8_t {
     // the world's places and weather (80-89)
     // sound (90-99)
     // the app's settings (100-109)
+    TAG_BUILD = 100,  // the build that wrote it (SAVE_BUILD, u16; none: one before it): another's is kept aside by the app
     // albums and the expedition's end (110-119)
 };
 template <class F>
@@ -334,6 +335,11 @@ public:
         }
         *seq = board_seq_;
         return board_write(out, cap);
+    }
+    // The save the last resume() or load() took was written by another build (ridgeback_other_build()).
+    bool other_build() const
+    {
+        return other_build_;
     }
     // An expedition ended by the player since the last call (ridgeback_ended()).
     bool take_ended()
@@ -441,6 +447,10 @@ private:
     // the save: one it couldn't take (a newer build's, or damaged) is never written over by the run played in its
     // place; an expedition the player ended for a new one (the app keeps the last one aside)
     bool refused_ = false, ended_ = false;
+    // the build that wrote the save last loaded (TAG_BUILD), and whether that was another build than this one (an
+    // older one, or a newer one): the app keeps that save aside before this build first writes over it
+    uint16_t save_build_ = 0;
+    bool other_build_ = false;
     bool show_speed_ = false;                    // the speed over the minimap (Input::show_speed), in km/h as shown
     int kmh_ = 0;
     // achievements, and what some of them count (kept across expeditions)
