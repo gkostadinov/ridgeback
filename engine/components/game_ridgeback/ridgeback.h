@@ -124,7 +124,7 @@ inline float post_lamp_height(int region)
 struct Tree {
     V3 base;
     float h;
-    uint8_t kind;  // 0 pine, 1 birch, 2 cactus, 3 bush, 4 snowy pine
+    uint8_t kind;  // 0 pine, 1 birch, 2 cactus, 3 bush, 4 snowy pine, 5 broadleaf (a named giant's)
     uint32_t tone, seed;
 };
 struct Rock {
@@ -739,6 +739,13 @@ public:
     }
     static constexpr float DRAW = 38, NEAR = 17;  // how far the land goes; full detail within NEAR
     static constexpr float OUTER_EXTRA = 200, OUTER_MAX = 330;  // the outer ring's reach past the far land, and at most
+    // A place's own look, by its name (site_look): 0 its kind's model. This land's looks are built, the others hold nothing.
+    static constexpr int NLOOKS = 26;
+    int look(int s) const
+    {
+        return site_look_[s];
+    }
+    size_t look_bytes() const;  // what this land's looks hold
 
 private:
     Sky sky_;
@@ -846,6 +853,8 @@ private:
     Model cabin_open_;  // a cabin put back in use
     Model stranded_;    // an old work truck stuck in the mud
     Model fallen_[2];   // a gale's fallen trunk, a pine's and a birch's: its root plate at the origin, lying along +z
+    Model looks_[NLOOKS];                // the named places' own looks (0: none)
+    uint8_t site_look_[MAX_SITES] = {};  // each place's
 };
 
 // ---- the game's facts, shared by the files ------------------------------------------------------
@@ -860,6 +869,7 @@ const PartInfo &part_info(int p);
 const char *site_kind_name(int k);
 const char *site_name(int i);  // by Site::name
 const char *site_lore(int i);  // a line of its story
+int site_look(int i);          // its own look (Scenery's), if its name says more than its kind: 0 its kind's model
 float site_yaw(int s);  // where a site's trail ends (a truck's spot) and how its buildings stand: a falls' World::place_yaw
 
 }  // namespace rb

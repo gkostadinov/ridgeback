@@ -3616,6 +3616,92 @@ void gale_trunk()
           "a gale leaves a tree down across a woodland trail: in the way till the winch swings it off, for small pay; gone the next day");
 }
 
+// Places that look as their names say: The Snowcat, The Lost Bus and The Hay Wain each their own (all three were the
+// same teal pickup), Old Windpump a windpump (a fire lookout), Ivy Bridge its own bridge (the desert's red arch), a
+// lookout still a lookout; every look some name's. In the first land and 24 more (half of mixed places) each place's
+// look is its name's, the looks a land's places have built for it and no others (built again, the first land holds
+// what it held), the first land's in about 32 KB, any land's in 60 KB. Debug op 44 sets the truck down before each.
+void named_looks()
+{
+    using games::rb::Scenery;
+    using games::rb::site_look;
+    using games::rb::site_name;
+    auto named = [](const char *name) {  // a name's look (-1: no such name)
+        for (int i = 0; i == 0 || site_name(i) != site_name(i - 1); ++i) {
+            if (!strcmp(site_name(i), name)) {
+                return site_look(i);
+            }
+        }
+        return -1;
+    };
+    const int snowcat = named("The Snowcat"), bus = named("The Lost Bus"), wain = named("The Hay Wain"), windpump = named("Old Windpump"),
+              ivy = named("Ivy Bridge"), lookout = named("Bear Hill Lookout");
+    bool used[Scenery::NLOOKS] = {}, seen[Scenery::NLOOKS] = {};
+    int names = 0, with_look = 0;
+    for (int i = 0; i == 0 || site_name(i) != site_name(i - 1); ++i, ++names) {
+        used[site_look(i)] = true;
+        with_look += site_look(i) != 0 ? 1 : 0;
+    }
+    std::unique_ptr<games::rb::World> w(new games::rb::World);
+    std::unique_ptr<Scenery> sc(new Scenery);
+    int places = 0, own = 0, wrong = 0, first_own = 0;
+    size_t first_bytes = 0, most = 0, least = 1 << 30, sum = 0;
+    for (int k = -1; k < 24; ++k) {
+        int lands = 0;
+        const uint32_t seed = k < 0 ? games::rb::FIRST_LAND : later_land(k, &lands);
+        w->build(seed, k < 0 ? 0 : land_rough(lands), k % 2 == 0);
+        sc->build(*w);
+        int here = 0;
+        for (int s = 0; s < w->site_count(); ++s) {
+            const int look = site_look(w->site(s).name);
+            ++places, wrong += sc->look(s) == look ? 0 : 1;
+            if (look != 0) {
+                ++here, seen[look] = true;
+            }
+        }
+        own += here;
+        const size_t bytes = sc->look_bytes();
+        if (k < 0) {
+            first_own = here, first_bytes = bytes;
+        }
+        most = std::max(most, bytes), least = std::min(least, bytes), sum += bytes;
+    }
+    w->build(games::rb::FIRST_LAND, 0);
+    sc->build(*w);
+    const size_t again = sc->look_bytes();
+    int unused = 0, unseen = 0;
+    for (int k = 1; k < Scenery::NLOOKS; ++k) {
+        unused += used[k] ? 0 : 1, unseen += seen[k] ? 0 : 1;
+    }
+    auto g = games::make_ridgeback();  // (a new game: its first region open)
+    g->reset(1, false);
+    welcomed(*g);
+    int set = 0, near = 0, open = 0;
+    for (int s = 0; s < w->site_count(); ++s) {
+        if (sc->look(s) == 0 || w->site(s).region != 0) {
+            continue;
+        }
+        const games::rb::Site &site = w->site(s);
+        const bool tall = site.kind == games::rb::TOWER || site.kind == games::rb::ARCH || site.kind == games::rb::GIANT;
+        if (g->debug(44, open++)) {
+            const Where at = where(*g);
+            const float d = sqrtf((at.x - site.p.x) * (at.x - site.p.x) + (at.z - site.p.z) * (at.z - site.p.z));
+            ++set, near += fabsf(d - (tall ? 18.f : 10.f)) < 1.5f && fabsf(at.speed) < 0.3f && at.up > 0.9f ? 1 : 0;
+        }
+    }
+    const bool past = g->debug(44, open);
+    printf("    %d of %d names have a look of their own (%d looks, %d used by none): The Snowcat %d, The Lost Bus %d, The Hay Wain %d, "
+           "Old Windpump %d, Ivy Bridge %d, Bear Hill Lookout %d; %d of %d places in 25 lands with their own (%d unlike their names', "
+           "%d looks never met); the first land's %d in %zu B (again %zu B), any land's %zu-%zu B (%zu mean); op 44 set down before "
+           "%d of the first region's %d (%d at rest out in front), none past them %s\n",
+           with_look, names, Scenery::NLOOKS - 1, unused, snowcat, bus, wain, windpump, ivy, lookout, own, places, wrong, unseen, first_own, first_bytes,
+           again, least, most, sum / 25, set, open, near, past ? "no" : "yes");
+    check(snowcat > 0 && bus > 0 && wain > 0 && snowcat != bus && bus != wain && wain != snowcat && windpump > 0 && ivy > 0 && lookout == 0 &&
+          unused == 0 && wrong == 0 && unseen == 0 && first_own >= 10 && first_bytes <= 36000 && again == first_bytes && most <= 60000 && open >= 2 &&
+          set == open && near == open && !past,
+          "named places look as their names say (a snowcat, a bus, a hay wain, a windpump, an ivy bridge), each land's looks built for it alone");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3680,6 +3766,7 @@ int main()
     falls_heard();
     storm_front();
     gale_trunk();
+    named_looks();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -1414,6 +1414,29 @@ bool Ridgeback::debug(int op, int arg)
         jacks_ = std::clamp(arg, 0, 2);
         return true;
     }
+    if (op == 44) {  // set down at rest before the arg-th place in an open region with a look of its own (by site order), facing it
+        int f = -1;
+        for (int s = 0, n = 0; s < world_.site_count() && f < 0; ++s) {
+            if (scenery_.look(s) != 0 && world_.site(s).region < world_.open_regions && n++ == arg) {
+                f = s;
+            }
+        }
+        if (f < 0) {
+            return false;
+        }
+        const int kind = world_.site(f).kind;
+        const float yaw = world_.place_yaw(f), out = kind == TOWER || kind == ARCH || kind == GIANT ? 18.f : 10.f;  // (a tall one whole)
+        const V3 p = world_.site(f).p + V3{sinf(yaw), 0, cosf(yaw)} * out;
+        menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
+        truck_.ctl = VehicleControls{};
+        truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, yaw + PI);
+        for (int k = 0; k < 90; ++k) {
+            truck_.step(STEP, world_);
+        }
+        truck_.v = truck_.w = V3{0, 0, 0};
+        eye_set_ = false, vista_cam_ = 0, rest_t_ = 0;
+        return true;
+    }
     if (op == 42) {  // a gale's tree down across a woodland trail near the truck now, as one comes down (arg: its dice)
         return fell_trunk(uint32_t(arg));
     }

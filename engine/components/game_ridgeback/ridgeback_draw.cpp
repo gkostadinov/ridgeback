@@ -86,12 +86,14 @@ class PropShader : public ModelShader {
 public:
     const Light *L = nullptr;
     float snow = 0, dusk = 0;
+    uint32_t paint = 0;  // over its own colours, paint_k of it (a cairn's moss, or red)
+    float paint_k = 0;
     C3 shade(const ShadeIn &in, const Camera &cam) const override
     {
         if (in.color == PROP_LAMP) {
             return dusk > 0.3f ? C3{255, 236, 170} : L->lit(0xB8A878, in.n, in.c, cam.pos, 0.4f);
         }
-        C3 c = L->lit(in.color, in.n, in.c, cam.pos, in.gloss, in.emissive);
+        C3 c = L->lit(paint_k > 0 ? mixhex(in.color, paint, paint_k) : in.color, in.n, in.c, cam.pos, in.gloss, in.emissive);
         if (snow > 0 && in.up > 0.6f) {
             c = mixc(c, ramp3(L->intensity(in.n), 0xB9C6DE, 0xE6ECF6, 0xF6F9FF, 1.f), std::min(1.f, snow * 1.2f));
         }
@@ -163,6 +165,24 @@ void house(Model &m, float w, float h, float d, uint32_t wall, uint32_t roof, bo
 void post(Model &m, V3 base, float r, float h, uint32_t col)
 {
     m.box(base - V3{r, 0, r}, base + V3{r, h, r}, col, 0.1f);
+}
+// An arch: two legs of rock and a span, in the rock's colour
+void arch(Model &m, uint32_t rock)
+{
+    for (int s = -1; s <= 1; s += 2) {
+        V3 p[8];
+        for (int k = 0; k < 8; ++k) {
+            const float a = float(k & 3) * TAU / 4 + 0.3f, y = (k < 4) ? 0 : 5.5f, r = k < 4 ? 1.5f : 1.1f;
+            p[k] = {float(s) * 3.2f + r * cosf(a), y, r * sinf(a)};
+        }
+        m.hull(p, 8, rock_color, &rock);
+    }
+    V3 p[8];
+    for (int k = 0; k < 8; ++k) {
+        const float x = (k & 1) ? 4.4f : -4.4f, y = (k & 2) ? 7.6f : 5.4f, z = (k & 4) ? 1.0f : -1.0f;
+        p[k] = {x * ((k & 2) ? 0.9f : 1.f), y + ((k & 1) ? 0.2f : 0), z};
+    }
+    m.hull(p, 8, rock_color, &rock);
 }
 
 void build_prop(Model &m, int kind)
@@ -242,24 +262,9 @@ void build_prop(Model &m, int kind)
         stone(m, {-0.9f, 0.1f, -1.5f}, 0.35f, 0.3f, 5, 0x7A766C);
         break;
     }
-    case ARCH: {  // two stone legs and a span
-        static uint32_t red = 0xB4563A;
-        for (int s = -1; s <= 1; s += 2) {
-            V3 p[8];
-            for (int k = 0; k < 8; ++k) {
-                const float a = float(k & 3) * TAU / 4 + 0.3f, y = (k < 4) ? 0 : 5.5f, r = k < 4 ? 1.5f : 1.1f;
-                p[k] = {float(s) * 3.2f + r * cosf(a), y, r * sinf(a)};
-            }
-            m.hull(p, 8, rock_color, &red);
-        }
-        V3 p[8];
-        for (int k = 0; k < 8; ++k) {
-            const float x = (k & 1) ? 4.4f : -4.4f, y = (k & 2) ? 7.6f : 5.4f, z = (k & 4) ? 1.0f : -1.0f;
-            p[k] = {x * ((k & 2) ? 0.9f : 1.f), y + ((k & 1) ? 0.2f : 0), z};
-        }
-        m.hull(p, 8, rock_color, &red);
+    case ARCH:  // two stone legs and a span
+        arch(m, 0xB4563A);
         break;
-    }
     case FALLS: {  // water pouring white over a rock lip into a pool (+z: toward the river), the lip's rock round it
         // the notch: its face the cascade's, its top the stream running out from under the rock behind to the lip
         const int back = m.box({-1.5f, 0, -4.6f}, {1.5f, 4.0f, -1.0f}, 0x6A665E, 0.1f);
@@ -335,7 +340,586 @@ void build_gate(Model &m, bool open)
         m.decal(m.face(sign, 4), q, 4, 0xF4F0E8);
     }
 }
+
+// A model built once: its memory no more than it holds (a vector grown a piece at a time keeps up to as much again spare)
+void fit(Model &m)
+{
+    m.verts.shrink_to_fit(), m.faces.shrink_to_fit(), m.decals.shrink_to_fit(), m.parts.shrink_to_fit();
+}
+
+// A cabin put back in use: fuel drums, and a pennant on a pole by its door (the open cabin's, and by a named cabin's own look)
+struct KitBox {
+    V3 lo, hi;
+    uint32_t col;
+    float gloss;
+};
+constexpr KitBox KIT[4] = {{{2.4f, 0, 0.6f}, {3.0f, 0.9f, 1.2f}, 0xB8402E, 0.3f}, {{2.5f, 0, 1.35f}, {3.1f, 0.9f, 1.95f}, 0x3C6E8C, 0.3f},
+    {{-2.65f, 0, 1.55f}, {-2.55f, 3.4f, 1.65f}, WOOD_DARK, 0.1f}, {{-2.55f, 2.85f, 1.57f}, {-1.75f, 3.35f, 1.63f}, 0xF0A030, 0.2f}
+};
+// A box in a model's space for this frame only: a part of the frame's (put in order with the model's)
+void frame_box(ModelFrame &f, const Xf &xf, V3 lo, V3 hi, uint32_t col, float gloss)
+{
+    static constexpr int Q[6][4] = {{0, 2, 6, 4}, {1, 3, 7, 5}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 1, 3, 2}, {4, 5, 7, 6}};
+    V3 c[8];
+    for (int k = 0; k < 8; ++k) {
+        c[k] = xf.at({(k & 1) ? hi.x : lo.x, (k & 2) ? hi.y : lo.y, (k & 4) ? hi.z : lo.z});
+    }
+    const V3 mid = xf.at((lo + hi) * 0.5f);
+    f.begin_part();
+    for (const auto &q : Q) {
+        const V3 v[4] = {c[q[0]], c[q[1]], c[q[2]], c[q[3]]};
+        f.add_face(v, 4, mid, col, gloss, (lo.y + hi.y) / 2);
+    }
+    f.end_part(xf);
+}
+
+// ---- the named places' own looks -----------------------------------------------------------------
+// A place whose name says more than its kind: the trucks, carts and machines left out (not all one teal pickup), the
+// masts, a windpump, a bell tower and a water tank (not all fire lookouts), Birch Hollow's arches in its own stone, a
+// mill and the desert's adobe, the cairns their names tell of, the hollow's broadleaf giants. Each stands in its kind's
+// footprint (what the truck runs into); a land builds those its places have.
+enum Look : uint8_t {
+    L_KIND,  // its kind's model
+    L_LOGGER, L_SKIDDER, L_BUS, L_TRACTOR, L_LORRY, L_WAIN, L_CART, L_HOPPER, L_LIZZIE, L_SNOWCAT, L_PLOUGH, L_SNOWMOBILE,
+    L_MAST, L_WINDPUMP, L_BELL, L_TANK, L_STONE_ARCH, L_IVY, L_MILL, L_ADOBE,
+    L_MOSSY, L_PENNANTS, L_ANTLER, L_RED_CAIRN,  // (its kind's stones, painted, with its own on top: Scenery::draw_site)
+    L_BROADLEAF,                                 // (a tree: Scenery::draw_site)
+    NLOOK
+};
+static_assert(NLOOK == Scenery::NLOOKS, "a model a look");
+constexpr uint8_t LOOK_KIND[NLOOK] = {NKINDS, WRECK, WRECK, WRECK, WRECK, WRECK, WRECK, WRECK, WRECK, WRECK, WRECK, WRECK, WRECK,
+                                      TOWER,  TOWER, TOWER, TOWER, ARCH,  ARCH,  CABIN, CABIN, CAIRN, CAIRN, CAIRN, CAIRN, GIANT
+                                     };
+struct NamedLook {
+    const char *name;
+    uint8_t look;
+};
+constexpr NamedLook NAMED_LOOKS[] = {
+    {"The Green Hauler", L_LOGGER}, {"The Rusty Skidder", L_SKIDDER}, {"The Lost Bus", L_BUS}, {"The Orchard Tractor", L_TRACTOR},
+    {"The Milk Lorry", L_LORRY}, {"The Hay Wain", L_WAIN}, {"The Prospector's Cart", L_CART}, {"The Ore Hopper", L_HOPPER},
+    {"The Tin Lizzie", L_LIZZIE}, {"The Snowcat", L_SNOWCAT}, {"The Plough Truck", L_PLOUGH}, {"The Lost Snowmobile", L_SNOWMOBILE},
+    {"Ridge Mast", L_MAST}, {"Pine Mast Relay", L_MAST}, {"Weather Vane Mast", L_MAST}, {"Signal Butte Mast", L_MAST},
+    {"Avalanche Mast", L_MAST}, {"Weather Station", L_MAST}, {"Old Windpump", L_WINDPUMP}, {"Bell Tower Ruin", L_BELL},
+    {"Fire Tank Tower", L_TANK}, {"Copper Arch", L_STONE_ARCH}, {"Fox Gate", L_STONE_ARCH}, {"Ivy Bridge", L_IVY},
+    {"Hollow Mill", L_MILL}, {"Adobe Station", L_ADOBE}, {"Stage Stop Ruin", L_ADOBE}, {"Assay Office", L_ADOBE},
+    {"Mossback Cairn", L_MOSSY}, {"Pennant Cairn", L_PENNANTS}, {"Elk Horn Cairn", L_ANTLER}, {"Whiteout Cairn", L_RED_CAIRN},
+    {"The Council Oak", L_BROADLEAF}, {"The Weeping Beech", L_BROADLEAF}, {"The Old Walnut", L_BROADLEAF}, {"The Hollow Elm", L_BROADLEAF},
+};
+float tow_nose(int look)  // where a wreck's strap goes on: its nose (model z)
+{
+    return look == L_HOPPER ? 1.15f : look == L_LIZZIE ? 1.6f : 1.9f;
+}
+
+constexpr uint32_t GLASS = 0x1E2226, TYRE = 0x2A2826;
+// A rectangle on a face, from corner a to corner b (both on the face's plane)
+void patch(Model &m, int face, V3 a, V3 b, uint32_t col, float gloss = 0.1f)
+{
+    V3 q[4] = {a, b, b, b};
+    if (a.x == b.x) {
+        q[1] = {a.x, a.y, b.z}, q[3] = {a.x, b.y, a.z};
+    } else if (a.y == b.y) {
+        q[1] = {b.x, a.y, a.z}, q[3] = {a.x, a.y, b.z};
+    } else {
+        q[1] = {b.x, a.y, a.z}, q[3] = {a.x, b.y, a.z};
+    }
+    m.decal(face, q, 4, col, gloss);
+}
+// A disc on an upright face (a wheel, a hub, ivy): n corners round c, across along u
+void disc(Model &m, int face, V3 c, V3 u, float r, uint32_t col, int n = 6)
+{
+    V3 q[8];
+    n = std::min(n, 8);
+    for (int k = 0; k < n; ++k) {
+        const float a = float(k) * TAU / float(n);
+        q[k] = c + u * (r * cosf(a)) + V3{0, r * sinf(a), 0};
+    }
+    m.decal(face, q, n, col, 0.1f);
+}
+// A wheel, or a pair on their axle: a hexagonal prism from x0 to x1 round (z, y), flat on the ground under it
+int wheel(Model &m, float z, float y, float r, float x0, float x1, uint32_t col = TYRE)
+{
+    P2 zy[6];
+    for (int k = 0; k < 6; ++k) {
+        const float a = float(k) * TAU / 6;
+        zy[k] = {z + r * cosf(a), y + r * sinf(a)};
+    }
+    return m.loft_x(zy, 6, x0, x1, col, &col, 1, 0.05f);
+}
+// A log lying along z from a, len long: bark round, its cut ends pale
+void timber(Model &m, V3 a, float len, float r)
+{
+    V3 A[6], B[6];
+    for (int k = 0; k < 6; ++k) {
+        const float t = float(k) * TAU / 6;
+        A[k] = a + V3{r * cosf(t), r * sinf(t), 0}, B[k] = A[k] + V3{0, 0, len};
+    }
+    m.loft(A, B, 6, 0x6A4C36, 0.05f, 0xC9A878, 0xC9A878);
+}
+// A square-sectioned piece from a to b, t either side: upright (a leg) or lying along z (a pole)
+int beam(Model &m, V3 a, V3 b, float t, uint32_t col, bool upright = true)
+{
+    V3 A[4], B[4];
+    for (int i = 0; i < 4; ++i) {
+        const float u = (i == 1 || i == 2) ? t : -t, v = i >= 2 ? t : -t;
+        const V3 o = upright ? V3{u, 0, v} : V3{u, v, 0};
+        A[i] = a + o, B[i] = b + o;
+    }
+    return m.loft(A, B, 4, col, 0.1f, col, col);
+}
+// Four legs from the corners on the ground (+-base) leaning in to +-top at h: a lattice tower's, as seen from afar
+void legs(Model &m, float base, float top, float h, float t, uint32_t col)
+{
+    for (int k = 0; k < 4; ++k) {
+        const float sx = (k & 1) ? 1.f : -1.f, sz = (k & 2) ? 1.f : -1.f;
+        beam(m, {sx * base, 0, sz * base}, {sx * top, h, sz * top}, t, col);
+    }
+}
+
+void build_look(Model &m, int look)
+{
+    m.clear();
+    switch (look) {
+    case L_LOGGER: {  // a logging truck off the bend: faded green, its last three logs still on, ferns up through the cab
+        constexpr uint32_t GREEN = 0x5E7C4C, GREEN_TOP = 0x6E8C5A;
+        const int bed = m.box({-0.85f, 0, -2.5f}, {0.85f, 0.7f, 0.6f}, 0x3A3632, 0.1f);
+        const int cab = m.box({-0.95f, 0.3f, 0.6f}, {0.95f, 2.0f, 1.55f}, GREEN, 0.15f, GREEN_TOP);
+        const int hood = m.box({-0.75f, 0, 1.55f}, {0.75f, 1.25f, 2.45f}, GREEN, 0.15f, GREEN_TOP);
+        patch(m, m.face(cab, 5), {-0.8f, 1.25f, 1.55f}, {0.8f, 1.85f, 1.55f}, GLASS, 0.3f);
+        patch(m, m.face(cab, 5), {-0.6f, 1.25f, 1.55f}, {0.1f, 1.62f, 1.55f}, 0x4E7A34);  // (the ferns)
+        patch(m, m.face(hood, 5), {-0.55f, 0.35f, 2.45f}, {0.55f, 1.05f, 2.45f}, 0x2E2C2A, 0.3f);
+        for (int s = 0; s < 2; ++s) {
+            const float x = s ? 1.f : -1.f;
+            patch(m, m.face(cab, s), {x * 0.95f, 1.25f, 0.8f}, {x * 0.95f, 1.85f, 1.35f}, GLASS, 0.3f);
+            disc(m, m.face(bed, s), {x * 0.85f, 0.36f, -1.9f}, {0, 0, 1}, 0.34f, TYRE);
+            disc(m, m.face(bed, s), {x * 0.85f, 0.36f, -1.0f}, {0, 0, 1}, 0.34f, TYRE);
+            disc(m, m.face(hood, s), {x * 0.75f, 0.42f, 2.0f}, {0, 0, 1}, 0.38f, TYRE);
+        }
+        timber(m, {-0.42f, 1.03f, -2.75f}, 3.25f, 0.38f);
+        timber(m, {0.42f, 1.03f, -2.7f}, 3.2f, 0.38f);
+        timber(m, {0, 1.68f, -2.6f}, 3.0f, 0.36f);
+        break;
+    }
+    case L_SKIDDER: {  // a log skidder: its dozer blade, engine and cage on four big tyres gone green with moss
+        constexpr uint32_t PAINT = 0xB08E3A, PAINT_TOP = 0xC0A050;
+        for (int k = 0; k < 4; ++k) {
+            const float x = (k & 1) ? 1.f : -1.f, z = (k & 2) ? 1.3f : -1.3f;
+            const int w = wheel(m, z, 0.6f, 0.68f, x > 0 ? 0.58f : -1.06f, x > 0 ? 1.06f : -0.58f, 0x3E4A2C);
+            disc(m, m.face(w, x > 0 ? 1 : 0), {x * 1.06f, 0.6f, z}, {0, 0, 1}, 0.26f, PAINT);
+        }
+        m.box({-0.55f, 0.45f, -2.1f}, {0.55f, 1.4f, 2.0f}, PAINT, 0.15f, PAINT_TOP);
+        const int cage = m.box({-0.55f, 1.4f, -0.9f}, {0.55f, 2.45f, 0.3f}, PAINT, 0.15f, PAINT_TOP);
+        m.box({-1.1f, 0.1f, 2.0f}, {1.1f, 0.85f, 2.25f}, PAINT, 0.2f);  // the blade
+        patch(m, m.face(cage, 5), {-0.45f, 1.5f, 0.3f}, {0.45f, 2.35f, 0.3f}, GLASS, 0.3f);
+        patch(m, m.face(cage, 4), {-0.45f, 1.5f, -0.9f}, {0.45f, 2.35f, -0.9f}, GLASS, 0.3f);
+        for (int s = 0; s < 2; ++s) {
+            const float x = s ? 0.55f : -0.55f;
+            patch(m, m.face(cage, s), {x, 1.5f, -0.8f}, {x, 2.35f, 0.2f}, GLASS, 0.3f);
+        }
+        break;
+    }
+    case L_BUS: {  // a short school bus sunk to its hubs, its yellow painted over twice (green, then blue), both flaking off
+        constexpr uint32_t YELLOW = 0xD0A23E, YELLOW_TOP = 0xDCB458;
+        const int body = m.box({-1.0f, 0.1f, -2.4f}, {1.0f, 2.3f, 1.75f}, YELLOW, 0.15f, YELLOW_TOP);
+        const int hood = m.box({-0.8f, 0.1f, 1.75f}, {0.8f, 1.2f, 2.45f}, YELLOW, 0.15f, YELLOW_TOP);
+        patch(m, m.face(body, 5), {-0.85f, 1.35f, 1.75f}, {0.85f, 2.1f, 1.75f}, GLASS, 0.3f);
+        patch(m, m.face(body, 4), {-0.7f, 1.35f, -2.4f}, {0.7f, 2.1f, -2.4f}, GLASS, 0.3f);
+        patch(m, m.face(hood, 5), {-0.55f, 0.35f, 2.45f}, {0.55f, 1.0f, 2.45f}, 0x3A3632, 0.3f);
+        for (int s = 0; s < 2; ++s) {
+            const float x = s ? 1.f : -1.f;
+            const int f = m.face(body, s);
+            patch(m, f, {x, 0.5f, -2.2f}, {x, 2.2f, -0.6f}, 0x5E7E5A);
+            patch(m, f, {x, 0.3f, -1.4f}, {x, 1.3f, 0.2f}, 0x4E6A8C);
+            for (int k = 0; k < 4; ++k) {
+                const float z = -2.15f + 0.95f * float(k);
+                patch(m, f, {x, 1.4f, z}, {x, 2.05f, z + 0.72f}, GLASS, 0.3f);
+            }
+            patch(m, f, {x, 1.05f, -2.4f}, {x, 1.17f, 1.75f}, 0x2E2C2A);
+            disc(m, f, {x, 0.46f, -1.6f}, {0, 0, 1}, 0.36f, TYRE);
+            disc(m, m.face(hood, s), {x * 0.8f, 0.46f, 2.1f}, {0, 0, 1}, 0.32f, TYRE);
+        }
+        break;
+    }
+    case L_TRACTOR: {  // a small orchard tractor: big rear wheels, a narrow red hood, its seat (an apple or two on it)
+        constexpr uint32_t RED = 0xA84634, RED_TOP = 0xB85A44;
+        for (int s = 0; s < 2; ++s) {
+            const float x = s ? 1.f : -1.f;
+            const int w = wheel(m, -0.45f, 0.65f, 0.75f, s ? 0.5f : -0.92f, s ? 0.92f : -0.5f);
+            disc(m, m.face(w, s), {x * 0.92f, 0.65f, -0.45f}, {0, 0, 1}, 0.34f, 0xD0A83E);
+        }
+        wheel(m, 1.45f, 0.31f, 0.36f, -0.55f, 0.55f);  // the front pair
+        const int body = m.box({-0.45f, 0.45f, -1.05f}, {0.45f, 1.0f, 0.05f}, RED, 0.2f, RED_TOP);
+        const int hood = m.box({-0.3f, 0.66f, 0.05f}, {0.3f, 1.3f, 1.9f}, RED, 0.25f, RED_TOP);
+        m.box({0.1f, 1.3f, 1.35f}, {0.18f, 2.05f, 1.43f}, 0x2E2C2A, 0.3f);  // the exhaust
+        patch(m, m.face(hood, 5), {-0.22f, 0.75f, 1.9f}, {0.22f, 1.2f, 1.9f}, 0x3A3632, 0.3f);
+        const int top = m.face(body, 3);
+        patch(m, top, {-0.22f, 1.0f, -0.95f}, {0.22f, 1.0f, -0.5f}, 0x2E2C2A);  // the seat
+        patch(m, top, {-0.12f, 1.0f, -0.82f}, {-0.02f, 1.0f, -0.72f}, 0xB8402A);
+        patch(m, top, {0.06f, 1.0f, -0.66f}, {0.15f, 1.0f, -0.57f}, 0x9AA03A);
+        break;
+    }
+    case L_LORRY: {  // a small milk lorry, dairy blue and cream: its churns still standing in a row on the back
+        constexpr uint32_t BLUE = 0x5A7C9C;
+        const int bed = m.box({-0.95f, 0, -2.4f}, {0.95f, 0.7f, 0.45f}, 0x6A5A48, 0.1f, WOOD);
+        const int cab = m.box({-0.9f, 0.3f, 0.45f}, {0.9f, 1.95f, 1.4f}, BLUE, 0.2f, 0xE4DCC8);
+        const int hood = m.box({-0.7f, 0, 1.4f}, {0.7f, 1.2f, 2.3f}, BLUE, 0.2f);
+        patch(m, m.face(cab, 5), {-0.8f, 1.25f, 1.4f}, {0.8f, 1.8f, 1.4f}, GLASS, 0.3f);
+        patch(m, m.face(hood, 5), {-0.5f, 0.3f, 2.3f}, {0.5f, 1.0f, 2.3f}, 0xA8A49C, 0.5f);  // its grille, dull chrome
+        for (int s = 0; s < 2; ++s) {
+            const float x = s ? 1.f : -1.f;
+            patch(m, m.face(cab, s), {x * 0.9f, 1.25f, 0.6f}, {x * 0.9f, 1.8f, 1.25f}, GLASS, 0.3f);
+            patch(m, m.face(bed, s), {x * 0.95f, 0.5f, -2.4f}, {x * 0.95f, 0.62f, 0.45f}, CREAM);
+            disc(m, m.face(bed, s), {x * 0.95f, 0.36f, -1.6f}, {0, 0, 1}, 0.34f, TYRE);
+            disc(m, m.face(hood, s), {x * 0.7f, 0.38f, 1.85f}, {0, 0, 1}, 0.36f, TYRE);
+        }
+        for (int k = 0; k < 3; ++k) {  // the churns
+            const float x = -0.55f + 0.55f * float(k), z = -2.0f;
+            V3 A[4], B[4];
+            for (int i = 0; i < 4; ++i) {
+                const float u = (i == 1 || i == 2) ? 1.f : -1.f, v = i >= 2 ? 1.f : -1.f;
+                A[i] = {x + 0.2f * u, 0.7f, z + 0.2f * v}, B[i] = {x + 0.13f * u, 1.38f, z + 0.13f * v};
+            }
+            m.loft(A, B, 4, 0xB4B2AA, 0.5f, 0xB4B2AA, 0x8A8882);
+        }
+        break;
+    }
+    case L_WAIN: {  // a hay wain left mid-field: a long wooden bed heaped with old hay, its four wheels sunk to the hubs
+        const int bed = m.box({-0.85f, 0.45f, -2.2f}, {0.85f, 0.8f, 1.5f}, WOOD, 0.05f);
+        const V3 A[4] = {{-0.95f, 0.8f, -2.3f}, {0.95f, 0.8f, -2.3f}, {0.95f, 0.8f, 1.55f}, {-0.95f, 0.8f, 1.55f}};
+        const V3 B[4] = {{-0.55f, 1.95f, -1.8f}, {0.55f, 1.95f, -1.8f}, {0.55f, 1.95f, 1.05f}, {-0.55f, 1.95f, 1.05f}};
+        m.loft(A, B, 4, 0xC8A85A, 0.05f, 0xC8A85A, 0xD8BC6A);
+        for (int k = 0; k < 2; ++k) {  // (the top halves of the wheels, a pair on its axle)
+            const float z = k ? 0.95f : -1.55f;
+            const P2 zy[4] = {{z - 0.5f, 0}, {z + 0.5f, 0}, {z + 0.25f, 0.43f}, {z - 0.25f, 0.43f}};
+            const uint32_t rim = WOOD_DARK;
+            const int w = m.loft_x(zy, 4, -0.97f, 0.97f, WOOD, &rim, 1, 0.05f);
+            for (int s = 0; s < 2; ++s) {
+                const float x = s ? 0.97f : -0.97f;
+                patch(m, m.face(w, s), {x, 0, z - 0.04f}, {x, 0.42f, z + 0.04f}, WOOD_DARK);
+            }
+        }
+        for (int s = 0; s < 2; ++s) {
+            const float x = s ? 0.85f : -0.85f;
+            patch(m, m.face(bed, s), {x, 0.6f, -2.2f}, {x, 0.64f, 1.5f}, WOOD_DARK);
+        }
+        beam(m, {0, 0.55f, 1.5f}, {0, 0.08f, 2.55f}, 0.06f, WOOD_DARK, false);  // its pole, down on the ground
+        break;
+    }
+    case L_CART: {  // a prospector's cart: two tall wheels, a canvas over the load, its pole down on the ground
+        for (int s = 0; s < 2; ++s) {
+            const float x = s ? 1.f : -1.f;
+            const int w = wheel(m, -0.1f, 0.6f, 0.66f, s ? 0.84f : -0.96f, s ? 0.96f : -0.84f, WOOD_DARK);
+            disc(m, m.face(w, s), {x * 0.96f, 0.6f, -0.1f}, {0, 0, 1}, 0.16f, 0x3A3632);
+        }
+        const int bed = m.box({-0.78f, 0.62f, -1.1f}, {0.78f, 0.92f, 0.95f}, WOOD, 0.05f);
+        const V3 A[4] = {{-0.78f, 0.92f, -1.05f}, {0.78f, 0.92f, -1.05f}, {0.78f, 0.92f, 0.9f}, {-0.78f, 0.92f, 0.9f}};
+        const V3 B[4] = {{-0.4f, 1.62f, -0.8f}, {0.4f, 1.62f, -0.8f}, {0.4f, 1.62f, 0.62f}, {-0.4f, 1.62f, 0.62f}};
+        m.loft(A, B, 4, 0xD2C6A6, 0.05f, 0xD2C6A6, 0xDED4B8);
+        for (int s = 0; s < 2; ++s) {
+            const float x = s ? 0.78f : -0.78f;
+            patch(m, m.face(bed, s), {x, 0.75f, -1.1f}, {x, 0.79f, 0.95f}, WOOD_DARK);
+        }
+        beam(m, {0, 0.7f, 0.95f}, {0, 0.07f, 2.3f}, 0.06f, WOOD_DARK, false);
+        break;
+    }
+    case L_HOPPER: {  // an ore car off the old rails beside it: a rusty iron tub on a low frame, half full of copper rock
+        const int frame = m.box({-0.5f, 0, -1.1f}, {0.5f, 0.5f, 1.1f}, 0x3A3632, 0.2f);
+        for (int s = 0; s < 2; ++s) {
+            const float x = s ? 0.5f : -0.5f;
+            disc(m, m.face(frame, s), {x, 0.25f, -0.65f}, {0, 0, 1}, 0.23f, 0x1E1C1A);
+            disc(m, m.face(frame, s), {x, 0.25f, 0.65f}, {0, 0, 1}, 0.23f, 0x1E1C1A);
+        }
+        const V3 A[4] = {{-0.55f, 0.5f, -0.95f}, {0.55f, 0.5f, -0.95f}, {0.55f, 0.5f, 0.95f}, {-0.55f, 0.5f, 0.95f}};
+        const V3 B[4] = {{-0.8f, 1.45f, -1.2f}, {0.8f, 1.45f, -1.2f}, {0.8f, 1.45f, 1.2f}, {-0.8f, 1.45f, 1.2f}};
+        m.loft(A, B, 4, RUST, 0.15f, RUST_DARK, 0x7A8466);  // (its top: the ore)
+        for (int k = 0; k < 2; ++k) {  // the rails it came off
+            const float x = 1.25f + 0.62f * float(k);
+            beam(m, {x, 0.06f, -2.5f}, {x + 0.4f, 0.06f, 2.5f}, 0.05f, 0x5E5048, false);
+        }
+        break;
+    }
+    case L_LIZZIE: {  // a very old car sand-blasted to bare metal: a tall closed body, a short hood, thin wheels
+        constexpr uint32_t METAL = 0xA8A49A, METAL_TOP = 0xB8B4AA;
+        wheel(m, -1.05f, 0.36f, 0.4f, -0.82f, 0.82f);
+        wheel(m, 1.15f, 0.36f, 0.4f, -0.82f, 0.82f);
+        const int body = m.box({-0.68f, 0.72f, -1.6f}, {0.68f, 2.05f, 0.55f}, METAL, 0.35f, METAL_TOP);
+        const int hood = m.box({-0.42f, 0.72f, 0.55f}, {0.42f, 1.32f, 1.6f}, METAL, 0.35f, METAL_TOP);
+        patch(m, m.face(body, 5), {-0.58f, 1.4f, 0.55f}, {0.58f, 1.95f, 0.55f}, GLASS, 0.3f);
+        patch(m, m.face(body, 4), {-0.45f, 1.45f, -1.6f}, {0.45f, 1.9f, -1.6f}, GLASS, 0.3f);
+        patch(m, m.face(hood, 5), {-0.34f, 0.8f, 1.6f}, {0.34f, 1.26f, 1.6f}, 0x8A7444, 0.4f);  // its radiator, the brass gone dull
+        for (int s = 0; s < 2; ++s) {
+            const float x = s ? 0.68f : -0.68f;
+            patch(m, m.face(body, s), {x, 1.4f, -1.4f}, {x, 1.95f, -0.55f}, GLASS, 0.3f);
+            patch(m, m.face(body, s), {x, 1.4f, -0.4f}, {x, 1.95f, 0.4f}, GLASS, 0.3f);
+            patch(m, m.face(body, s), {x, 0.85f, -1.2f}, {x, 1.15f, -0.5f}, RUST);
+        }
+        break;
+    }
+    case L_SNOWCAT: {  // a snowcat: a boxy red cab with big windows on two wide tracks
+        constexpr uint32_t RED = 0xB8462E, RED_TOP = 0xC85A40;
+        for (int s = 0; s < 2; ++s) {
+            const P2 zy[6] = {{-2.15f, 0.38f}, {-1.8f, 0.02f}, {1.6f, 0.02f}, {1.95f, 0.38f}, {1.6f, 0.76f}, {-1.8f, 0.76f}};
+            const uint32_t tread = 0x2E3034;
+            m.loft_x(zy, 6, s ? 0.55f : -1.05f, s ? 1.05f : -0.55f, 0x3A3C40, &tread, 1, 0.05f);
+        }
+        const int body = m.box({-1.0f, 0.78f, -2.0f}, {1.0f, 1.25f, 1.85f}, RED, 0.2f, RED_TOP);
+        const int cab = m.box({-0.9f, 1.25f, -0.5f}, {0.9f, 2.3f, 1.45f}, RED, 0.2f, RED_TOP);
+        patch(m, m.face(cab, 5), {-0.8f, 1.4f, 1.45f}, {0.8f, 2.15f, 1.45f}, GLASS, 0.3f);
+        patch(m, m.face(cab, 4), {-0.7f, 1.45f, -0.5f}, {0.7f, 2.1f, -0.5f}, GLASS, 0.3f);
+        for (int s = 0; s < 2; ++s) {
+            const float x = s ? 1.f : -1.f;
+            patch(m, m.face(cab, s), {x * 0.9f, 1.4f, -0.35f}, {x * 0.9f, 2.15f, 1.3f}, GLASS, 0.3f);
+            patch(m, m.face(body, 5), {x * 0.45f, 0.9f, 1.85f}, {x * 0.75f, 1.1f, 1.85f}, 0xD8D6CC, 0.5f);  // its lamps
+        }
+        break;
+    }
+    case L_PLOUGH: {  // a snowplough truck, orange, its dump bed grey: its blade up off the ground, tipped at the sky
+        constexpr uint32_t PAINT = 0xD0702C, PAINT_TOP = 0xDC8444;
+        wheel(m, -1.5f, 0.45f, 0.5f, -1.0f, 1.0f);
+        wheel(m, 0.95f, 0.45f, 0.5f, -1.0f, 1.0f);
+        m.box({-1.0f, 0.9f, -2.45f}, {1.0f, 1.9f, -0.25f}, 0x6A6A68, 0.2f, 0x7A7A78);
+        const int cab = m.box({-0.95f, 0.9f, -0.25f}, {0.95f, 2.35f, 0.9f}, PAINT, 0.2f, PAINT_TOP);
+        const int hood = m.box({-0.8f, 0.9f, 0.9f}, {0.8f, 1.6f, 1.7f}, PAINT, 0.2f, PAINT_TOP);
+        patch(m, m.face(cab, 5), {-0.85f, 1.65f, 0.9f}, {0.85f, 2.2f, 0.9f}, GLASS, 0.3f);
+        for (int s = 0; s < 2; ++s) {
+            const float x = s ? 0.95f : -0.95f;
+            patch(m, m.face(cab, s), {x, 1.65f, -0.1f}, {x, 2.2f, 0.75f}, GLASS, 0.3f);
+        }
+        patch(m, m.face(hood, 5), {-0.55f, 0.98f, 1.7f}, {0.55f, 1.5f, 1.7f}, 0x3A3632, 0.3f);
+        const V3 A[4] = {{-1.3f, 0.55f, 1.85f}, {1.3f, 0.55f, 1.85f}, {1.3f, 0.55f, 2.0f}, {-1.3f, 0.55f, 2.0f}};
+        const V3 B[4] = {{-1.2f, 2.5f, 2.25f}, {1.2f, 2.5f, 2.25f}, {1.2f, 2.5f, 2.4f}, {-1.2f, 2.5f, 2.4f}};
+        const int blade = m.loft(A, B, 4, 0xE0B030, 0.3f, 0x3A3632, 0xE0B030);
+        auto on = [&](float u, float v) {  // (a point on its face, across and up)
+            return (A[3] + (A[2] - A[3]) * u) * (1 - v) + (B[3] + (B[2] - B[3]) * u) * v;
+        };
+        for (int k = 0; k < 2; ++k) {  // dark stripes up it
+            const float u = 0.22f + 0.36f * float(k);
+            const V3 q[4] = {on(u, 0), on(u + 0.1f, 0), on(u + 0.3f, 1), on(u + 0.2f, 1)};
+            m.decal(m.face(blade, 4), q, 4, 0x2E2C2A, 0.3f);
+        }
+        break;
+    }
+    case L_SNOWMOBILE: {  // a snowmobile half under a drift: its red nose and screen out of the snow, its lamp staring out
+        V3 A[6], B[6];
+        for (int k = 0; k < 6; ++k) {  // (the drift over its back half)
+            const float a = float(k) * TAU / 6;
+            A[k] = {1.05f * cosf(a), 0, -0.8f + 1.3f * sinf(a)}, B[k] = {0.52f * cosf(a), 0.85f, -1.0f + 0.65f * sinf(a)};
+        }
+        m.loft(A, B, 6, 0xE8EEF4, 0.05f, 0xE8EEF4, 0xF2F6FA);
+        const V3 C[4] = {{-0.45f, 0.08f, 0.3f}, {0.45f, 0.08f, 0.3f}, {0.45f, 0.66f, 0.3f}, {-0.45f, 0.66f, 0.3f}};
+        const V3 D[4] = {{-0.25f, 0.08f, 1.95f}, {0.25f, 0.08f, 1.95f}, {0.25f, 0.4f, 1.95f}, {-0.25f, 0.4f, 1.95f}};
+        const int body = m.loft(C, D, 4, 0xC8362A, 0.3f, 0xC8362A, 0xB02E24);
+        patch(m, m.face(body, 1), {-0.12f, 0.2f, 1.95f}, {0.12f, 0.32f, 1.95f}, PROP_LAMP);
+        const V3 E[4] = {{-0.36f, 0.66f, 0.42f}, {0.36f, 0.66f, 0.42f}, {0.36f, 0.66f, 0.52f}, {-0.36f, 0.66f, 0.52f}};
+        const V3 F[4] = {{-0.3f, 1.05f, 0.25f}, {0.3f, 1.05f, 0.25f}, {0.3f, 1.05f, 0.33f}, {-0.3f, 1.05f, 0.33f}};
+        m.loft(E, F, 4, 0x4A5A68, 0.6f, 0x4A5A68, 0x4A5A68);
+        break;
+    }
+    case L_MAST: {  // a radio mast: a steel lattice tower, its top mast banded red and white, a lamp on top
+        constexpr uint32_t STEEL = 0x8C8E90;
+        legs(m, 1.3f, 0.26f, 8.0f, 0.07f, STEEL);
+        V3 A[4], B[4];
+        for (int i = 0; i < 4; ++i) {
+            const float u = (i == 1 || i == 2) ? 1.f : -1.f, v = i >= 2 ? 1.f : -1.f;
+            A[i] = {0.2f * u, 8.0f, 0.2f * v}, B[i] = {0.08f * u, 10.8f, 0.08f * v};
+        }
+        const int top = m.loft(A, B, 4, 0xE6E2DA, 0.2f, STEEL, 0xE6E2DA);
+        for (int i = 0; i < 4; ++i) {
+            const int j = (i + 1) % 4;
+            for (int b = 0; b < 2; ++b) {
+                const float t0 = 0.18f + 0.42f * float(b), t1 = t0 + 0.2f;
+                const V3 q[4] = {A[i] + (B[i] - A[i]) * t0, A[j] + (B[j] - A[j]) * t0, A[j] + (B[j] - A[j]) * t1, A[i] + (B[i] - A[i]) * t1};
+                m.decal(m.face(top, 2 + i), q, 4, 0xC8402E, 0.2f);
+            }
+        }
+        m.box({-0.13f, 10.8f, -0.13f}, {0.13f, 11.06f, 0.13f}, PROP_LAMP, 0.5f);
+        break;
+    }
+    case L_WINDPUMP: {  // a windpump: a lattice tower, its wheel of blades to the wind, the tail vane behind
+        legs(m, 1.3f, 0.2f, 7.4f, 0.07f, 0x8A8478);
+        m.box({-0.2f, 7.4f, -0.4f}, {0.2f, 8.95f, 0.45f}, 0x6E6A62, 0.2f);  // its head: the gears, the wheel's shaft
+        const int wheel_part = m.begin_poly_part();
+        V3 front[8], back[8];
+        for (int k = 0; k < 8; ++k) {
+            const float a = float(k) * TAU / 8;
+            front[k] = {1.3f * cosf(a), 8.75f + 1.3f * sinf(a), 0.5f}, back[7 - k] = {1.3f * cosf(a), 8.75f + 1.3f * sinf(a), 0.48f};
+        }
+        const int face = m.poly(front, 8, {0, 8.75f, 0}, 0xC8C2B4, 0.2f, 8.75f);
+        m.poly(back, 8, {0, 8.75f, 1}, 0x8A857A, 0.2f, 8.75f);
+        m.end_poly_part(wheel_part);
+        for (int k = 0; k < 8; k += 2) {  // its blades, dark and light by turns
+            const V3 q[3] = {{0, 8.75f, 0.5f}, front[k], front[k + 1]};
+            m.decal(face, q, 3, 0x6E6A62, 0.2f);
+        }
+        disc(m, face, {0, 8.75f, 0.5f}, {1, 0, 0}, 0.22f, 0x3A3632);
+        const int vane = m.begin_poly_part();  // the tail vane: a board edge on to the wind
+        const V3 v[4] = {{0, 8.55f, -0.4f}, {0, 8.55f, -2.0f}, {0, 9.4f, -2.0f}, {0, 8.85f, -0.4f}};
+        const V3 w[4] = {v[3], v[2], v[1], v[0]};
+        m.poly(v, 4, {-1, 8.8f, -1.2f}, 0x9A948A, 0.1f, 8.8f);
+        m.poly(w, 4, {1, 8.8f, -1.2f}, 0x9A948A, 0.1f, 8.8f);
+        m.end_poly_part(vane);
+        break;
+    }
+    case L_BELL: {  // a bell tower, its chapel gone: four stone piers, the belfry on them open to the wind, a slate roof
+        constexpr uint32_t STONE = 0x9C968A, STONE_TOP = 0xA8A296;
+        for (int k = 0; k < 4; ++k) {
+            const float x = (k & 1) ? 1.3f : -1.3f, z = (k & 2) ? 1.3f : -1.3f;
+            m.box({x - 0.27f, 0, z - 0.27f}, {x + 0.27f, 3.1f, z + 0.27f}, STONE, 0.05f, STONE_TOP);
+        }
+        const int tower = m.box({-1.57f, 3.1f, -1.57f}, {1.57f, 8.4f, 1.57f}, STONE, 0.05f, STONE_TOP);
+        for (int f = 0; f < 6; ++f) {  // the belfry's openings, a bell in each
+            const V3 n = m.faces[size_t(m.face(tower, f))].n, u = fabsf(n.x) > 0.5f ? V3{0, 0, 1} : V3{1, 0, 0};
+            if (fabsf(n.y) > 0.5f) {
+                continue;
+            }
+            const V3 c{n.x * 1.57f, 0, n.z * 1.57f}, y0{0, 6.3f, 0}, y1{0, 7.6f, 0};
+            const V3 opening[5] = {c - u * 0.55f + y0, c + u * 0.55f + y0, c + u * 0.55f + y1, c + V3{0, 8.05f, 0}, c - u * 0.55f + y1};
+            m.decal(m.face(tower, f), opening, 5, 0x2A2622);
+            const V3 bell[4] = {c - u * 0.32f + V3{0, 6.55f, 0}, c + u * 0.32f + V3{0, 6.55f, 0}, c + u * 0.18f + V3{0, 7.25f, 0}, c - u * 0.18f + V3{0, 7.25f, 0}};
+            m.decal(m.face(tower, f), bell, 4, 0x8A6A3A, 0.5f);
+        }
+        const V3 roof[5] = {{-1.75f, 8.4f, -1.75f}, {1.75f, 8.4f, -1.75f}, {1.75f, 8.4f, 1.75f}, {-1.75f, 8.4f, 1.75f}, {0, 10.3f, 0}};
+        uint32_t slate[2] = {0x4A4C50, 0x4A4C50};
+        m.hull(roof, 5, roof_of, slate);
+        break;
+    }
+    case L_TANK: {  // a water tank on legs: a steel stand, the round tank on it, a cone roof, a ladder up its side
+        legs(m, 1.3f, 1.0f, 6.2f, 0.1f, 0x6E6A62);
+        V3 A[8], B[8], cone[9];
+        for (int k = 0; k < 8; ++k) {
+            const float a = float(k) * TAU / 8 + TAU / 16, c = cosf(a), s = sinf(a);
+            A[k] = {1.65f * c, 6.2f, 1.65f * s}, B[k] = {1.65f * c, 8.4f, 1.65f * s}, cone[k] = {1.8f * c, 8.4f, 1.8f * s};
+        }
+        cone[8] = {0, 9.4f, 0};
+        const int tank = m.loft(A, B, 8, 0xA05A44, 0.3f, 0x6E3E30, 0xA05A44);
+        uint32_t roof[2] = {0x8A8A86, 0x6E6E6A};
+        m.hull(cone, 9, roof_of, roof);
+        const float z = 1.65f * cosf(TAU / 16);  // (its +z side)
+        for (int s = 0; s < 2; ++s) {
+            const float x = s ? 0.22f : -0.22f;
+            patch(m, m.face(tank, 3), {x - 0.03f, 6.2f, z}, {x + 0.03f, 8.4f, z}, 0x3A3632, 0.3f);
+        }
+        break;
+    }
+    case L_STONE_ARCH:  // Birch Hollow's: its own grey stone, not the mesa's red
+        arch(m, 0x8C8676);
+        break;
+    case L_IVY: {  // a stone bridge left standing in the woods: dressed stone, its vault dark, a date stone, ivy over it
+        constexpr uint32_t ASHLAR = 0x9A9284, MOSS_TOP = 0x7E8656, IVY = 0x3E6A2E, IVY_LIGHT = 0x5A8238;
+        const int left = m.box({-4.4f, 0, -1.0f}, {-2.0f, 4.0f, 1.0f}, ASHLAR, 0.05f, MOSS_TOP);
+        const int right = m.box({2.0f, 0, -1.0f}, {4.4f, 4.0f, 1.0f}, ASHLAR, 0.05f, MOSS_TOP);
+        const int span = m.box({-4.4f, 4.0f, -1.0f}, {4.4f, 5.7f, 1.0f}, ASHLAR, 0.05f, MOSS_TOP);
+        for (int f = 4; f <= 5; ++f) {  // either side: the arch's ring of stones, the vault dark inside it, its key stone
+            const float z = f == 5 ? 1.0f : -1.0f;
+            V3 ring[7], vault[7];
+            for (int k = 0; k < 7; ++k) {
+                const float a = float(k) * PI / 6;
+                ring[k] = {2.35f * cosf(a), 4.0f + 1.45f * sinf(a), z}, vault[k] = {2.0f * cosf(a), 4.0f + 1.1f * sinf(a), z};
+            }
+            m.decal(m.face(span, f), ring, 7, 0xB4AC9C);
+            m.decal(m.face(span, f), vault, 7, 0x3A3630);
+            patch(m, m.face(span, f), {-0.22f, 5.12f, z}, {0.22f, 5.6f, z}, 0xC4BCAA);
+        }
+        disc(m, m.face(span, 5), {-3.3f, 4.7f, 1.0f}, {1, 0, 0}, 0.8f, IVY, 7);
+        disc(m, m.face(span, 5), {-3.1f, 4.9f, 1.0f}, {1, 0, 0}, 0.4f, IVY_LIGHT, 7);
+        disc(m, m.face(span, 5), {3.0f, 5.1f, 1.0f}, {1, 0, 0}, 0.55f, IVY, 7);
+        disc(m, m.face(left, 5), {-3.5f, 2.3f, 1.0f}, {1, 0, 0}, 0.85f, IVY, 7);
+        disc(m, m.face(left, 5), {-3.3f, 2.6f, 1.0f}, {1, 0, 0}, 0.4f, IVY_LIGHT, 7);
+        disc(m, m.face(right, 4), {3.2f, 1.6f, -1.0f}, {1, 0, 0}, 0.8f, IVY, 7);
+        disc(m, m.face(span, 4), {-2.9f, 5.1f, -1.0f}, {1, 0, 0}, 0.5f, IVY, 7);
+        disc(m, m.face(span, 4), {-2.8f, 5.25f, -1.0f}, {1, 0, 0}, 0.25f, IVY_LIGHT, 7);
+        break;
+    }
+    case L_MILL: {  // a saw mill's office: a weathered board house, its chimney, the old water wheel at its side
+        house(m, 4.0f, 2.4f, 3.4f, 0x7E6A52, 0x5A4C3E, false);
+        m.box({1.0f, 2.4f, -1.0f}, {1.5f, 4.0f, -0.5f}, 0x6E6A62, 0.05f);  // the chimney
+        P2 zy[8];
+        for (int k = 0; k < 8; ++k) {
+            const float a = float(k) * TAU / 8 + TAU / 16;
+            zy[k] = {-0.3f + 1.35f * cosf(a), 1.3f + 1.35f * sinf(a)};
+        }
+        const uint32_t rim = 0x4E3A28;
+        const int w = m.loft_x(zy, 8, -2.45f, -2.15f, 0x6A5038, &rim, 1, 0.05f);
+        const int out = m.face(w, 0);  // (its outer side: the spokes, the hub)
+        patch(m, out, {-2.45f, 1.22f, -1.5f}, {-2.45f, 1.38f, 0.9f}, rim);
+        patch(m, out, {-2.45f, 0.1f, -0.38f}, {-2.45f, 2.5f, -0.22f}, rim);
+        disc(m, out, {-2.45f, 1.3f, -0.3f}, {0, 0, 1}, 0.25f, 0x3A3632);
+        break;
+    }
+    case L_ADOBE: {  // adobe: thick earth walls, a flat roof with its beams' ends out, a door, small windows, a stovepipe
+        constexpr uint32_t BEAM = 0x5A3E28, DARK = 0x3A3226;
+        const int walls = m.box({-2.0f, 0, -1.7f}, {2.0f, 2.6f, 1.7f}, 0xC49A70, 0.03f, 0xAE8A64);
+        m.box({1.05f, 2.6f, -0.95f}, {1.45f, 3.7f, -0.55f}, 0x7E7266, 0.1f);  // (where an open cabin's smoke comes from)
+        const int front = m.face(walls, 5);
+        patch(m, front, {-0.42f, 0, 1.7f}, {0.42f, 1.9f, 1.7f}, 0x6A4A30);
+        for (int s = 0; s < 2; ++s) {
+            const float x = s ? 1.f : -1.f;
+            patch(m, front, {x * 0.9f, 1.1f, 1.7f}, {x * 1.5f, 1.7f, 1.7f}, DARK, 0.4f);
+            patch(m, m.face(walls, s), {x * 2.0f, 1.1f, -0.35f}, {x * 2.0f, 1.7f, 0.35f}, DARK, 0.4f);
+            for (int k = 0; k < 2; ++k) {
+                const float z = -0.9f + 1.8f * float(k);
+                patch(m, m.face(walls, s), {x * 2.0f, 2.25f, z - 0.08f}, {x * 2.0f, 2.42f, z + 0.08f}, BEAM);
+            }
+        }
+        for (int k = 0; k < 4; ++k) {
+            const float x = -1.5f + 1.0f * float(k);
+            patch(m, front, {x - 0.08f, 2.25f, 1.7f}, {x + 0.08f, 2.42f, 1.7f}, BEAM);
+        }
+        break;
+    }
+    // (a cairn's look: its kind's stones, painted (Scenery::draw_site), with what it has on top)
+    case L_PENNANTS: {  // a pole on top, its pennants faded and all blown one way
+        beam(m, {0.085f, 2.2f, 0.047f}, {0.085f, 4.6f, 0.047f}, 0.03f, 0xB4A88E);
+        constexpr uint32_t FADED[3] = {0xB86A5A, 0x6C88A6, 0xC8B464};
+        for (int k = 0; k < 3; ++k) {
+            const float y = 4.55f - 0.42f * float(k), z = 0.047f;
+            const V3 a[3] = {{0.115f, y, z}, {0.115f, y - 0.3f, z}, {0.9f - 0.08f * float(k), y - 0.15f, z}}, b[3] = {a[2], a[1], a[0]};
+            const int part = m.begin_poly_part();
+            m.poly(a, 3, {0.4f, y - 0.15f, z - 1}, FADED[k], 0.1f, y);
+            m.poly(b, 3, {0.4f, y - 0.15f, z + 1}, FADED[k], 0.1f, y);
+            m.end_poly_part(part);
+        }
+        break;
+    }
+    case L_ANTLER: {  // an elk's antler on top
+        constexpr uint32_t BONE = 0xD6CBB0;
+        const V3 base{0.085f, 2.27f, -0.3f}, mid{0.085f, 2.42f, 0.2f}, tip{0.085f, 2.75f, 0.55f};
+        beam(m, base, mid, 0.045f, BONE, false);
+        beam(m, mid, tip, 0.04f, BONE, false);
+        const V3 tines[3][2] = {{{0.085f, 2.31f, -0.15f}, {0, 2.62f, -0.08f}}, {{0.085f, 2.38f, 0.06f}, {0.17f, 2.7f, 0.14f}}, {{0.085f, 2.52f, 0.33f}, {0.02f, 2.84f, 0.36f}}};
+        for (const auto &t : tines) {
+            beam(m, t[0], t[1], 0.03f, BONE);
+        }
+        break;
+    }
+    case L_RED_CAIRN:  // a marker pole on top, red and white, to be found in a whiteout
+        for (int k = 0; k < 4; ++k) {
+            post(m, {0.085f, 2.2f + 0.5f * float(k), 0.047f}, 0.05f, 0.5f, k & 1 ? 0xE8E4DC : 0xB8402E);
+        }
+        break;
+    default:  // (its kind's model; a broadleaf giant: a tree)
+        break;
+    }
+}
 }  // namespace
+
+int site_look(int i)
+{
+    const char *name = site_name(i);
+    for (const NamedLook &n : NAMED_LOOKS) {
+        if (strcmp(name, n.name) == 0) {
+            return n.look;
+        }
+    }
+    return L_KIND;
+}
+size_t Scenery::look_bytes() const
+{
+    size_t n = 0;
+    for (const Model &m : looks_) {
+        n += m.verts.capacity() * sizeof(V3) + m.faces.capacity() * sizeof(MFace) + m.decals.capacity() * sizeof(MDecal) + m.parts.capacity() * sizeof(MPart);
+    }
+    return n;
+}
 
 // ---- small solids drawn on the fly (trees) -------------------------------------------------------
 void Scenery::f3(std::initializer_list<V3> pts, V3 inside, uint32_t col)
@@ -504,6 +1088,19 @@ void Scenery::build(World &world)
     sky_.make_clouds(world.seed() + 99, 7);
     for (int k = 0; k < NKINDS; ++k) {
         build_prop(props_[k], k);
+        fit(props_[k]);
+    }
+    // the named places' own looks: those of this land's places (a land of mixed places draws any of its region's
+    // names), each where the name's kind is the place's; the others' memory given back
+    bool need[NLOOK] = {};
+    for (int s = 0; s < MAX_SITES; ++s) {
+        const int look = s < world.site_count() ? site_look(world.site(s).name) : L_KIND;
+        site_look_[s] = uint8_t(s < world.site_count() && LOOK_KIND[look] == world.site(s).kind ? look : L_KIND);
+        need[site_look_[s]] = true;
+    }
+    for (int k = 0; k < NLOOK; ++k) {
+        build_look(looks_[k], need[k] ? k : L_KIND);
+        fit(looks_[k]);
     }
     build_gate(gate_open_, true);
     build_gate(gate_shut_, false);
@@ -564,6 +1161,7 @@ void Scenery::build(World &world)
             p[8] = {c[0], c[2], c[1]};
             m.hull(p, 9, rock_color, &leaf);
         }
+        fit(m);
     }
     {
         // a cabin put back in use: fresh boards, a mended roof, a lamp, fuel drums and a pennant
@@ -571,10 +1169,9 @@ void Scenery::build(World &world)
         m.clear();
         house(m, 4.0f, 2.4f, 3.4f, 0x94683E, 0x3E6A4A, true);
         m.box({1.0f, 2.4f, -1.0f}, {1.5f, 4.0f, -0.5f}, 0x7A746A, 0.05f);  // the chimney
-        m.box({2.4f, 0, 0.6f}, {3.0f, 0.9f, 1.2f}, 0xB8402E, 0.3f);         // fuel drums
-        m.box({2.5f, 0, 1.35f}, {3.1f, 0.9f, 1.95f}, 0x3C6E8C, 0.3f);
-        post(m, {-2.6f, 0, 1.6f}, 0.05f, 3.4f, WOOD_DARK);
-        m.box({-2.55f, 2.85f, 1.57f}, {-1.75f, 3.35f, 1.63f}, 0xF0A030, 0.2f);
+        for (const KitBox &b : KIT) {  // fuel drums, a pennant on its pole
+            m.box(b.lo, b.hi, b.col, b.gloss);
+        }
     }
     {
         // a trailhead: a board on two posts, an orange arrow on it, a flag above
@@ -832,9 +1429,10 @@ void Scenery::draw_tow(uint16_t *fb, const Camera &cam, World &w, const View &v)
     frame_.clear();
     ModelDrawOpts o;
     o.outline = 0;
-    draw_model(fb, cam, v.light, props_[WRECK], xf, frame_, sh, o, nullptr, nullptr, nullptr);
+    const int look = v.tow >= 0 ? int(site_look_[v.tow]) : int(L_KIND);  // (a named wreck: its own)
+    draw_model(fb, cam, v.light, looks_[look].parts.empty() ? props_[WRECK] : looks_[look], xf, frame_, sh, o, nullptr, nullptr, nullptr);
     if (v.tow_strap) {
-        const V3 front = xf.at({0, 0.45f, 1.9f});
+        const V3 front = xf.at({0, 0.45f, tow_nose(look)});
         cam.edge_world(fb, v.tow_hitch, front, v.light.px(0x2A2622, {0, 1, 0}, front, cam.pos));
         cam.edge_world(fb, v.tow_hitch + V3{0, 0.03f, 0}, front + V3{0, 0.03f, 0}, v.light.px(0x6A5A40, {0, 1, 0}, front, cam.pos));
     }
@@ -1351,11 +1949,12 @@ void Scenery::draw_tree(uint16_t *fb, const Camera &cam, World &w, const View &v
         blob(t.base + V3{0, t.h * 0.4f, 0}, t.h * 0.7f, t.h * 0.5f, t.tone, t.seed, sway(0.6f));
         solid(fb, cam, l, 0, 0, dist);
         return;
-    case 1: {  // a birch: a white trunk with dark marks, three rounded crowns
-        const float tr = 0.09f * std::max(1.f, t.h / 6.5f);
-        prism(t.base, tr, t.h * 0.75f, 5, 0xE8E2D6, tr * 0.66f, sway(0.75f));
+    case 1:    // a birch: a white trunk with dark marks, three rounded crowns
+    case 5: {  // (a broadleaf giant: the crowns on a thick dark trunk)
+        const float tr = (t.kind == 5 ? 0.16f : 0.09f) * std::max(1.f, t.h / 6.5f);
+        prism(t.base, tr, t.h * 0.75f, 5, t.kind == 5 ? 0x5C4631 : 0xE8E2D6, tr * 0.66f, sway(0.75f));
         solid(fb, cam, l, 0, 0, dist);
-        if (!far) {
+        if (!far && t.kind == 1) {
             for (int k = 0; k < 4; ++k) {
                 const float y = t.h * (0.12f + 0.15f * float(k));
                 const V3 p = t.base + sway(y / t.h) + V3{0, y, 0};
@@ -1434,12 +2033,14 @@ void Scenery::draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v
     const Site &site = w.site(s);
     const float yaw = w.place_yaw(s);
     const V3 p{site.p.x, w.hf.ground(site.p.x, site.p.z).h - 0.05f, site.p.z};
+    const int look = site_look_[s];  // (its own, by its name)
     PropShader sh;
     sh.L = &v.light;
     sh.snow = site.region == SNOW ? 1.f : 0;
     sh.dusk = v.dusk;
     if (site.kind == GIANT) {  // the old giant: a tree three times the others
-        Tree t{p, 17.f, uint8_t(site.region == AUTUMN ? 1 : site.region == SNOW ? 4 : 0), site.region == AUTUMN ? 0xEA7430u : 0x2F5C3Au, uint32_t(s * 31)};
+        const int tree = look == L_BROADLEAF ? 5 : site.region == AUTUMN ? 1 : site.region == SNOW ? 4 : 0;
+        Tree t{p, 17.f, uint8_t(tree), site.region == AUTUMN ? 0xEA7430u : 0x2F5C3Au, uint32_t(s * 31)};
         draw_tree(fb, cam, w, v, t, length(p - cam.pos));
     }
     if (site.kind == SPRING) {  // the pool: steaming, pale blue-green
@@ -1469,8 +2070,21 @@ void Scenery::draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v
     frame_.clear();
     ModelDrawOpts o;
     o.outline = 0;
-    const bool open = site.kind == CABIN && (v.restored >> s & 1);
-    draw_model(fb, cam, v.light, open ? cabin_open_ : props_[site.kind], xf, frame_, sh, o, nullptr, nullptr, nullptr);
+    const bool cairn = look >= L_MOSSY && look <= L_RED_CAIRN;  // (a cairn's look: its kind's stones, painted; its own on top)
+    sh.paint = look == L_MOSSY ? 0x5E7A3E : 0xA83A2C, sh.paint_k = look == L_MOSSY ? 0.5f : look == L_RED_CAIRN ? 0.75f : 0;
+    const bool open = site.kind == CABIN && (v.restored >> s & 1), own = !cairn && !looks_[look].parts.empty();
+    if (open && own) {  // a named cabin put back in use: an open cabin's drums, pennant and lamp by its own look
+        for (const KitBox &b : KIT) {
+            frame_box(frame_, xf, b.lo, b.hi, b.col, b.gloss);
+        }
+        const V3 q[4] = {{-0.12f, 2.1f, 1.7f}, {0.12f, 2.1f, 1.7f}, {0.12f, 2.3f, 1.7f}, {-0.12f, 2.3f, 1.7f}};
+        frame_.extra(looks_[look].face(0, 5), q, 4, PROP_LAMP, 0.5f);
+    }
+    draw_model(fb, cam, v.light, own ? looks_[look] : open ? cabin_open_ : props_[site.kind], xf, frame_, sh, o, nullptr, nullptr, nullptr);
+    if (cairn && !looks_[look].parts.empty()) {  // (what it has on top, unpainted)
+        sh.paint_k = 0;
+        draw_model(fb, cam, v.light, looks_[look], xf, frame_, sh, o, nullptr, nullptr, nullptr);
+    }
     const float facing = dot(xf.z, cam.pos - xf.at({0, 0, -1}));
     if (site.kind == FALLS && dist < 45 && facing > -1) {
         // white water running down the face, a streak at a time (seen from in front), and spray off the pool, rising
