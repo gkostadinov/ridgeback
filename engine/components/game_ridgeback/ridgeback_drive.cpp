@@ -2102,7 +2102,7 @@ void Ridgeback::land_label(char *out, int n, const Stamp &s) const
     if (s.lands == 0) {
         snprintf(out, size_t(n), "%s", s.seed == FIRST_LAND ? "The first land" : "A land from scratch");
     } else {
-        snprintf(out, size_t(n), "Land %d%s%s%s", s.lands + 1, t ? ", " : "", t ? t->name : "", s.seed != family_land(s.lands) ? ", your own" : "");
+        snprintf(out, size_t(n), "Land %d%s%s%s", s.lands + 1, t ? ", " : "", t ? t->name : "", s.seed != family_land(s.lands) ? ", yours" : "");
     }
 }
 

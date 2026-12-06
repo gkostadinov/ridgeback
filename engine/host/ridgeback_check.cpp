@@ -4185,6 +4185,83 @@ void album_later_kinds()
     check(had && loaded && shown == 0 && kept && next, "a later build's animals go through this build in the album, never shown here");
 }
 
+// The passport's rows whole as the app draws them: every land a stamp names, to the last (Land 201), in each weather, the
+// family's and the driver's own, gold or stamped, with the most days, km, tows and trails a stamp holds (a driver's own
+// showery land was cut from Land 20 on).
+void passport_rows()
+{
+#ifdef APP_FONT
+    using namespace games::rb;
+    static const char *const WEATHER[4] = {"settled", "showery", "stormy", "wild"};
+    uint32_t own[4] = {};  // (a land of the driver's own in each weather)
+    for (uint32_t seed = 2; seed < 1000; ++seed) {
+        const Temper *t = land_temper(seed, 4);
+        for (int k = 0; k < 4; ++k) {
+            own[k] = !own[k] && t && !strcmp(t->name, WEATHER[k]) ? seed : own[k];
+        }
+    }
+    uint8_t stamps[201 * 5][12];
+    int ns = 0;
+    for (int lands = 0; lands <= 200; ++lands) {
+        for (int k = -1; k < 4; ++k) {  // (the family's, then the driver's own in each weather)
+            uint8_t *st = stamps[ns++];
+            poke<uint32_t>(st, 0, k < 0 ? (lands ? family_land(lands) : FIRST_LAND) : own[k]);
+            poke<uint16_t>(st, 4, 65535), poke<uint16_t>(st, 6, 65535);
+            st[8] = uint8_t(lands), st[9] = 255, st[10] = MAX_CHALLENGES, st[11] = 0;
+        }
+    }
+    Scene s;
+    s.load();
+    static uint8_t base[2048], b[2048];
+    const int n0 = strip_record(base, s.save(base), TAG_PASSPORT);
+    int at_end = AT_RECORDS;  // (where the records end: the passport's put there)
+    while (at_end + 3 <= n0 && base[at_end] != 0) {
+        at_end += 3 + peek<uint16_t>(base, at_end + 1);
+    }
+    int rows = 0, cut = 0, cards = 0;
+    char first[64] = "";
+    for (int gold = 0; gold < 2; ++gold) {
+        for (int i = 0; i < ns; i += 5) {
+            const int k = std::min(5, ns - i), len = 5 + 12 * k;
+            memcpy(b, base, size_t(at_end));
+            b[at_end] = uint8_t(TAG_PASSPORT);
+            poke<uint16_t>(b, at_end + 1, uint16_t(len));
+            uint8_t *rec = b + at_end + 3;
+            poke<uint16_t>(rec, 0, 999), poke<uint16_t>(rec, 2, uint16_t(gold * 999)), rec[4] = uint8_t(k);
+            for (int j = 0; j < k; ++j) {
+                memcpy(rec + 5 + 12 * j, stamps[i + j], 12);
+                rec[5 + 12 * j + 11] = uint8_t(gold);
+            }
+            memcpy(b + at_end + 3 + len, base + at_end, size_t(n0 - at_end));
+            Input pick, shut;
+            pick.choice = 2, shut.choice = -2;
+            if (!s.g->load(b, n0 + 3 + len)) {
+                continue;
+            }
+            s.g->debug(7, M_RECORDS);
+            s.step(pick);  // (its third row: the passport)
+            const games::Menu &m = *s.g->menu();
+            if (strncmp(m.title, "Passport", 8) != 0) {
+                continue;
+            }
+            ++cards, rows += k;
+            const char *c = card_cut(m);
+            cut += c != nullptr;
+            if (c && !first[0]) {
+                snprintf(first, sizeof(first), ", the first \"%s\"", c);
+            }
+            for (int t = 0; t < 4 && s.g->menu()->open; ++t) {
+                s.step(shut);
+            }
+        }
+    }
+    printf("    %d passports, %d stamps (Land 1 to 201, each weather, the family's and the driver's own, gold or not): %d cut%s\n", cards, rows, cut, first);
+    check(cards == 2 * ((ns + 4) / 5) && rows == 2 * ns && cut == 0, "the passport's rows are whole: every land, its weather, the driver's own, gold or not");
+#else
+    printf("    (the app's font is not beside the engine: the words not measured)\n");
+#endif
+}
+
 // Places that look as their names say: The Snowcat, The Lost Bus and The Hay Wain each their own (all three were the
 // same teal pickup), Old Windpump a windpump (a fire lookout), Ivy Bridge its own bridge (the desert's red arch), a
 // lookout still a lookout; every look some name's. In the first land and 24 more (half of mixed places) each place's
@@ -4913,6 +4990,7 @@ int main()
     postcards_taken();
     trunk_stays_behind();
     album_later_kinds();
+    passport_rows();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
