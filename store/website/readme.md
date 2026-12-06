@@ -19,14 +19,19 @@ game has the board to itself: up to 30 frames a second.
   reputation and a deed in the region before.
 - **Things to find.** Challenge trails marked by flags (they unlock four more
   trucks), meteorites that fall at night and glow from afar, crates of paint and
-  spares, named places with a line of story for the logbook, and wildlife: deer,
-  foxes, boar, jackrabbits, coyotes, goats and hares that bolt as you come.
+  spares, named places with a line of story for the logbook (and a postcard at
+  their moment: dusk, dawn, night or their weather), and wildlife for the
+  album, kept from land to land: deer, foxes, boar, jackrabbits, coyotes, goats
+  and hares that bolt as you come, and rarer elk, lynx and tortoises.
 - **Sound.** The engine with the revs, the ground under the tyres, the winch's
   ratchet, wind, rain, birds and crickets, and a quiet music that changes with
   the region, the camps and the night.
-- **Controls.** Tilt to steer and drive, drag to turn the view (it stays put);
-  or, tilt off, a thumb each side. The Interaction module's buttons are pedals.
-  A Bluetooth game controller works too.
+- **Controls.** Each driver's own: tilt to steer and drive (set the board down
+  mid-drive and the game pauses), drag to turn the view (it stays put); or,
+  tilt off, a thumb each side (either one steers). The Interaction module's
+  buttons are pedals; the Joystick module and a Bluetooth game controller work
+  too; the AI key pauses. Settings for vibration, music and brightness, and
+  the battery on the title (at 5% the game saves and pauses).
 - **Weather.** Thunderstorms, gales, sandstorms and blizzards that make tows
   dearer and trails slick; the camps give a weather report.
 - **Achievements.** Twenty-six to earn, kept from land to land, and the title
@@ -35,8 +40,10 @@ game has the board to itself: up to 30 frames a second.
   and level (Easy for the youngest: cheap tows, no damage). Challenge trails
   keep everyone's best time and race you against the leader's pale ghost, and
   each day one trail is the trail of the day.
-- **It never ends.** Your expedition is kept; start over in a new land (every
-  one is its own), with or without your garage.
+- **It never ends.** Your expedition is kept. Reach the top of Frost Pass and
+  the land is stamped in your passport (gold once everything in it is found);
+  then on to the family's next land or one of your own with your garage, or
+  start over from scratch.
 
 Installing Ridgeback replaces the app on the board; your settings and a saved
 expedition from Glimdock's Games app stay.
