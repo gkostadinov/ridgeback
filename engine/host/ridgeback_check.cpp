@@ -3454,6 +3454,45 @@ void grip_dots()
     check(filled == 4 && specks == 4, "the grip dots say it by their shape: filled holding, a speck in the air");
 }
 
+// Forests go on past the land's reach as trees in outline on the far land, 64 a frame at most, and only while the
+// frames have time to spare: at the camp and on every summit some, never more; with the far land's reach at its least
+// (where slow frames hold it) none, and half way to where they are all in, half as many at most.
+void far_outlines()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    static uint16_t fb[games::W * games::H];
+    auto outlines = [&]() {  // (a frame's, as debug op 30 says)
+        g->step(DT, {});
+        g->take_events();
+        g->render(fb);
+        g->debug(30, 0);
+        Hud h;
+        g->hud(&h);
+        int n = -1;
+        sscanf(h.toast, "outlines %d", &n);
+        return n;
+    };
+    int least = 1 << 30, most = -1, slow = -1, half = -1;
+    for (int s = -1; s < 6; ++s) {  // the camp, then the first six summits
+        if (s >= 0) {
+            g->debug(1, s);
+        }
+        g->debug(31, 112);
+        for (int i = 0; i < 20; ++i) {
+            const int n = outlines();
+            least = std::min(least, n), most = std::max(most, n);
+        }
+        g->debug(31, 64);
+        slow = std::max(slow, outlines());
+        g->debug(31, 72);
+        half = std::max(half, outlines());
+    }
+    printf("    trees in outline a frame: %d to %d; the reach least, %d; half way, %d at most\n", least, most, slow, half);
+    check(least > 0 && most <= 64 && slow == 0 && half > 0 && half <= 32, "forests go on past the land as outlines: 64 a frame at most, none while slow");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3516,6 +3555,7 @@ int main()
     tow_parts_said();
     counted_one();
     grip_dots();
+    far_outlines();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

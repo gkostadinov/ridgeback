@@ -869,6 +869,9 @@ void Ridgeback::render(uint16_t *fb)
     View v;
     set_light(&v);
     v.far = far_;
+    // (its trees in outline come in as its reach grows past the least, which it does only while the frames have
+    // time to spare, and go as it comes back)
+    v.far_trees = int(float(Scenery::FAR_TREES) * clampf((far_ - FAR_MIN) / 16, 0, 1));
     v.time = time_;
     v.dusk = dusk();
     v.wind = wind_now();
@@ -1383,6 +1386,16 @@ bool Ridgeback::debug(int op, int arg)
         }
         truck_.v = truck_.w = V3{0, 0, 0};
         jacks_ = std::clamp(arg, 0, 2);
+        return true;
+    }
+    // how it looks (30-39)
+    if (op == 30) {  // how many trees the last frame drew in outline on the far land, as a message: "outlines 41"
+        show_toast("");
+        snprintf(toast_, sizeof(toast_), "outlines %d", stats_.outlines);
+        return true;
+    }
+    if (op == 31) {  // the far land's reach, arg m, as frames with time to spare grow it (its trees in outline come in past FAR_MIN)
+        far_ = far_drive_ = fog_far_ = clampf(float(arg), FAR_MIN, FAR_VIEW);
         return true;
     }
     if (op != 1 || world_.landform_count() == 0) {
