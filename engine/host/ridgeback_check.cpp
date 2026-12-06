@@ -5509,7 +5509,11 @@ void standing_said()
 void test_mode()
 {
     using namespace games::rb;
-    constexpr const char *NAMES[4] = {"Fox", "Hawk", "Bear", "Elk"};  // (the app's)
+#ifdef RB_DRIVER_NAMES
+    static const char *const NAMES[4] = RB_DRIVER_NAMES;  // (the app's)
+#else
+    static const char *const NAMES[4] = {"A", "B", "C", "D"};  // (the app's names are not beside the engine)
+#endif
     // every debug op the game has in 1-10, 20-27, 30-32, 40-44, 60-68 and 92-94 (there is no 62), mixed
     constexpr int OPS[][2] = {{3, 80}, {5, 6}, {63, 1}, {41, 30}, {20, 19}, {21, 10}, {26, 5000}, {23, 2}, {92, 30}, {93, 40}, {94, 15}, {31, 150},
         {24, 30}, {25, 0}, {42, 3}, {43, 10}, {64, 2}, {65, 0}, {66, 129}, {61, 0}, {1, 0}, {67, 5}, {68, 5}, {10, 500 * 16 + 1}, {27, 12}, {40, 20},
