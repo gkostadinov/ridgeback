@@ -6,7 +6,9 @@
   starts from its camp, and a trail laid out anew loses its old best times
   and ghosts (the first land's twelve regular trails, most of a later
   land's). A land already crossed is stamped, and its card shown, on the
-  first drive after the update.
+  first drive after the update. On a later land begun before the update, the
+  summits reached may show on other peaks, and Frost Pass's top may count as
+  reached, or need reaching again.
 - After the update a land's % done can read lower: it counts the land alone
   now, no longer your achievements and trucks, and the elk, the lynx and the
   tortoise are new animals that count toward it and toward the land's gold
@@ -38,7 +40,9 @@
 - Let go on a slope and the truck holds, out of fuel or wrecked too; the
   winch reels it in with the pedal left alone. Kitted trucks slide wide
   instead of rolling, and the tilt warning comes before the wheels lift.
-  "Back to the last flag" sets the truck down where it stands still.
+  "Back to the last flag" sets the truck down where it stands still, as
+  someone passing does by the trail, and a truck saved on a steep slope comes
+  back on its wheels, not on its side or roof.
 - Each new truck comes with a part of its own, the Trucks card compares them,
   and the Jackal floats on sand. A tow names what it took, a part handed over
   gives change when worth more than the tow, and Self-reliant is 30 km since
@@ -61,9 +65,11 @@
 - Expedition complete: at the top of Frost Pass the land is stamped in a
   passport, in gold once everything in it is found.
 - Elk at dawn, a lynx by night, a tortoise after rain, and an album kept from
-  land to land (Wildlife album wants all ten). Postcards: a place you found,
-  at its moment (dusk at an arch, rain at the falls). After an autumn gale, a
-  tree across a woodland trail to winch off by the next morning.
+  land to land (Wildlife album wants all ten). Animals are drawn whole, and
+  hinted at and photographed only as the view shows them, not behind the
+  truck, a tree or a rock. Postcards: a place you found, at its moment (dusk
+  at an arch, rain at the falls). After an autumn gale, a tree across a
+  woodland trail to winch off by the next morning.
 - A storm's front darkens the sky upwind before it breaks; a falls faces its
   river, with a pool, white water and its roar; many places look as their
   names say; one sun crosses the whole land, east to west.
