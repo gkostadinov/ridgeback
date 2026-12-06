@@ -114,9 +114,21 @@ void Ridgeback::run_end()
     BoardEntry &b = board_[e];
     b.used = ++board_seq_;
     const uint16_t was = b.best[d];
-    int lead = 65536;
+    int lead = 65536, led = 0;  // (the best of all, and whose)
     for (int k = 0; k < BOARD_DRIVERS; ++k) {
-        lead = b.best[k] ? std::min(lead, int(b.best[k])) : lead;
+        if (b.best[k] && b.best[k] < lead) {
+            lead = b.best[k], led = k;
+        }
+    }
+    // (paid on top: past another driver's lead, once a trail; a best of your own, a little, once a day)
+    const Challenge &c = world_.challenge(ch_);
+    const bool past = tenths < lead && lead < 65536 && (!was || lead < was) && !(beaten_ >> ch_ & 1);
+    const bool best = was && tenths < was && best_day_ != daily_key();
+    const int bonus = int((past ? 60 * float(c.level) : 0) * REGION_PAY[c.region]) + (best ? int(20 * float(c.level) * REGION_PAY[c.region]) + 20 : 0);
+    if (bonus > 0) {
+        earn(bonus);
+        beaten_ = uint16_t(beaten_ | (past ? 1 << ch_ : 0));
+        best_day_ = best ? daily_key() : best_day_;
     }
     char t[16], l[16];
     say_time(t, sizeof(t), tenths);
@@ -127,10 +139,20 @@ void Ridgeback::run_end()
         b.leader = uint8_t(d), b.ghost_n = uint8_t(run_n_), b.shift = uint8_t(run_shift_);
         b.start[0] = run_start_[0], b.start[1] = run_start_[1];
         memcpy(b.ghost, run_, sizeof(run_[0]) * size_t(run_n_));
-        toast(lead < 65536 ? "%s: the best on the board! Your run is the pale truck now" : "%s: the first time on the board", t);
+        if (past) {
+            toast("%s beats %s: the best on the board, +%d Marks! You're the pale truck now", t, driver_names_[led], bonus);
+        } else if (best) {
+            toast("%s: the best on the board and your best: +%d Marks (once a day). You're the pale truck", t, bonus);
+        } else {
+            toast(lead < 65536 ? "%s: the best on the board! Your run is the pale truck now" : "%s: the first time on the board", t);
+        }
     } else if (!was || tenths < was) {
         say_time(l, sizeof(l), lead);
-        toast("%s, your best. %s leads with %s", t, driver_names_[b.leader < BOARD_DRIVERS ? b.leader : 0], l);
+        if (best) {
+            toast("%s, your best: +%d Marks (once a day). %s leads with %s", t, bonus, driver_names_[led], l);
+        } else {
+            toast("%s, your best. %s leads with %s", t, driver_names_[b.leader < BOARD_DRIVERS ? b.leader : 0], l);
+        }
     } else {
         say_time(l, sizeof(l), was);
         toast("%s (your best: %s)", t, l);

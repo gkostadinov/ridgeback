@@ -227,7 +227,7 @@ void records()
 
 constexpr int AT_MARKS = 12, AT_REP = 20, AT_TIERS = 24, AT_FOUND = 38, AT_DISTANCE = 472, AT_JOBS = 476, AT_OPENED = 515, AT_OWED = 517;
 constexpr int AT_CH_FOUND = 505, AT_JACKS = 590, AT_ROLLED = 591, AT_FEATS = 677, AT_TOWS = 689, AT_RECORDS = 721;  // (the records: after the fields)
-constexpr int F_SELF = 18, TAG_SINCE_TOW = 30;  // (the game's Feat and SaveTag)
+constexpr int AT_CH_DONE = 507, F_CLEAN = 7, F_SELF = 18, TAG_SINCE_TOW = 30, TAG_TRAIL_PAY = 31;  // (the game's Feats and SaveTags)
 
 template <class T>
 void poke(uint8_t *b, int at, T v)
@@ -532,6 +532,34 @@ void standing()
     check(m && m->open && strstr(m->body, "asks for you by name") && strstr(m->body, "50% more"), "standing: a radio call asks for you by name, for more");
 }
 
+// What finished trails have paid (leaders beaten, clean bonuses, the day of a best's bonus) is kept through a save. A
+// save from before it: no leader beaten; with a clean finish ever made, the trails done count as paid (none twice).
+void trail_pay()
+{
+    static uint8_t b[2048];
+    Scene kept;
+    const int at = record_at(kept.blob, kept.n, TAG_TRAIL_PAY);
+    if (at > 0) {
+        poke<uint16_t>(kept.blob, at, 0x21), poke<uint16_t>(kept.blob, at + 2, 0x05), poke<uint32_t>(kept.blob, at + 4, 0x80000003u);
+    }
+    kept.load();
+    const int k = record_at(b, kept.save(b), TAG_TRAIL_PAY);
+    const bool same = at > 0 && k > 0 && peek<uint16_t>(b, k) == 0x21 && peek<uint16_t>(b, k + 2) == 0x05 && peek<uint32_t>(b, k + 4) == 0x80000003u;
+    uint16_t clean[2] = {};
+    for (int ever = 0; ever < 2; ++ever) {
+        Scene old;
+        old.n = strip_record(old.blob, old.n, TAG_TRAIL_PAY);
+        poke<uint16_t>(old.blob, AT_CH_DONE, 0x0C);
+        const uint32_t feats = peek<uint32_t>(old.blob, AT_FEATS);
+        poke<uint32_t>(old.blob, AT_FEATS, ever ? feats | 1u << F_CLEAN : feats & ~(1u << F_CLEAN));
+        old.load();
+        const int o = record_at(b, old.save(b), TAG_TRAIL_PAY);
+        clean[ever] = o > 0 && peek<uint16_t>(b, o) == 0 ? peek<uint16_t>(b, o + 2) : 0xFFFF;
+    }
+    printf("    an older save's clean bonuses counted paid: %x with no clean finish ever, %x with one (trails done: c)\n", clean[0], clean[1]);
+    check(same && clean[0] == 0 && clean[1] == 0x0C, "what finished trails have paid: kept through a save; an older save's, none paid twice");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -546,6 +574,7 @@ int main()
     tow_change();
     self_reliant();
     standing();
+    trail_pay();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -235,6 +235,7 @@ enum SaveTag : uint8_t {
     // driving (20-29)
     // jobs, tows and rewards (30-39)
     TAG_SINCE_TOW = 30,  // the distance driven since the last tow (m, float)
+    TAG_TRAIL_PAY = 31,  // what finished trails have paid: beaten_, clean_paid_ (u16 each), best_day_ (u32)
     // the save itself (40-49)
     // a driver's first steps, the family's lands (50-59)
     // drawing (60-69)
@@ -469,6 +470,10 @@ private:
     uint16_t ch_found_ = 0, ch_done_ = 0, crates_ = 0;
     int ch_ = -1, ch_next_ = 0;
     bool ch_clean_ = true;  // no righting, no going back to a flag, no tow on this run
+    // what finished trails have paid: this land's trails where another driver's lead was beaten (a bonus once a trail)
+    // and the clean bonus came (on the first clean finish); the day a best of your own last paid (once a day)
+    uint16_t beaten_ = 0, clean_paid_ = 0;
+    uint32_t best_day_ = 0;
     // ---- the trail board: every driver's best time on each trail of a land, and the leader's ghost (the run that set
     // the best of all, a sample a second). The app keeps it (one for all the drivers) and gives it back at the start.
     static constexpr int BOARD_ENTRIES = 16, GHOST_MAX = 240, BOARD_DRIVERS = 4;

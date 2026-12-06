@@ -526,6 +526,11 @@ void Ridgeback::save_records(Writer &w) const
     put_record(w, TAG_SINCE_TOW, [&](Writer & rec) {
         rec.put(distance_ - tow_at_);
     });
+    put_record(w, TAG_TRAIL_PAY, [&](Writer & rec) {
+        rec.put(beaten_);
+        rec.put(clean_paid_);
+        rec.put(best_day_);
+    });
     // the save itself
     // a driver's first steps, the family's lands
     // drawing
@@ -550,6 +555,14 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
         tow_at_ = r.ok ? distance_ - clampf(since, 0, distance_) : tow_at_;
         break;
     }
+    case TAG_TRAIL_PAY: {
+        const uint16_t beaten = r.get<uint16_t>(), clean = r.get<uint16_t>();
+        const uint32_t day = r.get<uint32_t>();
+        if (r.ok) {
+            beaten_ = beaten, clean_paid_ = clean, best_day_ = day;
+        }
+        break;
+    }
     // the save itself
     // a driver's first steps, the family's lands
     // drawing
@@ -569,6 +582,8 @@ void Ridgeback::reset_records()
     // driving
     // jobs, tows and rewards
     tow_at_ = tows_ ? distance_ : 0;  // (never towed: all of it counts; towed: from here, when is not known)
+    // (no leader beaten yet; a clean finish ever made: its trail not known, so none done pays it again)
+    beaten_ = 0, clean_paid_ = feats_ >> F_CLEAN & 1 ? ch_done_ : 0, best_day_ = 0;
     // the save itself
     // a driver's first steps, the family's lands
     // drawing
@@ -1138,6 +1153,7 @@ void Ridgeback::new_expedition(uint32_t land,  float rough)
     job_ = Job{};
     pin_on_ = false;
     ch_found_ = ch_done_ = crates_ = summits_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
+    beaten_ = clean_paid_ = 0, best_day_ = 0;
     restored_ = 0;
     memset(supplies_, 0, sizeof(supplies_));
     jacks_ = 2, pedals_used_ = false, sign_hint_ = -1, boards_ = 2, kits_ = 1, boards_t_ = stuck_t_ = 0;
@@ -1185,6 +1201,7 @@ void Ridgeback::new_land()
     pin_on_ = false;
     salvaged_ = 0, tow_ = -1, tow_free_ = false;
     ch_found_ = ch_done_ = crates_ = summits_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, opened_ = 1, rep_ = 0;
+    beaten_ = clean_paid_ = 0;  // (this land's trails; a best's day goes on)
     restored_ = 0;
     memset(supplies_, 0, sizeof(supplies_));
     for (Meteorite &m : meteors_) {

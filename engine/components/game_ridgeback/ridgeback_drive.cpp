@@ -1718,13 +1718,15 @@ void Ridgeback::challenges(float dt)
     const bool last = ch_next_ + 1 >= c.n;
     if (d < (c.level >= 4 ? (last ? 4.5f : 3.f) : last ? 7.5f : 5.5f)) {
         if (++ch_next_ >= c.n) {
-            const bool first = !(ch_done_ >> ch_ & 1);
-            const int pay = first ? int(120 * float(c.level) * REGION_PAY[c.region] * (ch_clean_ ? 1.5f : 1.f)) : 25, rep = first ? 12 * c.level : 1;
+            const bool first = !(ch_done_ >> ch_ & 1), clean = ch_clean_ && !(clean_paid_ >> ch_ & 1);  // (its clean bonus: once, on the first clean finish)
+            const float base = 120 * float(c.level) * REGION_PAY[c.region];
+            const int pay = first ? int(base * (clean ? 1.5f : 1.f)) : 25 + (clean ? int(base * 0.5f) : 0), rep = first ? 12 * c.level : 1;
             earn(pay);
             rep_ += rep;
             ch_done_ = uint16_t(ch_done_ | 1 << ch_);
+            clean_paid_ = uint16_t(clean_paid_ | (clean ? 1 << ch_ : 0));
             feats_due_ |= ch_clean_ ? 1u << F_CLEAN : 0u;
-            toast("%s done%s +%d Marks, +%d rep", trail_name(ch_), first && ch_clean_ ? ", clean!" : "!", pay, rep);
+            toast("%s done%s +%d Marks, +%d rep", trail_name(ch_), clean ? ", clean!" : "!", pay, rep);
             run_end();
             if (ch_ == daily_trail() && daily_done_ != daily_key()) {
                 const int extra = daily_pay(ch_);
