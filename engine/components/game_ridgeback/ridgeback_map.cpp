@@ -340,6 +340,48 @@ void Ridgeback::draw_tilt(uint16_t *fb) const
     shape(GX, MINI_CY + 13, pitch, SIDE, 4);
 }
 
+// The speed, for a driver who wants it shown (Input::show_speed): "37 km/h" over the minimap, light on a dark edge.
+void Ridgeback::draw_speed(uint16_t *fb) const
+{
+    // the digits, 5x7, and "km/h", 17x5: a row a number, its left pixel the highest bit
+    static const uint8_t DIGIT[10][7] = {
+        {0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110},
+        {0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110},
+        {0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111},
+        {0b01110, 0b10001, 0b00001, 0b00110, 0b00001, 0b10001, 0b01110},
+        {0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010},
+        {0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110},
+        {0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110},
+        {0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000},
+        {0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110},
+        {0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100},
+    };
+    static const uint32_t UNITS[5] = {0b10000000000010100, 0b10100000000010100, 0b11001111000100111, 0b10101010101000101, 0b10101010101000101};
+    char s[12];
+    const int n = snprintf(s, sizeof(s), "%d", std::clamp(kmh_, 0, 999));
+    const int w = n * 6 + 21;  // the digits, a space, "km/h", and a free column each side (for the edge)
+    uint64_t lit[9] = {};      // the pixels lit, a row a word (bit w - 1: the left column), a free row above and below
+    for (int i = 0; i < n; ++i) {
+        for (int r = 0; r < 7; ++r) {
+            lit[r + 1] |= uint64_t(DIGIT[s[i] - '0'][r]) << (w - 6 - i * 6);
+        }
+    }
+    for (int r = 0; r < 5; ++r) {
+        lit[r + 3] |= uint64_t(UNITS[r]) << 1;
+    }
+    const int x0 = MINI_CX - w / 2, y0 = MINI_CY - MINI_R - 11;  // (clear of the disc's top)
+    const uint16_t ink = rgb(240, 236, 222), dark = rgb(22, 18, 14);
+    for (int r = 0; r < 9; ++r) {
+        const uint64_t rows = (r > 0 ? lit[r - 1] : 0) | lit[r] | (r < 8 ? lit[r + 1] : 0), rim = rows | rows << 1 | rows >> 1;
+        for (int x = 0; x < w; ++x) {
+            const uint64_t bit = uint64_t(1) << (w - 1 - x);
+            if (rim & bit) {
+                px(fb, x0 + x, y0 + r, lit[r] & bit ? ink : dark);
+            }
+        }
+    }
+}
+
 // Where the view looks from to show a part just fitted: at the front for the engine, winch, lights, armour and
 // snorkel, low at the side for the tyres, suspension and lockers, from above behind for the rack and tank; of the
 // two sides, the one whose camera spot stands clear (no rise of the land, no building, no tree trunk in the way).

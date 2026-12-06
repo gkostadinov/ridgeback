@@ -26,6 +26,7 @@ typedef struct {
     bool tilt, flip, sound;  // the player's switches
     bool pedals;             // with the Interaction module: only its buttons drive and brake (tilt steers only)
     bool room;               // with the Interaction module: its light sets the panel's brightness, its motion sensor wakes the title
+    bool speed;              // the truck's speed over the minimap (games::Input::show_speed; off at first)
     uint8_t volume;          // the sound's volume, 0..100 (Glimdock's until the player sets it)
     uint8_t driver;          // the driver playing, 0..RB_DRIVERS-1: whose expedition Play goes on with
     uint8_t camera;          // how the camera's view is turned (rb_camera.h: quarter turns | mirrors); 0xFF: as its sensor sits

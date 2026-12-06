@@ -63,9 +63,9 @@ constexpr int DRV_X = 80, DRV_Y = 200, DRV_W = 320, DRV_H = 54;
 constexpr int PLAY_X = 150, PLAY_Y = 274, PLAY_W = 180, PLAY_H = 52;
 constexpr int SET_X = 165, SET_Y = 344, SET_W = 150, SET_H = 42;
 // the title's two cards: the drivers, one a row; the settings, a switch a row and the volume
-constexpr int TC_X = 40, TC_Y = 50, TC_W = 400, TC_H = 386, TC_ROW0 = TC_Y + 7 + HEAD_H + 12, TC_ROW_H = 46, TC_DRV_H = 56;
+constexpr int TC_X = 40, TC_Y = 50, TC_W = 400, TC_H = 386, TC_ROW0 = TC_Y + 7 + HEAD_H + 12, TC_ROW_H = 44, TC_DRV_H = 56;
 constexpr int TOG_H = 34;
-constexpr int VOL_X = 124, VOL_H = 34, VOL_TITLE_Y = TC_ROW0 + 5 * TC_ROW_H + 18, VOL_PAUSE_Y = 352;  // the volume row: its name, -, ten steps, +
+constexpr int VOL_X = 124, VOL_H = 34, VOL_TITLE_Y = TC_ROW0 + 6 * TC_ROW_H + 6, VOL_PAUSE_Y = 352;  // the volume row: its name, -, ten steps, +
 constexpr int TOP_BAND = 130;          // with two thumbs: above, a drag looks and a tap is the action
 constexpr float LOOK_REACH = 150;      // px of drag to look right round
 constexpr float THUMB_REACH = 60;      // px of thumb travel for full steering or pedal
@@ -79,12 +79,12 @@ constexpr uint8_t DEFAULT_IMU_MAP = 8; // Glimdock's mapping of the IMU's axes t
 constexpr int MINI_CX_FRAME = 31, MINI_CY_FRAME = 179;  // Ridgeback's minimap, in the frame's pixels (a tap there opens its map)
 constexpr int COMPASS_X_FRAME = 120, COMPASS_Y_FRAME = 78;  // and its compass (a tap there turns the view back behind the truck)
 
-constexpr int TOGGLES = 5;
-const char *TOGGLE_NAMES[TOGGLES] = {"Tilt", "Flip", "Sound", "Pedals", "Room sensors"};
+constexpr int TOGGLES = 6;
+const char *TOGGLE_NAMES[TOGGLES] = {"Tilt", "Flip", "Sound", "Speed", "Pedals", "Room sensors"};
 const char *TOGGLE_WHAT[TOGGLES] = {"Steer and drive by tilting the board", "Tip the other way to drive forward", "The engine, the land and the music",
-                                    "The module's buttons drive and brake", "Dims in the dark, wakes as you near"
+                                    "The truck's speed over the minimap", "The module's buttons drive and brake", "Dims in the dark, wakes as you near"
                                    };
-const char *TOGGLE_ALONE[TOGGLES] = {"", "", "", "With the Interaction module's buttons", "With the Interaction module's sensors"};
+const char *TOGGLE_ALONE[TOGGLES] = {"", "", "", "", "With the Interaction module's buttons", "With the Interaction module's sensors"};
 // Asleep: the title or the pause card left alone this long goes dark (no game drawn, the panel dim), until a touch, a
 // button or (the room sensors on) someone moving near the board wakes it.
 constexpr int64_t SLEEP_US = 180000000;
@@ -1032,10 +1032,10 @@ void draw_title_card(rb_overlay_t *o)
                 "Tap a driver to drive, their level to change it. Easy: cheap tows, no damage. Hard: dear fuel, a short slate.");
         return;
     }
-    const bool v[TOGGLES] = {S.prefs.tilt, S.prefs.flip, S.prefs.sound, S.prefs.pedals, S.prefs.room};
+    const bool v[TOGGLES] = {S.prefs.tilt, S.prefs.flip, S.prefs.sound, S.prefs.speed, S.prefs.pedals, S.prefs.room};
     for (int i = 0; i < TOGGLES; ++i) {
         const int y = TC_ROW0 + i * TC_ROW_H;
-        const bool dim = i >= 3 && !S.module;  // (Pedals and the room sensors: dim without the module)
+        const bool dim = i >= 4 && !S.module;  // (Pedals and the room sensors: dim without the module)
         rb_text(o, RB_TEXT_16, TC_X + 24, y + 2, 200, RB_ALIGN_LEFT, INK, dim ? 140 : 255, 0, 1, TOGGLE_NAMES[i]);
         rb_text(o, RB_TEXT_13, TC_X + 24, y + 22, TC_W - 110, RB_ALIGN_LEFT, INK2, dim ? 140 : 255, 1, 1,  // (one line, clear of the switch)
                 dim ? TOGGLE_ALONE[i] : TOGGLE_WHAT[i]);
@@ -1136,7 +1136,7 @@ bool update_hud(int64_t now)
              int(h.meter * 60), int(h.meter2 * 60), h.meter_color != 0xFF6A3A, h.line, int(h.toast[0] && now < S.toast_until), h.toast,
              h.button[0].on, h.button[1].on, h.button[2].on, h.button[3].on, h.button[0].label, h.button[1].label, h.button[2].label,
              h.button[3].label, unsigned(m.seq), int(m.open),
-             unsigned(S.title_card * 100000 + S.prefs.driver * 10000 + (S.store_len[S.prefs.driver] > 0) * 5000 + S.done[S.prefs.driver] + 1), S.prefs.tilt, S.prefs.flip, S.prefs.sound * 1000 + S.prefs.volume + S.prefs.pedals * 100000 + S.module * 1000000 + S.prefs.room * 10000000 + S.asleep * 20000000,
+             unsigned(S.title_card * 100000 + S.prefs.driver * 10000 + (S.store_len[S.prefs.driver] > 0) * 5000 + S.done[S.prefs.driver] + 1), S.prefs.tilt, S.prefs.flip, S.prefs.sound * 1000 + S.prefs.volume + S.prefs.pedals * 100000 + S.module * 1000000 + S.prefs.room * 10000000 + S.asleep * 20000000 + S.prefs.speed * 40000000,
              unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000,
              int(h.cinematic * 10) + int(h.cargo * 50) * 10000000 + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000 + int(h.night * 4) * 100000 +
              int(h.quiet) * 1000000, h.title,
@@ -1478,7 +1478,7 @@ void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
         set_volume(volume_tap(tx, ty, VOL_TITLE_Y));
         for (int i = 0; i < TOGGLES; ++i) {
             if (in_box(tx, ty, TC_X + 10, TC_ROW0 + i * TC_ROW_H - 4, TC_W - 20, TC_ROW_H)) {
-                bool *v[TOGGLES] = {&S.prefs.tilt, &S.prefs.flip, &S.prefs.sound, &S.prefs.pedals, &S.prefs.room};
+                bool *v[TOGGLES] = {&S.prefs.tilt, &S.prefs.flip, &S.prefs.sound, &S.prefs.speed, &S.prefs.pedals, &S.prefs.room};
                 *v[i] = !*v[i];
                 if (S.cfg.want_prefs) {
                     S.cfg.want_prefs(&S.prefs);
@@ -1890,6 +1890,7 @@ void game_task(void *)
                 }
             }
             in.camera = rb_camera_fitted();  // (the paint shop can scan a colour)
+            in.show_speed = S.prefs.speed;
             in.level = S.prefs.level[S.prefs.driver];
             in.day = today();
             if (S.board) {  // (a run on the trail board: kept for all the drivers)

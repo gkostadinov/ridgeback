@@ -33,6 +33,7 @@ static const char *TAG = "ridgeback";
 #define VOLUME_KEY "rb_volume"  // (the game's own: Glimdock's stays its own)
 #define DRIVER_KEY "rb_driver"
 #define ROOM_KEY "rb_room"
+#define SPEED_KEY "rb_speed"  // (the speed over the minimap: off at first)
 #define CAMERA_KEY "rb_cam"
 #define LEVELS_KEY "rb_levels"  // (each driver's level: a byte each)
 #define BOARD_KEY "rb_board"    // (the trail board the drivers share)
@@ -60,7 +61,7 @@ static struct {
 
 static void load_saved(rb_prefs_t *prefs)
 {
-    prefs->tilt = true, prefs->flip = false, prefs->sound = true, prefs->pedals = true, prefs->room = true, prefs->camera = 0xFF, prefs->driver = 0, prefs->best = 0;  // (the volume: set before)
+    prefs->tilt = true, prefs->flip = false, prefs->sound = true, prefs->pedals = true, prefs->room = true, prefs->speed = false, prefs->camera = 0xFF, prefs->driver = 0, prefs->best = 0;  // (the volume: set before)
     for (int d = 0; d < RB_DRIVERS; ++d) {
         prefs->level[d] = 1;  // (Normal)
     }
@@ -83,6 +84,9 @@ static void load_saved(rb_prefs_t *prefs)
     }
     if (nvs_get_u8(h, ROOM_KEY, &v) == ESP_OK) {
         prefs->room = v;
+    }
+    if (nvs_get_u8(h, SPEED_KEY, &v) == ESP_OK) {
+        prefs->speed = v;
     }
     if (nvs_get_u8(h, CAMERA_KEY, &v) == ESP_OK) {
         prefs->camera = v;
@@ -221,6 +225,7 @@ static void write_prefs(void)
         nvs_set_u8(h, "sound", p.sound);
         nvs_set_u8(h, "rb_pedals", p.pedals);
         nvs_set_u8(h, ROOM_KEY, p.room);
+        nvs_set_u8(h, SPEED_KEY, p.speed);
         nvs_set_u8(h, CAMERA_KEY, p.camera);
         nvs_set_u8(h, VOLUME_KEY, p.volume);
         nvs_set_u8(h, DRIVER_KEY, p.driver);

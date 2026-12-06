@@ -362,6 +362,24 @@ void driving()
         towed = m && m->open && !strcmp(m->title, "Call for help");
     }
     check(told && towed, "rolled with no jack left: the prompt and the tap are a tow");
+    // the speed over the minimap, a setting off at first: two runs alike but for it, their frames differ there alone
+    std::unique_ptr<games::Game> bare = games::make_ridgeback(), shown = games::make_ridgeback();
+    Input speed = pedal;
+    speed.show_speed = true;
+    bare->reset(1, false), shown->reset(1, false);
+    for (int i = 0; i < 90; ++i) {
+        bare->step(DT, pedal), shown->step(DT, speed);
+        bare->take_events(), shown->take_events();
+    }
+    static uint16_t fa[games::W * games::H], fb[games::W * games::H];
+    bare->render(fa), shown->render(fb);
+    int over = 0, elsewhere = 0;  // (over: the strip above the minimap's disc, 27 px round 31, 179)
+    for (int i = 0; i < games::W * games::H; ++i) {
+        const int x = i % games::W, y = i / games::W;
+        (x >= 8 && x < 56 && y >= 138 && y < 152 ? over : elsewhere) += fa[i] != fb[i];
+    }
+    printf("    the speed shown: %d pixels changed over the minimap, %d elsewhere\n", over, elsewhere);
+    check(!Input{}.show_speed && over > 40 && elsewhere == 0, "the speed, a setting off at first, is drawn over the minimap alone");
 }
 
 int main()

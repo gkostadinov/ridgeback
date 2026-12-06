@@ -367,6 +367,8 @@ private:
     uint8_t paint_[NTRUCKS] = {0, 3, 5, 1, 6};  // each truck's paint (livery_ is the one driven)
     uint32_t custom_[NTRUCKS] = {};             // and its own colour, from the camera (0xFFRRGGBB; 0: none taken)
     bool camera_ = false, scan_ = false;         // the app has a camera; the paint shop waits for a colour from it
+    bool show_speed_ = false;                    // the speed over the minimap (Input::show_speed), in km/h as shown
+    int kmh_ = 0;
     // achievements, and what some of them count (kept across expeditions)
     uint32_t feats_ = 0, feats_due_ = 0;
     float night_m_ = 0, feat_wait_ = 0;
@@ -966,6 +968,8 @@ private:
     bool target(V3 *t) const;
 
     void draw_tilt(uint16_t *fb) const;
+
+    void draw_speed(uint16_t *fb) const;
 
     void reveal_view(int part);
 

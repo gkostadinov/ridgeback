@@ -579,6 +579,9 @@ void Ridgeback::step(float dt, const Input &input_in)
 {
     ++steps_;
     camera_ = input_in.camera;  // (whatever else the input is set aside for: a reveal, a swallowed tap)
+    show_speed_ = input_in.show_speed;
+    const float kmh = fabsf(truck_.speed()) * 3.6f;  // (the speed shown moves on past 0.75 km/h: no flicker between two)
+    kmh_ = fabsf(kmh - float(kmh_)) > 0.75f ? int(std::min(kmh, 999.f) + 0.5f) : kmh_;
     level_ = demo_ || bot_ ? 1 : uint8_t(std::min<int>(input_in.level, 2));
     day_in_ = input_in.day;
     dt_avg_ += (std::min(dt, 0.2f) - dt_avg_) * 0.05f;  // the frames' pace (for the vistas)
@@ -861,6 +864,9 @@ void Ridgeback::render(uint16_t *fb)
         draw_compass(fb);
         draw_spot(fb);
         draw_tilt(fb);
+        if (show_speed_) {
+            draw_speed(fb);
+        }
     }
     prof_.mark(1);
     if (clock_us) {  // the vistas as far as the frames allow, steadily

@@ -31,7 +31,8 @@ loading); `resume(seed, blob)` goes on from one as `reset()` then `load()`
 would (Ridgeback makes only the save's land, and not at all when it is the
 one already there; its title keeps the land last driven). A game can ask for a colour from the app's camera (`Input::camera`
 says the app has one; `Hud::scan` asks; the app answers with `scanned(rgb)`,
-or -1). The app owns the screen, input, sound
+or -1); a setting can ask for the speed shown (`Input::show_speed`: Ridgeback's over its
+minimap). The app owns the screen, input, sound
 and storage; the game owns its world. For the sound, an app can run a
 `games::Mixer` (`games_audio.h`) on its audio task: hand it the Hud's levels,
 cue the events' sounds, and feed the speaker what `mix()` makes.
