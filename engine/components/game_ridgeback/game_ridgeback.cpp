@@ -1494,7 +1494,7 @@ void Ridgeback::new_expedition(uint32_t land, float rough, bool mixed)
     }
     menu_ = Menu{};
     menu_kind_ = M_NONE;
-    toast_[0] = 0;
+    toast_[0] = 0, n_queued_ = 0, toast_left_ = 0;  // (the last expedition's messages, waiting or showing, go with it)
     apply_parts();
     fuel_ = tank();
     world_.open_regions = 1;
@@ -1543,6 +1543,7 @@ void Ridgeback::new_land(bool own)
     camp_ = world_.nearest_camp({0, 0, 30}, 0);
     fuel_ = tank(), condition_ = 1;
     spawn_at_camp(camp_);
+    n_queued_ = 0;  // (messages waiting name the last land's places: gone with it)
     const Temper *t = land_temper(land, lands_);
     if (t) {
         storm_wait_ = std::min(storm_wait_, 3 * DAY / t->storms);  // (its storms as often as it has them from now)

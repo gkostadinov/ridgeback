@@ -3223,6 +3223,50 @@ void crank_waits()
     check(same > 48 * 850 && caught > 500, "the engine is held while the starter waits its turn, then catches after it");
 }
 
+// A message showing as a card comes up waits for the card and is shown again after it; a new land made from that card
+// (the new expedition card's row, tapped twice) leaves the last land's waiting messages behind: none naming its places
+// shows on the new land.
+void new_land_messages()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    Input in;
+    in.day = 20001;
+    char old[96] = "";
+    for (int i = 0; i < 30 * 30 && !old[0]; ++i) {
+        g->step(DT, in);
+        g->take_events();
+        Hud h;
+        g->hud(&h);
+        if (strstr(h.toast, "The trail of the day: ")) {
+            snprintf(old, sizeof(old), "%s", h.toast);
+        }
+    }
+    g->debug(7, 8);  // the new expedition card (M_CONFIRM), opened as the message shows: the message waits for it
+    Input pick = in;
+    pick.choice = 0;  // a new land, same trucks
+    g->step(DT, pick);
+    g->step(DT, pick);  // (tapped again: it ends this expedition)
+    int shown = 0, again = 0;
+    char last[96] = "", land[96] = "";
+    for (int i = 0; i < 30 * 40; ++i) {
+        g->step(DT, in);
+        g->take_events();
+        Hud h;
+        g->hud(&h);
+        if (h.toast[0] && strcmp(h.toast, last)) {
+            snprintf(last, sizeof(last), "%s", h.toast);
+            ++shown, again += !strcmp(h.toast, old);
+            if (!land[0]) {
+                snprintf(land, sizeof(land), "%s", h.toast);
+            }
+        }
+    }
+    printf("    \"%s\" waiting behind the card; on the new land %d messages (\"%s\" first), the waiting one %d times\n", old, shown, land, again);
+    check(old[0] && shown > 0 && again == 0, "a new land: messages still waiting from the last land never show there");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3283,6 +3327,7 @@ int main()
     older_build();
     damaged_numbers();
     crank_waits();
+    new_land_messages();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
