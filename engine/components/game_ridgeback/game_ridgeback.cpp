@@ -960,7 +960,8 @@ void Ridgeback::hud(Hud *out) const
     const int voice = vehicle_ <= 1 && tiers_[P_ENGINE] >= 2 ? 5 : VOICE[std::clamp(vehicle_, 0, NTRUCKS - 1)];
     out->engine_kind = uint8_t(voice | (tiers_[P_ENGINE] & 3) << 3);
     const float lean = std::max(fabsf(atan2f(truck_.bx.y, truck_.by.y)), fabsf(atan2f(truck_.bz.y, truck_.by.y))) * (180 / PI);
-    out->tip = demo_ || map_open_ ? 0.f : truck_.by.y < 0.25f ? 1.f : clampf((lean - 24) / 14, 0, 1);
+    // (or the weight shifting off one side's wheels, before they lift)
+    out->tip = demo_ || map_open_ ? 0.f : truck_.by.y < 0.25f ? 1.f : clampf(std::max((lean - 24) / 14, (side_load_ - TIP_LOAD) / 0.2f), 0, 1);
     out->reversing = !demo_ && truck_.ctl.throttle < -0.05f;
     out->jolt = demo_ || map_open_ ? 0.f : jolt_;
     out->engine_whine = truck_.winch_on && truck_.reeling ? clampf(0.35f + 0.65f * truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0.f;
@@ -1239,6 +1240,17 @@ void Ridgeback::apply_parts()
     s.low_pull = LOW[tiers_[P_LOCKERS]] * T.low, s.low_speed = LOWV[tiers_[P_LOCKERS]] / sqrtf(T.low);  // (lower gears: more pull, slower)
     truck_.winch_force = WFORCE[tiers_[P_WINCH]] * T.winch;
     grip_base_ = GRIP[tiers_[P_TYRES]] * T.grip;
+    {
+        // the lift, the big tyres and the softer springs stand the body higher than stock (h0: how high its weight
+        // sat then): the tyres' forces act that much higher, so it tips and rears no more than it did; and sideways
+        // they hold no more than its track stands (0.85 of its roll limit, never under the stock tyres' grip), so a
+        // hard turn on new tyres slides it wide rather than rolls it
+        const float r0 = RADIUS[0] * T.tyre, rest0 = clampf(0.54f - T.mass * 9.81f / 4 / SPRING[0], s.ext_min, EXT[0]);
+        const float h0 = 0.2f + 0.3f * (r0 - 0.5f) + T.com - s.mounts[0].y + rest0 + r0;
+        const float rest = clampf(s.free_len - T.mass * 9.81f / 4 / s.spring, s.ext_min, s.ext_max);
+        s.force_lift = s.com.y - s.mounts[0].y + rest + s.radius - h0;
+        s.side_grip = std::max(T.grip, 0.85f * fabsf(s.mounts[0].x) / h0);
+    }
     if (tiers_[P_LOCKERS] == 0) {
         lock_ = false;
     }

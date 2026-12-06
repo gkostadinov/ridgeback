@@ -430,8 +430,11 @@ void Ridgeback::drive(float dt, const Input &in)
     c.low_range = low_, c.diff_lock = lock_, c.aired = aired_;
     const int n = std::clamp(int(dt / STEP + 0.5f), 1, 8);
     float shake = 0;  // (the body's acceleration off its running mean: a jolt, not a steady pull)
+    float side = 0;   // (the weight's shift across, over the frame's steps)
     for (int k = 0; k < n; ++k) {
         truck_.step(dt / float(n), world_);
+        const float l = truck_.wheel[0].load + truck_.wheel[2].load, r = truck_.wheel[1].load + truck_.wheel[3].load;
+        side += l + r > 0 ? (l - r) / (l + r) : 0.f;
         if (truck_.winch_on && truck_.reeling && truck_.cable <= 2.4f && !pulling()) {
             truck_.reeling = false;
         }
@@ -439,6 +442,7 @@ void Ridgeback::drive(float dt, const Input &in)
         accel_mean_ = accel_mean_ + (truck_.accel - accel_mean_) * 0.1f;
     }
     jolt_ = std::max(jolt_ * expf(-dt * 9), clampf((shake - JOLT_FROM) / JOLT_SPAN, 0, 1));
+    side_load_ = fabsf(side) / float(n);
     collide();
     // fuel: more in low range, more on soft tyres (they drag), more with the lockers in (and more again when they bind)
     fuel_ = std::max(0.f, fuel_ - dt * (0.004f + 0.05f * fabsf(c.throttle) * (low_ ? 1.15f : 1) * (aired_ ? 1.25f : 1) *

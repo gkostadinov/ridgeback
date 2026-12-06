@@ -308,7 +308,9 @@ bool Ridgeback::target(V3 *t) const
 void Ridgeback::draw_tilt(uint16_t *fb) const
 {
     const float roll = -atan2f(truck_.bx.y, truck_.by.y), pitch = -atan2f(truck_.bz.y, truck_.by.y);
-    const float worst = std::max(fabsf(roll), fabsf(pitch)) * (180 / PI);
+    // (the weight shifting off one side's wheels counts as a lean as near rolling, on Hud::tip's scale)
+    const float shift = side_load_ > TIP_LOAD ? 24 + 14 * (side_load_ - TIP_LOAD) / 0.2f : 0;
+    const float worst = std::max(std::max(fabsf(roll), fabsf(pitch)) * (180 / PI), shift);
     if (worst < 18 || truck_.by.y < 0.25f) {
         return;
     }
