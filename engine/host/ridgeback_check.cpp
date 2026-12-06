@@ -253,8 +253,8 @@ void trucks()
 
 // Driving, each set up by the debug ops (20: the truck and its tiers, 21: set down on a steady grade, 22: where it is,
 // 23: the fuel, 24: rolling, 25: rolled over): a dry truck holds on a steep slope with the pedal held, a climb lost
-// stops soon after the pedal is let go, the winch reels the truck up a slope, a kitted truck at full lock slides wide
-// rather than rolls, and rolled with no jack left, the tap is a tow.
+// stops soon after the pedal is let go, the winch reels the truck up a slope (and down one at a walking pace),
+// a kitted truck at full lock slides wide rather than rolls, and rolled with no jack left, the tap is a tow.
 struct Where {
     float x = 0, y = 0, z = 0, speed = 0, up = 0, nose = 0, fuel = 0;  // (up, nose: the heights of its up and its forward)
     int off = 0;                                                       // (wheels off the ground)
@@ -329,6 +329,23 @@ void driving()
     }
     printf("    the winch on a 15%% grade: reeled %.1f m up it in 10 s\n", double(reeled));
     check(reeled > 5, "the winch reels the truck up a slope, its own brakes off");
+    float came = 0, top = 99;  // (and facing down a steady 38% grade, the stake 12 m down it)
+    if (fresh(0, -38)) {
+        const Where a = where(*g);
+        g->debug(7, 7);
+        Input stake;
+        stake.choice = 3;
+        g->step(DT, stake);
+        top = 0;
+        for (int i = 0; i < 300; ++i) {
+            g->step(DT, {});
+            g->take_events();
+            top = std::max(top, fabsf(where(*g).speed) * 3.6f);
+        }
+        came = where(*g).to(a);
+    }
+    printf("    and down a 38%% grade: reeled %.1f m down it in 10 s, %.1f km/h at most\n", double(came), double(top));
+    check(came > 5 && top < 7, "reeled down a slope, the truck comes at a walking pace");
     float upright = 1;  // (the Jackal, kitted, at 40 km/h up a gentle 5% grade: full lock and the pedal down for 2 s)
     int lifted = 9;
     if (fresh(3 + 8 * 3, 5)) {
