@@ -3190,6 +3190,39 @@ void damaged_numbers()
     check(kept == 3, "a damaged save's numbers (NaN, infinite, huge) never reach the game: at its camp, none driven, a full tank");
 }
 
+// The starter waiting its turn (both effect voices busy as the truck starts, with sounds weightier than it): the
+// engine is held silent while it waits, as while it turns, and catches after it, never heard a moment before it.
+void crank_waits()
+{
+    static games::Mixer m;
+    static int16_t with[64000], without[64000];
+    auto run = [&](bool engine, int16_t *out) {
+        m = games::Mixer{};
+        m.init(18000);
+        m.play(games::SND_HIT);  // (230 ms)
+        m.play(games::SND_THUD);
+        m.play(games::SND_CRANK);  // (waits for the knock to end)
+        games::AudioState st;
+        st.engine = engine, st.revs = 0.14f, st.engine_kind = 1;
+        for (int at = 0; at < 64000; at += 256) {
+            m.set(st);
+            m.mix(out + at, 256);
+        }
+    };
+    run(true, with);
+    run(false, without);
+    int same = 0;
+    while (same < 64000 && with[same] == without[same]) {
+        ++same;
+    }
+    for (int i = 0; i < 64000; ++i) {
+        with[i] = int16_t(with[i] - without[i]);  // (the engine alone)
+    }
+    const double caught = rms(with + 48000, 16000);
+    printf("    the starter waiting 230 ms for a voice: the engine silent for %.0f ms, then caught (%.0f)\n", same / 48.0, caught);
+    check(same > 48 * 850 && caught > 500, "the engine is held while the starter waits its turn, then catches after it");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3249,6 +3282,7 @@ int main()
     family_end();
     older_build();
     damaged_numbers();
+    crank_waits();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

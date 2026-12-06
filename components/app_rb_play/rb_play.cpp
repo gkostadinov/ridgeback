@@ -2343,7 +2343,7 @@ void game_task(void *)
             if (S.hud.music || S.hud.crunch > 0 || S.hud.wade > 0 || S.hud.reel > 0 || S.hud.strain > 0) {  // round the truck, and the music (on under a card)
                 const bool still = aside;
                 rb_audio_world(still ? 0 : S.hud.crunch, S.hud.ground, still ? 0 : S.hud.wade, still ? 0 : S.hud.reel, still ? 0 : S.hud.strain,
-                               S.hud.music, S.hud.key, S.hud.pulse);
+                               S.hud.music, S.hud.key, S.mode == Mode::Paused ? 0 : S.hud.pulse);  // (paused: the run's beat rests)
             }
         } else if (S.prefs.sound && S.mode == Mode::Title) {  // the title: its own music (every region's tunes in turn), the land soft under it
             rb_audio_ambient(S.hud.ambient_wind * 0.4f, S.hud.ambient_rain * 0.4f, S.hud.ambient_birds * 0.5f, S.hud.ambient_crickets * 0.5f, S.hud.ambient_land);
