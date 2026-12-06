@@ -1049,6 +1049,10 @@ bool Ridgeback::debug(int op, int arg)
         }
         return true;
     }
+    if (op == 26) {  // the Marks in hand (a truck's price, to buy one)
+        marks_ = std::max(arg, 0);
+        return true;
+    }
     if (op != 1 || world_.landform_count() == 0) {
         return false;
     }
@@ -1240,8 +1244,7 @@ void Ridgeback::apply_parts()
     s.low_pull = LOW[tiers_[P_LOCKERS]] * T.low, s.low_speed = LOWV[tiers_[P_LOCKERS]] / sqrtf(T.low);  // (lower gears: more pull, slower)
     truck_.winch_force = WFORCE[tiers_[P_WINCH]] * T.winch;
     grip_base_ = GRIP[tiers_[P_TYRES]] * T.grip;
-    static constexpr float SAND[NTRUCKS] = {1, 1, 1, 0.55f, 1};  // (in sand: the Jackal's tall desert tyres float)
-    world_.sand_k = SAND[vehicle_];
+    world_.sand_k = TRUCK_SAND[vehicle_];  // (in sand: the Jackal's tall desert tyres float)
     {
         // the lift, the big tyres and the softer springs stand the body higher than stock (h0: how high its weight
         // sat then): the tyres' forces act that much higher, so it tips and rears no more than it did; and sideways

@@ -97,6 +97,10 @@ constexpr TruckInfo TRUCKS[NTRUCKS] = {
     {"Jackal", "A low desert runner on tall tyres that float on sand: the quickest, with the clearance to roll over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, JACKAL, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f, 1},
     {"Ox", "An old flatbed crawler on low gears and limited slips: climbs what stops others; hardy, a winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, OX, 1.08f, 1.5f, 0.65f, 1.06f, 1.3f, -0.02f, 0.9f},
 };
+// Each truck's own part, fitted at the second tier when it comes (the Ridgeback, the first truck: none); and how deep
+// its tyres sink in the desert's soft sand, times (World::sand_k: the Jackal's tall desert tyres float).
+constexpr int8_t TRUCK_PART[NTRUCKS] = {-1, P_TYRES, P_ARMOUR, P_SUSPENSION, P_LOCKERS};
+constexpr float TRUCK_SAND[NTRUCKS] = {1, 1, 1, 0.55f, 1};
 
 // Each truck's engines by the garage's tier: its own, ported, a bigger one, that one with a turbo (as they sound:
 // games_audio's layouts, Ridgeback::hud's engine_kind).
@@ -753,7 +757,8 @@ private:
     }
 
     // Trucks open up as challenge trails are done.
-    // A new truck comes with the first tier of each part fitted to the one driven (not bare stock).
+    // A new truck comes with the first tier of each part fitted to the one driven (not bare stock), and its own part
+    // (TRUCK_PART: the Burro's tyres, the Bison's armour, the Jackal's suspension, the Ox's low gears) at the second.
     const char *part_what(int p, int t) const  // a part's tier as the garage names it (the engines are each truck's own)
     {
         return p == P_ENGINE ? ENGINES[vehicle_][std::clamp(t, 0, 3)] : PARTS[p].what[std::clamp(t, 0, 3)];
@@ -763,6 +768,9 @@ private:
         owned_ |= 1 << FACTORY_PAINT[t];  // (its own colour is yours to wear on any truck)
         for (int p = 0; p < NPARTS; ++p) {
             stash_[t][p] = std::max<uint8_t>(stash_[t][p], std::min<uint8_t>(tiers_[p], 1));
+        }
+        if (TRUCK_PART[t] >= 0) {
+            stash_[t][TRUCK_PART[t]] = std::max<uint8_t>(stash_[t][TRUCK_PART[t]], 2);
         }
     }
     // ---- achievements --------------------------------------------------------------------------------

@@ -222,6 +222,34 @@ void records()
     check(loaded && na == n && nb == n && !memcmp(plain, skipped, size_t(n)), "a save's records: one from a later build is skipped, the rest kept");
 }
 
+// The Trucks card: each other truck's row says how it compares to the one driven, its card what it comes with; one
+// bought comes with its own part at the second tier (the Burro: its tyres), on top of the first tier of the rest.
+void trucks()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    for (int i = 0; i < 30; ++i) {
+        g->step(DT, {});
+        g->take_events();
+    }
+    g->debug(26, 8000);  // (the Burro's price in hand)
+    g->debug(7, 14);     // the Trucks card (M_TRUCKS)
+    const games::Menu *m = g->menu();
+    const bool compared = m && m->open && !strncmp(m->sub[1], "vs Ridgeback: ", 14);
+    printf("    the Burro's row: \"%s\"\n", m ? m->sub[1] : "");
+    Input pick;
+    pick.choice = 1;
+    g->step(DT, pick);  // its card
+    const bool told = strstr(m->body, "Comes with Tyres: Mud 33") != nullptr;
+    for (int i = 0; i < 3; ++i) {
+        g->step(DT, pick);  // bought; its card again; driven
+        g->take_events();
+    }
+    g->debug(7, 3);  // the garage (M_GARAGE): its tyres' row, fitted (the pips) and next
+    const bool fitted = m->open && (m->pips[1] & 15) == 2 && (m->pips[0] & 15) == 0;
+    check(compared && told && fitted, "a new truck: how it compares, and its own part at the second tier (the Burro's tyres)");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -230,6 +258,7 @@ int main()
     scanned();
     lands();
     records();
+    trucks();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
