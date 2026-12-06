@@ -173,7 +173,8 @@ struct Job {
     int pay = 0, rep = 0;
     float par = 0, time = 0, value = 1;  // trial: par and the clock; deliver: what the cargo is still worth
 };
-enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM, M_DONE, M_TOW, M_RECORDS, M_FEATS, M_PAINT3, M_CALL };
+// (M_END on: the land's end, its card and its best times; the passport)
+enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM, M_DONE, M_TOW, M_RECORDS, M_FEATS, M_PAINT3, M_CALL, M_END, M_TIMES, M_PASSPORT };
 
 inline float sq(float x)
 {
@@ -276,6 +277,8 @@ enum SaveTag : uint8_t {
     // the app's settings (100-109)
     // albums and the expedition's end (110-119)
     TAG_ALBUM = 110,  // the album: every kind seen and photographed, this land's the same (u16 each: the fields hold the first seven)
+    TAG_LAND_END = 111,  // the land's end: its seed, the days, metres and tows as it began, how far its ending has come
+    TAG_PASSPORT = 112,  // the passport: the lands stamped and gold (u16 each), the stamps kept (a count, then each)
 };
 template <class F>
 void put_record(Writer &w, SaveTag tag, F fill)  // a record: its tag, its length (filled in after) and what fill(w) writes
@@ -889,6 +892,27 @@ private:
     // on the desert (s): its tortoises come out after rain
     bool desert_shower_ = false;
     float dry_t_ = 1e6f;
+    // the land's end: Frost Pass open and its summit reached. The land these are for, its days, metres and tows as it
+    // began (its own told from them), and how far its ending has come (END_*)
+    static constexpr uint8_t END_STAMPED = 1, END_SHOWN = 2, END_GOLD = 4;
+    uint32_t end_land_ = 0, end_days0_ = 0;
+    float end_m0_ = 0, end_wait_ = 0;
+    int end_tows0_ = 0;
+    uint8_t end_state_ = 0;
+    // the passport, kept from land to land (a new driver's afresh): a stamp for each land crossed, the latest few kept
+    // (the latest first), all of them counted, and those gold (everything in the land found)
+    struct Stamp {
+        uint32_t seed = 0;
+        uint16_t days = 0, km10 = 0;  // (km10: tenths of a km)
+        uint8_t lands = 0, tows = 0, trails = 0, gold = 0;
+    };
+    static constexpr int STAMPS = 5;
+    Stamp stamps_[STAMPS];
+    int stamps_n_ = 0, stamped_ = 0, golds_ = 0, times_page_ = 0;
+    int frost_top() const;  // Frost Pass's summit: its mark on the skyline (-1: none)
+    bool land_crossed() const;
+    void expedition_end(float dt);
+    void land_label(char *out, int n, const Stamp &s) const;
 
     void challenges(float dt);
     uint32_t daily_key() const  // today: the date's day, else the game's (marked apart, so the date coming in starts afresh)

@@ -707,6 +707,9 @@ void Ridgeback::open_menu(MenuKind k)
         snprintf(note, sizeof(note), "%d of %d", popcount(album_photos_), int(NSPECIES));
         row(1, true, note, "Album: the animals");
         deco(1, ICON_CAMERA, "Seen and photographed");
+        snprintf(note, sizeof(note), "%d", stamped_);
+        row(2, true, note, "Passport: the lands crossed");
+        deco(2, ICON_FLAG, golds_ ? "A stamp for each, gold: all found" : "A stamp for each land crossed");
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;
     }
@@ -1094,13 +1097,118 @@ void Ridgeback::open_menu(MenuKind k)
         snprintf(menu_.close, sizeof(menu_.close), "Not now");  // (short: the band's button holds ~10 letters)
         break;
     }
+    case M_END: {  // the land crossed: its days, km, tows and trails (their best times a tap on), its stamp, the next land
+        const bool gold = end_state_ & END_GOLD;
+        const int days = int(days_ - std::min(end_days0_, days_)), tows = std::max(0, tows_ - end_tows0_), trails = popcount(ch_done_);
+        snprintf(menu_.title, sizeof(menu_.title), "Expedition complete");
+        menu_.title_icon = ICON_FLAG;
+        snprintf(menu_.body, sizeof(menu_.body), "The land crossed, from %s to the top of %s. Its stamp is in your passport, with your records in the logbook.",
+                 region_name(0), region_name(NREGIONS - 1));
+        snprintf(note, sizeof(note), "%.1f km", double(std::max(0.f, distance_ - end_m0_) / 1000));
+        row(0, false, note, "%d day%s on the road", days, days == 1 ? "" : "s");
+        deco(0, ICON_TRUCK, "From the first camp to the top");
+        snprintf(note, sizeof(note), "%d", tows);
+        row(1, false, note, "Tows called");
+        deco(1, ICON_HOOK, tows ? "Help came when it was needed" : "None: across on your own");
+        snprintf(note, sizeof(note), "%d of %d", trails, world_.challenge_count());
+        row(2, trails > 0, note, "Trails run");
+        deco(2, ICON_FLAG, trails > 0 ? "Your best times on them: tap" : "None run in this land");
+        snprintf(note, sizeof(note), "%d%% done", progress() / 10);
+        row(3, false, gold ? "all found" : note, "%s", gold ? "A gold stamp" : "Stamped");
+        deco(3, ICON_BOOK, gold ? "Everything in the land found" : "Everything found: it turns gold");
+        menu_.swatch[3] = gold ? 0xFFE0B040u : 0xFFB8C0C8u;
+        for (int r = 0; r < 4; ++r) {
+            menu_.plain[r] = r != 2;
+        }
+        const Temper *fam = land_temper(next_land(false), lands_ + 1);
+        char sub[48];
+        snprintf(sub, sizeof(sub), "%s%s%s", fam ? fam->name : "Rougher", fam ? " weather; " : "; ", lands_ + 1 < 200 ? "the family's next" : "your own");
+        sub[0] = char(toupper(sub[0]));
+        row(4, true, "", "On to the next land");
+        deco(4, ICON_PEAK, sub);
+        snprintf(menu_.close, sizeof(menu_.close), "Stay here");
+        break;
+    }
+    case M_TIMES: {  // the land's best times: each trail run, yours, and the family's best where another's leads (five a page)
+        int run[MAX_CHALLENGES], n = 0;
+        for (int c = 0; c < world_.challenge_count(); ++c) {
+            if (ch_done_ >> c & 1) {
+                run[n++] = c;
+            }
+        }
+        const int pages = std::max(1, (n + 4) / 5), page = times_page_ % pages;
+        snprintf(menu_.title, sizeof(menu_.title), "Best times \xC2\xB7 %d trail%s", n, n == 1 ? "" : "s");
+        menu_.title_icon = ICON_FLAG;
+        snprintf(menu_.body, sizeof(menu_.body), "Your best on each trail run in this land, and the family's best where another driver's leads.");
+        for (int r = 0; r < 5 && page * 5 + r < n; ++r) {
+            const int c = run[page * 5 + r], ti = times_find(world_.seed(), c, trail_stamp(c));
+            int mine = 0, lead = 0, leader = -1;
+            for (int d = 0; ti >= 0 && d < BOARD_DRIVERS; ++d) {
+                const int t = times_[ti].best[d];
+                mine = d == driver_ ? t : mine;
+                if (t && (!lead || t < lead)) {
+                    lead = t, leader = d;
+                }
+            }
+            if (mine) {
+                snprintf(note, sizeof(note), "%d:%02d.%d", mine / 600, mine / 10 % 60, mine % 10);
+            } else {
+                snprintf(note, sizeof(note), "-");
+            }
+            row(r, false, note, "%s", trail_name(c));
+            char sub[48];
+            if (leader >= 0 && leader != driver_) {
+                snprintf(sub, sizeof(sub), "%s leads: %d:%02d.%d", driver_names_[leader], lead / 600, lead / 10 % 60, lead % 10);
+            } else {
+                snprintf(sub, sizeof(sub), "%s", mine ? "The family's best" : region_name(world_.challenge(c).region));
+            }
+            deco(r, ICON_FLAG, sub);
+            menu_.plain[r] = true;
+        }
+        if (pages > 1) {
+            snprintf(note, sizeof(note), "%d of %d", page + 1, pages);
+            row(5, true, note, "%s", page + 1 < pages ? "Next page" : "First page");
+            deco(5, page + 1 < pages ? ICON_NEXT : ICON_BACK);
+        }
+        snprintf(menu_.close, sizeof(menu_.close), "Back");
+        break;
+    }
+    case M_PASSPORT: {  // a stamp for each land crossed to the top of Frost Pass, the latest first (gold: everything found)
+        snprintf(menu_.title, sizeof(menu_.title), "Passport \xC2\xB7 %d land%s", stamped_, stamped_ == 1 ? "" : "s");
+        menu_.title_icon = ICON_FLAG;
+        if (stamped_ > 0) {
+            snprintf(menu_.body, sizeof(menu_.body), "A stamp for each land crossed to the top of %s; gold for one with everything in it found (%d gold).",
+                     region_name(NREGIONS - 1), golds_);
+        } else {
+            snprintf(menu_.body, sizeof(menu_.body), "No stamp yet: open the passes and reach the top of %s to cross the land.", region_name(NREGIONS - 1));
+        }
+        for (int i = 0; i < stamps_n_; ++i) {
+            const Stamp &st = stamps_[i];
+            const bool here = st.seed == world_.seed() && st.lands == std::min(lands_, 255);  // (this land's: its card again)
+            char name[40], sub[48];
+            land_label(name, sizeof(name), st);
+            row(i, here, st.gold ? "gold" : "stamped", "%s", name);
+            snprintf(sub, sizeof(sub), "%d day%s, %.1f km, %d tow%s, %d trail%s", st.days, st.days == 1 ? "" : "s", double(st.km10) / 10, st.tows,
+                     st.tows == 1 ? "" : "s", st.trails, st.trails == 1 ? "" : "s");
+            deco(i, ICON_FLAG, sub);
+            menu_.swatch[i] = st.gold ? 0xFFE0B040u : 0xFFB8C0C8u;
+            menu_.plain[i] = !here;
+        }
+        if (stamped_ > stamps_n_) {
+            row(5, false, "", "And %d land%s before", stamped_ - stamps_n_, stamped_ - stamps_n_ == 1 ? "" : "s");
+            deco(5, ICON_BOOK, "Their stamps counted, not kept");
+            menu_.plain[5] = true;
+        }
+        snprintf(menu_.close, sizeof(menu_.close), "Back");
+        break;
+    }
     default:
         break;
     }
     // a dear purchase (or an expedition's end) waiting: the row says so (an end's note short, its long row words kept whole;
     // the toast says what the tap does)
     if (confirm_menu_ == k && confirm_row_ >= 0 && confirm_row_ < MENU_ROWS && wall_ - confirm_at_ < 5) {
-        snprintf(menu_.note[confirm_row_], sizeof(menu_.note[0]), "%s", k == M_CONFIRM ? "Tap again" : "Tap again: buy");
+        snprintf(menu_.note[confirm_row_], sizeof(menu_.note[0]), "%s", k == M_CONFIRM || k == M_END ? "Tap again" : "Tap again: buy");
     }
 }
 
@@ -1112,7 +1220,8 @@ void Ridgeback::choose(int c)
         open_menu(k == M_JOBS || k == M_HUB || k == M_LOG || k == M_TRAVEL ? M_CAMP
                   : k == M_GARAGE || k == M_GARAGE2 || k == M_PAINT || k == M_PAINT2 || k == M_PAINT3 || k == M_TRUCKS ? M_HUB
                   : k == M_CONFIRM || k == M_LOGR || k == M_RECORDS   ? M_LOG
-                  : k == M_ALBUM || k == M_FEATS                       ? M_RECORDS
+                  : k == M_ALBUM || k == M_FEATS || k == M_PASSPORT    ? M_RECORDS
+                  : k == M_TIMES                                       ? M_END
                   : k == M_TOW                                         ? M_FIELD
                   : M_NONE);
         return;
@@ -1290,7 +1399,7 @@ void Ridgeback::choose(int c)
         if (c == 0) {
             feat_page_ = 0;
         }
-        open_menu(c == 0 ? M_FEATS : c == 1 ? M_ALBUM : M_RECORDS);
+        open_menu(c == 0 ? M_FEATS : c == 1 ? M_ALBUM : c == 2 ? M_PASSPORT : M_RECORDS);
         return;
     case M_FEATS:
         feat_page_ = c == 5 ? (feat_page_ + 1) % ((NFEATS + 4) / 5) : feat_page_;
@@ -1390,6 +1499,33 @@ void Ridgeback::choose(int c)
             events_ |= EV_SAVE;
         }
         open_menu(M_NONE);
+        return;
+    case M_END:
+        if (c == 2) {
+            times_page_ = 0;
+            open_menu(M_TIMES);
+        } else if (c == 4 && !(confirm_menu_ == k && confirm_row_ == c && wall_ - confirm_at_ < 5)) {
+            // the next land, as the new-expedition card's: a second tap within 5 s. Saved as it stands first, so the app
+            // keeps this one aside as the last expedition (the drivers card brings it back)
+            confirm_menu_ = k, confirm_row_ = c, confirm_at_ = wall_;
+            toast("Tap again: on to the next land, this expedition ending");
+            events_ |= EV_SAVE;
+            open_menu(k);
+        } else if (c == 4) {
+            confirm_menu_ = -1;
+            ended_ = true;
+            new_land(false);
+            open_menu(M_NONE);
+        } else {
+            open_menu(k);
+        }
+        return;
+    case M_TIMES:
+        times_page_ += c == 5;
+        open_menu(M_TIMES);
+        return;
+    case M_PASSPORT:
+        open_menu(c >= 0 && c < stamps_n_ && stamps_[c].seed == world_.seed() && stamps_[c].lands == std::min(lands_, 255) ? M_END : M_PASSPORT);
         return;
     case M_TOW: {
         const TowQuote q = tow_quote(truck_.p, truck_.by.y < 0.4f, deepest_sink());

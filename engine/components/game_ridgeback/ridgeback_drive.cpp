@@ -1337,6 +1337,7 @@ void Ridgeback::progress(float dt)
     challenges(dt);
     meteorites(dt);
     wildlife(dt);
+    expedition_end(dt);
     check_feats(dt);
     daily_tell(dt);
     radio_call(dt);
@@ -1769,6 +1770,91 @@ void Ridgeback::wildlife(float dt)
                 break;
             }
         }
+    }
+}
+
+// ---- the land's end ------------------------------------------------------------------------------
+
+int Ridgeback::frost_top() const
+{
+    int any = -1;
+    for (int i = 0; i < world_.landform_count(); ++i) {
+        const World::Landform &f = world_.landform(i);
+        if (f.region == NREGIONS - 1) {
+            if (f.marked) {
+                return i;
+            }
+            any = any < 0 ? i : any;
+        }
+    }
+    return any;
+}
+
+bool Ridgeback::land_crossed() const  // (a land with no summit on Frost Pass: its pass open is the end)
+{
+    const int top = frost_top();
+    return world_.open_regions >= NREGIONS && (top < 0 || (summits_ >> top & 1));
+}
+
+// The land crossed: Frost Pass open and its summit reached. Its stamp goes in the passport there and then, its card
+// comes up once the view from the top is over and the truck stopped (nothing else up); the stamp turns gold once
+// everything in the land is found. Its counts from where the land began (a land made new: from here).
+void Ridgeback::expedition_end(float dt)
+{
+    if (demo_ || bot_) {
+        return;
+    }
+    if (end_land_ != world_.seed()) {
+        end_land_ = world_.seed(), end_days0_ = days_, end_m0_ = distance_, end_tows0_ = tows_, end_state_ = 0;
+    }
+    if ((end_wait_ -= dt) > 0) {
+        return;
+    }
+    end_wait_ = 0.5f;
+    if (!(end_state_ & END_STAMPED) && land_crossed()) {
+        Stamp s;
+        s.seed = world_.seed(), s.lands = uint8_t(std::min(lands_, 255));
+        s.days = uint16_t(std::min<uint32_t>(days_ - std::min(end_days0_, days_), 65535));
+        s.km10 = uint16_t(std::clamp(int((distance_ - end_m0_) / 100), 0, 65535));
+        s.tows = uint8_t(std::clamp(tows_ - end_tows0_, 0, 255)), s.trails = uint8_t(popcount(ch_done_));
+        for (int i = std::min(stamps_n_, STAMPS - 1); i > 0; --i) {
+            stamps_[i] = stamps_[i - 1];
+        }
+        stamps_[0] = s, stamps_n_ = std::min(stamps_n_ + 1, STAMPS), stamped_ = std::min(stamped_ + 1, 65535);
+        end_state_ |= END_STAMPED;
+        events_ |= EV_SAVE;
+    }
+    if ((end_state_ & END_STAMPED) && !(end_state_ & END_GOLD) && progress() >= 1000) {
+        end_state_ |= END_GOLD, golds_ = std::min(golds_ + 1, stamped_);
+        for (int i = 0; i < stamps_n_; ++i) {
+            if (stamps_[i].seed == world_.seed() && stamps_[i].lands == std::min(lands_, 255)) {
+                stamps_[i].gold = 1;
+                break;
+            }
+        }
+        if (end_state_ & END_SHOWN) {  // (found last, after the card: said; else the card says it)
+            toast("Everything in the land found: its stamp in your passport is gold");
+            events_ |= EV_FANFARE;
+        }
+        events_ |= EV_SAVE;
+    }
+    if ((end_state_ & END_STAMPED) && !(end_state_ & END_SHOWN) && !menu_.open && !map_open_ && summit_view_ <= 0 && ch_ < 0 &&
+            fabsf(truck_.speed()) < 3) {
+        end_state_ |= END_SHOWN;
+        open_menu(M_END);
+        events_ |= EV_FANFARE | EV_LEVEL | EV_SAVE;
+    }
+}
+
+// A stamp's land, as the passport names it: the first, one started afresh, or its number (from the fourth new one, its
+// weather; one of the driver's own, said).
+void Ridgeback::land_label(char *out, int n, const Stamp &s) const
+{
+    const Temper *t = land_temper(s.seed, s.lands);
+    if (s.lands == 0) {
+        snprintf(out, size_t(n), "%s", s.seed == FIRST_LAND ? "The first land" : "A land from scratch");
+    } else {
+        snprintf(out, size_t(n), "Land %d%s%s%s", s.lands + 1, t ? ", " : "", t ? t->name : "", s.seed != family_land(s.lands) ? ", your own" : "");
     }
 }
 

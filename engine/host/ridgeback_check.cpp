@@ -3356,6 +3356,156 @@ void album_kept()
           "the album kept from land to land and in the save (a rarer one in a record an older build skips)");
 }
 
+// The land's end: Frost Pass open is not it, nor a summit short of its own; its summit reached is. The card comes up
+// after the view from the top (its days, km, tows, trails and stamp, its words whole), once; the passport (the
+// records' third row) has its stamp, gold once everything is found (said). Saved and loaded: kept, and not shown again;
+// a save without its records (an older build's) stamps it afresh. The card's next land takes two taps (the expedition
+// ended: the app keeps it aside), the passport going on with it; a new driver's is empty.
+void expedition_complete()
+{
+    using namespace games::rb;
+    auto is_end = [](games::Game & g) {
+        return g.menu() && g.menu()->open && !strcmp(g.menu()->title, "Expedition complete");
+    };
+    auto card_after = [&](games::Game & g, int steps) {  // (the step the card came up at, -1: none)
+        for (int t = 0; t < steps; ++t) {
+            g.step(DT, {});
+            g.take_events();
+            if (is_end(g)) {
+                return t;
+            }
+        }
+        return -1;
+    };
+    auto passport = [](games::Game & g, games::Menu * out) {  // (the records card's third row, then shut: back up to none)
+        g.debug(7, M_RECORDS);
+        Input pick, shut;
+        pick.choice = 2, shut.choice = -2;
+        g.step(DT, pick);
+        *out = *g.menu();
+        for (int k = 0; k < 6 && g.menu()->open; ++k) {
+            g.step(DT, shut);
+        }
+        g.take_events();
+    };
+    Scene s;
+    poke<float>(s.blob, AT_DISTANCE, 52300);  // (the land's counts: 52.3 km driven, three tows)
+    poke<uint16_t>(s.blob, AT_TOWS, 3);
+    const bool loaded = s.load();
+    s.g->debug(60, 1);  // (the passes open, the truck where it was)
+    const int early = card_after(*s.g, 90);
+    s.g->debug(1, 0);  // (a summit, not Frost Pass's)
+    const int other = card_after(*s.g, 300);
+    s.g->debug(60, 0);
+    const int at = card_after(*s.g, 600);
+    const games::Menu end = *s.g->menu();
+    bool whole = true;
+    Input shut;
+    shut.choice = -2;
+    s.step(shut);
+    const int again = card_after(*s.g, 120);
+    games::Menu pass;
+    passport(*s.g, &pass);
+    s.g->debug(61, 0);  // (everything found)
+    const Hud gold = said_next(*s.g, "Everything in the land found");
+    games::Menu pass_gold;
+    passport(*s.g, &pass_gold);
+    {
+        // the best times card (from the card, again by the passport's row): runs on the board, one another driver's
+        // (the longest name, the longest time) and one of this driver's
+        std::unique_ptr<World> w(new World);
+        w->build(FIRST_LAND, 0);
+        static uint8_t blob[8192];
+        const uint32_t tag = 0x31544252;
+        int bn = 4;
+        memcpy(blob, &tag, 4);
+        bn += board_run(blob + bn, FIRST_LAND, 1, 0, w->challenge(0), 0, 1, 65000);
+        bn += board_run(blob + bn, FIRST_LAND, 2, 1, w->challenge(1), 0, 0, 1234);
+        const char *const names[4] = {"Fox", "Abcdefghijk", "Bear", "Elk"};
+        games::ridgeback_board_set(*s.g, blob, bn, 0, names);
+    }
+    s.g->debug(7, M_RECORDS);
+    Input to;
+    for (const int c : {
+                2, 0, 2
+            }) {  // (the passport, this land's stamp: its card; its trails)
+        to.choice = c;
+        s.step(to);
+    }
+    const games::Menu times = *s.g->menu();
+    for (int k = 0; k < 8 && s.g->menu()->open; ++k) {
+        s.step(shut);
+    }
+    static uint8_t b[2048];
+    const int n = s.save(b);
+    int at_end = 0, at_pass = 0;
+    const bool records = save_record(b, n, TAG_LAND_END, &at_end) && save_record(b, n, TAG_PASSPORT, &at_pass);
+    const int bytes = 3 + (b[at_end + 1] | b[at_end + 2] << 8) + 3 + (b[at_pass + 1] | b[at_pass + 2] << 8);
+    auto back = games::make_ridgeback();
+    back->reset(2, false);
+    const bool reloaded = back->load(b, n);
+    const int shown_again = card_after(*back, 120);
+    games::Menu pass_back;
+    passport(*back, &pass_back);
+    // the next land, from the card again (the passport's row for this land): two taps
+    back->debug(7, M_RECORDS);
+    Input pick;
+    pick.choice = 2;
+    back->step(DT, pick);
+    pick.choice = 0;
+    back->step(DT, pick);
+    const bool reopened = is_end(*back);
+    pick.choice = 4;
+    back->step(DT, pick);
+    Hud tap;
+    back->hud(&tap);
+    const bool waits = is_end(*back) && !strcmp(back->menu()->note[4], "Tap again") && !games::ridgeback_ended(*back);
+    back->step(DT, pick);
+    back->take_events();
+    const bool ended = games::ridgeback_ended(*back) && !back->menu()->open;
+    games::Menu pass_next;
+    passport(*back, &pass_next);
+    back->debug(60, 0);  // (the next land crossed at once: its own counts, from nought)
+    const int next_at = card_after(*back, 600);
+    const games::Menu end2 = *back->menu();
+    games::Menu pass2;
+    passport(*back, &pass2);
+    // an older build's save: no records, the land crossed (its stamp afresh, the expedition's counts)
+    const int n2 = strip_record(b, strip_record(b, n, TAG_PASSPORT), TAG_LAND_END);
+    auto old = games::make_ridgeback();
+    old->reset(2, false);
+    const bool old_loaded = old->load(b, n2);
+    const int old_card = card_after(*old, 120);
+    // a new driver
+    auto fresh = games::make_ridgeback();
+    fresh->reset(3, false);
+    games::Menu pass_fresh;
+    passport(*fresh, &pass_fresh);
+    printf("    a summit short of it: card %d; Frost Pass's: up after %.1f s: \"%s\" (%s, %s; %s, %s; %s, %s; %s, %s), whole %d; again %d\n", other,
+           double(at) / 30, end.title, end.row[0], end.note[0], end.row[1], end.note[1], end.row[2], end.note[2], end.row[3], end.note[3], whole, again);
+    printf("    the passport: \"%s\" (%s, %s, %s); everything found: \"%s\", %s; saved (%d bytes of records) and loaded: %s, card %d; next land: "
+           "%d %d %d, \"%s\" (%s); without the records: card %d; a new driver's: \"%s\"\n",
+           pass.title, pass.row[0], pass.note[0], pass.sub[0], gold.toast, pass_gold.note[0], bytes, pass_back.note[0], shown_again, reopened, waits, ended,
+           pass_next.title, pass_next.enabled[0] ? "this land's" : "a land before", old_card, pass_fresh.title);
+#ifdef APP_FONT
+    whole = whole && !card_cut(end) && !card_cut(end2) && !card_cut(times) && !card_cut(pass_gold) && !card_cut(pass2) && note_fits(gold.toast) &&
+            note_fits(tap.toast) && !strncmp(tap.toast, "Tap again", 9);
+#endif
+    printf("    the best times: \"%s\": %s, %s (%s); %s, %s (%s)\n", times.title, times.row[0], times.note[0], times.sub[0], times.row[1], times.note[1],
+           times.sub[1]);
+    printf("    the next land crossed: card %d (%s, %s; %s, %s); the passport: \"%s\" (%s; %s)\n", next_at, end2.row[0], end2.note[0], end2.row[1], end2.note[1],
+           pass2.title, pass2.row[0], pass2.row[1]);
+    check(loaded && early < 0 && other < 0 && at > 0 && !strncmp(times.title, "Best times", 10) && !strcmp(times.note[0], "-") &&
+          !strcmp(times.sub[0], "Abcdefghijk leads: 108:20.0") && !strcmp(times.note[1], "2:03.4") && !strcmp(times.sub[1], "The family's best") && !strcmp(end.row[1], "Tows called") && !strcmp(end.note[0], "52.3 km") && !strcmp(end.note[1], "3") &&
+          !strcmp(end.row[3], "Stamped") && next_at > 0 && !strcmp(end2.note[0], "0.0 km") && !strcmp(end2.note[1], "0") &&
+          !strcmp(pass2.title, "Passport \xC2\xB7 2 lands") && !strcmp(pass2.row[0], "Land 2") && !strcmp(pass2.row[1], "The first land") &&
+          whole && again < 0 && !strcmp(pass.title, "Passport \xC2\xB7 1 land") && !strcmp(pass.row[0], "The first land") && !strcmp(pass.note[0], "stamped") &&
+          !strncmp(gold.toast, "Everything in the land found", 28) && !strcmp(pass_gold.note[0], "gold") && records && bytes < 100 && reloaded &&
+          shown_again < 0 && !strcmp(pass_back.note[0], "gold") && reopened && waits && ended && !strcmp(pass_next.title, "Passport \xC2\xB7 1 land") &&
+          !pass_next.enabled[0] && old_loaded && old_card >= 0 && !strcmp(pass_fresh.title, "Passport \xC2\xB7 0 lands"),
+          "the land's end: Frost Pass's summit, its card once, its stamp in the passport (gold when all is found), kept; the next land in two taps");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3417,6 +3567,7 @@ int main()
     damaged_numbers();
     rare_animals();
     album_kept();
+    expedition_complete();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

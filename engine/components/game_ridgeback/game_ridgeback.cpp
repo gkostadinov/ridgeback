@@ -63,6 +63,7 @@ void Ridgeback::start(bool demo, bool keep_land)
     engine_on_ = true, stall_t_ = 0;
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
     album_seen_ = album_photos_ = 0;  // (nor an animal in the album)
+    stamps_n_ = stamped_ = golds_ = 0, end_land_ = 0;  // (nor a land in the passport; this one's counts from its start)
     days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
     if (!demo) {  // a driver's run: the new driver's tips and the one-time words afresh (the last driver's are not theirs)
@@ -616,6 +617,28 @@ void Ridgeback::save_records(Writer &w) const
         rec.put(species_);
         rec.put(photos_);
     });
+    put_record(w, TAG_LAND_END, [&](Writer & rec) {
+        rec.put(end_land_);
+        rec.put(end_days0_);
+        rec.put(end_m0_);
+        rec.put(uint16_t(std::clamp(end_tows0_, 0, 65535)));
+        rec.put(end_state_);
+    });
+    put_record(w, TAG_PASSPORT, [&](Writer & rec) {
+        rec.put(uint16_t(std::min(stamped_, 65535)));
+        rec.put(uint16_t(std::min(golds_, 65535)));
+        rec.put(uint8_t(stamps_n_));
+        for (int i = 0; i < stamps_n_; ++i) {
+            const Stamp &s = stamps_[i];
+            rec.put(s.seed);
+            rec.put(s.days);
+            rec.put(s.km10);
+            rec.put(s.lands);
+            rec.put(s.tows);
+            rec.put(s.trails);
+            rec.put(s.gold);
+        }
+    });
     w.put(uint8_t(TAG_END));
 }
 
@@ -679,6 +702,30 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
         }
         break;
     }
+    case TAG_LAND_END: {
+        const uint32_t land = r.get<uint32_t>(), days = r.get<uint32_t>();
+        const float m = r.num(1e9f, 0);
+        const uint16_t tows = r.get<uint16_t>();
+        const uint8_t state = r.get<uint8_t>();
+        if (r.ok && land == world_.seed()) {  // (another land's: this one's counted from nought, as with none)
+            end_days0_ = std::min(days, days_), end_m0_ = clampf(m, 0, distance_), end_tows0_ = std::min<int>(tows, tows_);
+            end_state_ = uint8_t(state & (END_STAMPED | END_SHOWN | END_GOLD));
+        }
+        break;
+    }
+    case TAG_PASSPORT: {
+        const int all = r.get<uint16_t>(), golds = r.get<uint16_t>(), n = std::min<int>(r.get<uint8_t>(), STAMPS);
+        Stamp got[STAMPS];
+        for (int i = 0; i < n; ++i) {
+            got[i].seed = r.get<uint32_t>(), got[i].days = r.get<uint16_t>(), got[i].km10 = r.get<uint16_t>();
+            got[i].lands = r.get<uint8_t>(), got[i].tows = r.get<uint8_t>(), got[i].trails = r.get<uint8_t>(), got[i].gold = r.get<uint8_t>() & 1;
+        }
+        if (r.ok) {
+            stamps_n_ = n, stamped_ = std::max(all, n), golds_ = std::min(golds, stamped_);
+            std::copy(got, got + n, stamps_);
+        }
+        break;
+    }
     default:  // (a later build's: not this one's to read)
         break;
     }
@@ -704,6 +751,9 @@ void Ridgeback::reset_records()
     // the app's settings
     // albums and the expedition's end
     album_seen_ = species_, album_photos_ = photos_;  // (none kept: the land's own)
+    // (none: the land counted from the expedition's start, its ending to come; no stamp kept)
+    end_land_ = world_.seed(), end_days0_ = 0, end_m0_ = 0, end_tows0_ = 0, end_state_ = 0;
+    stamps_n_ = stamped_ = golds_ = 0;
 }
 
 void Ridgeback::step(float dt, const Input &input_in)
@@ -1473,6 +1523,32 @@ bool Ridgeback::debug(int op, int arg)
         a.p.y = world_.ground(a.p.x, a.p.z);
         a.yaw = atan2f(fwd.z, -fwd.x), a.turn_wait = 30, a.call = 1;
         animal_wait_ = 30, heard_wait_ = 0;  // (no other comes meanwhile)
+        return true;
+    }
+    if (op == 60 && frost_top() >= 0) {  // the passes open, the truck stopped 4 m short of Frost Pass's summit (arg 1: the
+        // passes only)
+        opened_ = NREGIONS, world_.open_regions = NREGIONS;
+        if (arg == 1) {
+            return true;
+        }
+        const V3 top = world_.summit(frost_top()), p = top - V3{0, 0, 4};
+        menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
+        stuck_t_ = summit_view_ = 0, view_off_ = false;
+        truck_.ctl = VehicleControls{};
+        truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, 0);
+        truck_.v = truck_.w = V3{0, 0, 0};
+        eye_set_ = false, vista_cam_ = 0, rest_t_ = 0;
+        region_ = last_region_ = region_at(p.z);
+        return true;
+    }
+    if (op == 61) {  // everything in the land found: its places, trails, summits, crates and animals (the passes open)
+        opened_ = NREGIONS, world_.open_regions = NREGIONS;
+        for (int s = 0; s < world_.site_count(); ++s) {
+            found_ |= uint64_t(1) << s;
+        }
+        ch_found_ = ch_done_ = uint16_t((1 << world_.challenge_count()) - 1);
+        summits_ = uint16_t((1 << world_.landform_count()) - 1), crates_ = uint16_t((1 << World::CRATES) - 1);
+        species_ = photos_ = uint16_t((1 << NSPECIES) - 1);
         return true;
     }
     if (op != 1 || world_.landform_count() == 0) {
