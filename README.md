@@ -12,16 +12,17 @@ and menus at the panel's full 480 x 480 in Inter, the controls of Glimdock's
 Games app, each driver's own (tilt or two thumbs, the left or the right one
 steering, drag to turn the view, the Interaction module's buttons as pedals),
 the Joystick module, the engine's hum, the world's sound bed, the music and the
-effects, haptics, and up to four drivers on one board, each with their own
-expedition (the first's is Glimdock's, so a saved expedition from it carries
-over). The AI key pauses, as does a board set down mid-drive with tilt
-steering; the title and the pause card show the battery (at 5% the game saves
-and pauses). With the Interaction module, the panel dims in a dark room
-(Brightness on Auto) and the title sleeps when nobody is about and wakes as
-someone comes near; with the camera module, each driver can take a photo for
-their badge and the paint shop paints the truck any colour held up to it. Up to 30 frames a second (the panel's limit): the scene draws in about
-20-23 ms in most places, heavy weather and thick forest bring it to 21-27, and the game eases off to 20 (15 when hot)
-when the board runs warm.
+effects, haptics (Music, Vibration and Brightness each a setting), and up to
+four drivers on one board, each with their own expedition (the first's is
+Glimdock's, so a saved expedition from it carries over). The AI key pauses, as
+does a board set down mid-drive with tilt steering; the title and the pause card
+show the battery (at 5% the game saves and pauses). With the Interaction module,
+the panel dims in a dark room (Brightness on Auto) and the title sleeps when
+nobody is about and wakes as someone comes near; with the camera module, each
+driver can take a photo for their badge and the paint shop paints the truck any
+colour held up to it. Up to 30 frames a second (the panel's limit): the scene
+draws in about 20-23 ms in most places, heavy weather and thick forest bring it
+to 21-27, and the game eases off to 20 (15 when hot) when the board runs warm.
 
 ![The title screen](store/covers/01-title.png)
 
