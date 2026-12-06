@@ -1121,27 +1121,32 @@ void Scenery::build(World &world)
         }
         m.box({-0.85f, 0.95f, 2.3f}, {0.85f, 1.1f, 2.4f}, 0x6E6A62, 0.4f);  // a bumper to hook on
     }
-    for (int k = 0; k < 2; ++k) {
+    for (int k = 0; k < 4; ++k) {
         // a gale's fallen trunk, a pine's (dark bark, green needles) and a birch's (white bark, autumn's gold): its root
-        // plate torn up on end, the trunk lying along +z on the ground, three snapped limbs, its crown crushed flat
-        Model &m = fallen_[k];
+        // plate torn up on end, the trunk lying along +z on the ground, three snapped limbs, its crown crushed flat; and
+        // each plainer for past 15 m (k 2, 3), where its limbs are a pixel or two thick: a six-sided plate, no limbs, the
+        // crown one heap
+        const bool plain = k >= 2;
+        Model &m = plain ? fallen_far_[k & 1] : fallen_[k];
         m.clear();
-        const uint32_t bark = k ? 0xD8D4C8 : 0x6A4C36, limb = k ? 0x8C8478 : 0x5A402E;
+        const uint32_t bark = k & 1 ? 0xD8D4C8 : 0x6A4C36, limb = k & 1 ? 0x8C8478 : 0x5A402E;
         static uint32_t leaf;
-        leaf = k ? 0xC88A28 : 0x2E5530;
+        leaf = k & 1 ? 0xC88A28 : 0x2E5530;
         V3 A[8], B[8];
-        for (int i = 0; i < 8; ++i) {  // (the root plate: earth and roots, on end)
-            const float a = float(i) * TAU / 8 + 0.2f, r = 1.05f * (0.85f + 0.15f * float(i & 1));
+        const int plate = plain ? 6 : 8;
+        for (int i = 0; i < plate; ++i) {  // (the root plate: earth and roots, on end)
+            const float a = float(i) * TAU / float(plate) + 0.2f, r = 1.05f * (0.85f + 0.15f * float(i & 1));
             A[i] = {r * cosf(a), 0.5f + r * sinf(a), -0.3f}, B[i] = {0.85f * r * cosf(a), 0.5f + 0.85f * r * sinf(a), 0.08f};
         }
-        m.loft(A, B, 8, 0x4E3A28, 0.05f, 0x5C4632, 0x4E3A28);
+        m.loft(A, B, plate, 0x4E3A28, 0.05f, 0x5C4632, 0x4E3A28);
         for (int i = 0; i < 6; ++i) {  // (the trunk: thick at the root, lying on the ground)
             const float a = float(i) * TAU / 6;
             A[i] = {0.3f * cosf(a), 0.3f + 0.3f * sinf(a), 0.05f}, B[i] = {0.16f * cosf(a), 0.16f + 0.16f * sinf(a), 8.6f};
         }
         m.loft(A, B, 6, bark, 0.1f, bark, 0xC9A878);
         static constexpr float LIMB[3][4] = {{3.6f, 1, 0.9f, 1.1f}, {5.2f, -1, 1.1f, 0.8f}, {6.8f, 1, 0.7f, 1.3f}};  // along, side, up, out
-        for (const auto &b : LIMB) {  // (snapped limbs)
+        for (int l = plain ? 3 : 0; l < 3; ++l) {  // (snapped limbs)
+            const float *b = LIMB[l];
             const float z = b[0], s = b[1];
             const V3 base{s * 0.12f, 0.32f, z}, tip{s * (0.15f + b[3]), 0.32f + b[2], z + 0.5f};
             const V3 Q[4] = {{-0.07f, -0.07f, 0}, {0.07f, -0.07f, 0}, {0.07f, 0.07f, 0}, {-0.07f, 0.07f, 0}};
@@ -1151,8 +1156,10 @@ void Scenery::build(World &world)
             }
             m.loft(qa, qb, 4, limb, 0.05f, limb, 0xC9A878);
         }
-        static constexpr float CROWN[3][4] = {{-0.5f, 8.7f, 1.0f, 1.3f}, {0.6f, 9.3f, 0.9f, 1.2f}, {0.f, 10.1f, 0.8f, 1.0f}};  // side, along, up, wide
-        for (const auto &c : CROWN) {  // (its crown: crushed flat)
+        // (side, along, up, wide; the last the three as one heap, the plain one's)
+        static constexpr float CROWN[4][4] = {{-0.5f, 8.7f, 1.0f, 1.3f}, {0.6f, 9.3f, 0.9f, 1.2f}, {0.f, 10.1f, 0.8f, 1.0f}, {0.05f, 9.4f, 1.0f, 1.65f}};
+        for (int h = plain ? 3 : 0; h < (plain ? 4 : 3); ++h) {  // (its crown: crushed flat)
+            const float *c = CROWN[h];
             V3 p[9];
             for (int i = 0; i < 8; ++i) {
                 const float a = float(i) * TAU / 8 + 0.3f * c[0];
@@ -1453,7 +1460,9 @@ void Scenery::draw_fallen(uint16_t *fb, const Camera &cam, World &w, const View 
     frame_.clear();
     ModelDrawOpts o;
     o.outline = 0;
-    draw_model(fb, cam, v.light, fallen_[v.fallen_kind & 1], xf, frame_, sh, o, nullptr, nullptr, nullptr);
+    const V3 c = cam.pos - a, ab = b - a, off = c - ab * clampf(dot(c, ab) / std::max(dot(ab, ab), 1e-3f), 0, 1);
+    const bool plain = dot(off, off) > 15 * 15;  // (past 15 m from its nearest point: the plainer one)
+    draw_model(fb, cam, v.light, (plain ? fallen_far_ : fallen_)[v.fallen_kind & 1], xf, frame_, sh, o, nullptr, nullptr, nullptr);
 }
 
 // An animal: a box of a body, a head, legs that swing as it runs (lines), ears, a tail, antlers or horns (a tortoise:

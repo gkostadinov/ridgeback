@@ -870,6 +870,7 @@ private:
     Model cabin_open_;  // a cabin put back in use
     Model stranded_;    // an old work truck stuck in the mud
     Model fallen_[2];   // a gale's fallen trunk, a pine's and a birch's: its root plate at the origin, lying along +z
+    Model fallen_far_[2];  // (each plainer, for past 15 m)
     Model looks_[NLOOKS];                // the named places' own looks (0: none)
     uint8_t site_look_[MAX_SITES] = {};  // each place's
 };
