@@ -94,7 +94,7 @@
 ## 0.1.0
 
 - Ridgeback as an app of its own for the board: the game draws in fast memory
-  and sends its frames straight to the screen, a locked 30 frames a second, with
+  and sends its frames straight to the screen, up to 30 frames a second, with
   its HUD and menus at the screen's full resolution.
 - Sound: the engine hums with the revs (a winch's whine, tyres spinning), wind,
   rain, birds and crickets around you, and the game's effects over them.
