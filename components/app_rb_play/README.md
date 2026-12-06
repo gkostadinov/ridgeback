@@ -7,12 +7,13 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   every region's tunes in turn, round their keys; a ribbon that says what the
   game is to a new driver and is otherwise a message board, a line every six
   seconds: the achievement nearest, the next truck or pass, where the expedition
-  was left (notes the game keeps at the save's end), and a tip; the driver and
-  how far their expedition is, Play or Continue, Settings), its cards (the drivers: four,
+  was left (notes the game keeps at the save's end), and a tip; the driver, their
+  level and how far their expedition is, Play or Continue, Settings), its cards (the drivers: four,
   each with an expedition of their own, a tap picks who drives, the camera's
   button takes a photo for their badge; the settings: the Tilt, Flip, Sound,
   Pedals and Room sensors switches and the volume; a driver's photo: the
-  camera's view in a disc, Turn and Mirror to set it upright, Take, Remove), a getting-ready count (the tilt levels to the board as
+  camera's view in a disc, Turn and Mirror to set it upright, Take, Remove; a new driver's
+  first Play: their level, Easy, Normal or Hard, a line each on what it means), a getting-ready count (the tilt levels to the board as
   held), play (the HUD: score, meters, status line, messages, the game's four
   buttons, pause) with the game's menu cards, and pause (under its band the
   expedition's nearest goal, in the game's words: `ridgeback_goal`). The pieces near the

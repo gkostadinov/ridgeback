@@ -59,7 +59,7 @@ constexpr int CARD_X = 18, CARD_Y = 12, CARD_W = 444, CARD_H = 456, HEAD_H = 46,
 constexpr int ROW_X = 36, ROW_W = 408, ROW_Y0 = 124, ROW_H = 50, ROW_GAP = 5;  // (the sixth row ends at 449)
 constexpr int NOTE_Y = 78;             // the status line, and a message in its place (clear of the view's middle)
 // the title: the driver (a tap: the drivers' card), Play, Settings (a tap: the settings' card)
-constexpr int DRV_X = 80, DRV_Y = 200, DRV_W = 320, DRV_H = 54;
+constexpr int DRV_X = 60, DRV_Y = 200, DRV_W = 360, DRV_H = 54;
 constexpr int PLAY_X = 150, PLAY_Y = 274, PLAY_W = 180, PLAY_H = 52;
 constexpr int SET_X = 165, SET_Y = 344, SET_W = 150, SET_H = 42;
 // the title's two cards: the drivers, one a row; the settings, a switch a row and the volume
@@ -109,11 +109,17 @@ uint32_t today()
     const time_t now = time(nullptr);
     return now > 1700000000 ? uint32_t(now / 86400) : 0;
 }
-enum TitleCard { TC_NONE, TC_DRIVERS, TC_SETTINGS, TC_PHOTO };
+enum TitleCard { TC_NONE, TC_DRIVERS, TC_SETTINGS, TC_PHOTO, TC_LEVEL };
 // a driver's level (games::Input::level): its name and its pill's colours on the drivers card
 const char *const LEVEL_NAMES[3] = {"Easy", "Normal", "Hard"};
 constexpr uint32_t LEVEL_FILL[3] = {MOSS, PAPER_D, RUST}, LEVEL_EDGE[3] = {MOSS_D, PAPER_E, RUST_D};
 constexpr int LEVEL_W = 66;
+// a new driver's first Play asks their level: a row each, what it means beside its pill
+constexpr int LV_ROW0 = TC_ROW0 + 42, LV_ROW_H = 82;
+const char *const LEVEL_WHAT[3] = {"No damage, tows at half price; stuck, low range goes in by itself. The compass keeps to the trails.",
+                                   "Knocks need mending; fuel, tows and repairs at their price.",
+                                   "Dearer fuel and repairs, harder knocks, and half the slate."
+                                  };
 enum Busy { BUSY_NONE, BUSY_TITLE, BUSY_PLAY };  // a slow change asked for: the title (its land made), an expedition (made, loaded)
 // The camera's cards (a driver's photo, the paint shop's scan): its view in a disc, the buttons under it, and the scan's
 // colour in a disc of its own (panel pixels).
@@ -839,6 +845,15 @@ void done_words(char *out, int n, int d)
     }
 }
 
+// A level's pill: its name on its colour.
+void level_pill(rb_overlay_t *o, int x, int y, int w, int h, int level)
+{
+    const int lv = std::clamp(level, 0, 2);
+    rb_fill_round(o, x, y + 2, w, h, h / 2, LEVEL_EDGE[lv], 255);
+    rb_fill_round(o, x, y, w, h, h / 2, LEVEL_FILL[lv], 255);
+    rb_text(o, RB_TEXT_13, x, y + (h - rb_text_height(RB_TEXT_13)) / 2, w, RB_ALIGN_CENTER, lv == 1 ? INK : CREAM, 255, 0, 1, LEVEL_NAMES[lv]);
+}
+
 void draw_title(rb_overlay_t *o)
 {
     rb_fill_fade(o, 0, 250, 175, 0);  // shade under the words, as Glimdock's title does
@@ -868,6 +883,7 @@ void draw_title(rb_overlay_t *o)
     badge(o, DRV_X + DRV_H / 2 + 2, DRV_Y + DRV_H / 2, 19, d);
     snprintf(s, sizeof(s), "%s, driving", DRIVER_NAMES[d]);
     rb_text(o, RB_TEXT_16, DRV_X + DRV_H + 12, DRV_Y + 7, DRV_W - DRV_H - 60, RB_ALIGN_LEFT, CREAM, 255, 0, 1, s);
+    level_pill(o, DRV_X + DRV_W - 146, DRV_Y + 8, 62, 20, S.prefs.level[d]);  // (their level, by their name)
     rb_text(o, RB_TEXT_13, DRV_X + DRV_H + 12, DRV_Y + 28, DRV_W - DRV_H - 60, RB_ALIGN_LEFT, CREAM2, 255, 0, 1, how);
     rb_text(o, RB_TEXT_13, DRV_X + DRV_W - 66, DRV_Y + (DRV_H - rb_text_height(RB_TEXT_13)) / 2, 50, RB_ALIGN_RIGHT, BRASS, 255, 0, 1, "Change");
     const int down = S.busy == BUSY_PLAY ? 3 : 0;
@@ -987,11 +1003,37 @@ void draw_camera_frame(uint16_t *frame)
     }
 }
 
+// A new driver's first Play: their level, a row each with what it means (a tap: that one, and the expedition made).
+void draw_level_card(rb_overlay_t *o)
+{
+    rb_fill_fade(o, 0, PH, 150, 150);
+    card(o, TC_X, TC_Y, TC_W, TC_H, "Pick a level", games::ICON_PEAK, TC_W - 80);
+    rb_text(o, RB_TEXT_16, TC_X + TC_W - 92, TC_Y + 7 + (HEAD_H - rb_text_height(RB_TEXT_16)) / 2, 70, RB_ALIGN_RIGHT, CREAM, 255, 0, 1, "Back");
+    char s[96];
+    snprintf(s, sizeof(s), "How hard should %s's expedition be? The drivers card changes it any time.", DRIVER_NAMES[S.prefs.driver]);
+    rb_text(o, RB_TEXT_13, TC_X + 24, TC_ROW0, TC_W - 48, RB_ALIGN_CENTER, INK2, 255, 1, 2, s);
+    for (int lv = 0; lv < 3; ++lv) {
+        const int y = LV_ROW0 + lv * (LV_ROW_H + 8);
+        if (S.pad_on && lv == S.menu_sel) {  // (a controller's pick: a brass ring round it)
+            rb_fill_round(o, TC_X + 13, y - 3, TC_W - 26, LV_ROW_H + 6, 13, BRASS, 255);
+        }
+        raised(o, TC_X + 16, y, TC_W - 32, LV_ROW_H - 4, 10, PAPER_L, PAPER_E, 255, false);
+        level_pill(o, TC_X + 32, y + (LV_ROW_H - 4 - 24) / 2 - 1, LEVEL_W, 24, lv);
+        const int tx = TC_X + 32 + LEVEL_W + 16, tw = TC_W - 32 - (tx - TC_X) - 8, lh = rb_text_height(RB_TEXT_13);
+        const int lines = std::min(3, (rb_text_width(RB_TEXT_13, LEVEL_WHAT[lv]) + tw - 1) / tw);
+        rb_text(o, RB_TEXT_13, tx, y + (LV_ROW_H - 4 - lines * lh) / 2 - 1, tw, RB_ALIGN_LEFT, INK, 255, 1, 3, LEVEL_WHAT[lv]);
+    }
+}
+
 // Over the title: the drivers, a row each (a tap: that one drives), or the settings (a switch a row, the volume).
 void draw_title_card(rb_overlay_t *o)
 {
     if (S.title_card == TC_PHOTO) {
         draw_photo_card(o);
+        return;
+    }
+    if (S.title_card == TC_LEVEL) {
+        draw_level_card(o);
         return;
     }
     rb_fill_fade(o, 0, PH, 150, 150);
@@ -1435,6 +1477,28 @@ void photo_tap(int tx, int ty)
     }
 }
 
+// Play: a driver's expedition goes on; a new driver is asked their level first (the level card, theirs picked out).
+void play_pressed()
+{
+    const int d = S.prefs.driver;
+    if (S.store_len[d] > 0) {
+        S.busy = BUSY_PLAY;  // (seconds of loading: the button shows it pressed first)
+    } else {
+        S.title_card = TC_LEVEL, S.menu_sel = std::min<int>(S.prefs.level[d], 2);
+    }
+}
+
+// A level picked on the level card: the driver's from now on, and their expedition made.
+void pick_level(int lv)
+{
+    S.prefs.level[S.prefs.driver] = uint8_t(std::clamp(lv, 0, 2));
+    if (S.cfg.want_prefs) {
+        S.cfg.want_prefs(&S.prefs);
+    }
+    S.title_card = TC_NONE, S.busy = BUSY_PLAY;
+    rb_input_haptic_play(RB_HAPTIC_TAP);
+}
+
 void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
 {
     if (S.title_card != TC_NONE) {
@@ -1444,6 +1508,14 @@ void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
         }
         if (S.title_card == TC_PHOTO) {
             photo_tap(tx, ty);
+            return;
+        }
+        if (S.title_card == TC_LEVEL) {
+            for (int lv = 0; lv < 3; ++lv) {
+                if (in_box(tx, ty, TC_X + 10, LV_ROW0 + lv * (LV_ROW_H + 8) - 3, TC_W - 20, LV_ROW_H + 6)) {
+                    pick_level(lv);
+                }
+            }
             return;
         }
         if (S.title_card == TC_DRIVERS) {
@@ -1494,7 +1566,7 @@ void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
     } else if (in_box(tx, ty, SET_X - 10, SET_Y - 6, SET_W + 20, SET_H + 14)) {
         S.title_card = TC_SETTINGS;
     } else if (in_box(tx, ty, PLAY_X - 10, PLAY_Y - 8, PLAY_W + 20, PLAY_H + 16)) {
-        S.busy = BUSY_PLAY;  // (seconds of loading: the button shows it pressed first)
+        play_pressed();
         rb_input_haptic_play(RB_HAPTIC_TAP);
     }
 }
@@ -1776,6 +1848,12 @@ void game_task(void *)
                 }
             } else if ((S.mode == Mode::Title || S.mode == Mode::Paused) && (pressed & (RB_PAD_LEFT | RB_PAD_RIGHT))) {
                 set_volume(std::clamp(S.prefs.volume + ((pressed & RB_PAD_RIGHT) ? 10 : -10), 0, 100));  // the d-pad: the volume
+            } else if (S.mode == Mode::Title && S.title_card == TC_LEVEL && (pressed & (RB_PAD_UP | RB_PAD_DOWN | RB_PAD_B1 | RB_PAD_START))) {
+                if (pressed & (RB_PAD_B1 | RB_PAD_START)) {
+                    pick_level(S.menu_sel);
+                } else {
+                    S.menu_sel = std::clamp(S.menu_sel + ((pressed & RB_PAD_DOWN) ? 1 : -1), 0, 2);
+                }
             } else if (S.mode == Mode::Title && S.title_card != TC_NONE && (pressed & (RB_PAD_B2 | RB_PAD_START | RB_PAD_B1))) {
                 S.title_card = TC_NONE;  // (a card over the title: closed)
             } else if (S.mode == Mode::Title && (pressed & RB_PAD_SELECT)) {
@@ -1784,7 +1862,7 @@ void game_task(void *)
                     S.cfg.want_prefs(&S.prefs);
                 }
             } else if (S.mode == Mode::Title && !S.busy && (pressed & (RB_PAD_START | RB_PAD_B1))) {
-                S.busy = BUSY_PLAY;
+                play_pressed();
             } else if (S.mode == Mode::Paused && !S.busy && (pressed & (RB_PAD_START | RB_PAD_B1))) {
                 start_play(false);
             } else if (S.mode == Mode::Paused && !S.busy && (pressed & RB_PAD_B2)) {
