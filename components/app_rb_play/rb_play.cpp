@@ -291,9 +291,12 @@ struct {
     int last_len[RB_DRIVERS] = {};
     int64_t back_at = 0;
     int back_d = 0;
-    // app_main's writes (rb_play_written): each kind's last result, and how many were seen
+    // app_main's writes (rb_play_written): each kind's last result, and how many were seen; each driver's photo's too
+    // (rb_play_photo_written)
     esp_err_t write_err[RB_WRITES] = {};
     uint32_t write_seen[RB_WRITES] = {};
+    esp_err_t photo_err[RB_DRIVERS] = {};
+    uint32_t photo_seen[RB_DRIVERS] = {};
     char notes[RB_DRIVERS][3][64] = {};     // and what is next in it, for the ribbon (from the save's end)
     int notes_n[RB_DRIVERS] = {};
     int ribbon = 0;                         // the ribbon's line now (its turn: time on the title, in NOTE_US)
@@ -319,9 +322,12 @@ struct {
     bool test_leaving = false;
 } S;
 
-// app_main's writes as rb_play_written tells them (from its task): each kind's last result, and how many so far
+// app_main's writes as rb_play_written tells them (from its task): each kind's last result, and how many so far; and
+// each driver's photo's (rb_play_photo_written)
 std::atomic<int> written_err[RB_WRITES];
 std::atomic<uint32_t> written_n[RB_WRITES];
+std::atomic<int> photo_written_err[RB_DRIVERS];
+std::atomic<uint32_t> photo_written_n[RB_DRIVERS];
 
 // Test mode (debug 50; debug 51 or a restart ends it): the board tested without touching anyone's save. Nothing is
 // written meanwhile (main.c's want_ functions drop what is asked for: rb_play_testing); at its end app_main reads
@@ -994,6 +1000,22 @@ void use_controls()
     }
 }
 
+// A driver's photo not kept, in words with their name (and a full stop); nullptr: theirs is kept, or none asked for.
+const char *photo_not_kept(int d, bool stop)
+{
+    static const char *const WORDS[2] = RB_PHOTO_NOT_KEPT;  // (rb_settings_note.h: the host check measures them)
+    static char s[96];
+    if (S.photo_err[d] == ESP_OK) {
+        return nullptr;
+    }
+    snprintf(s, sizeof(s), WORDS[S.photo_err[d] != ESP_ERR_NVS_NOT_ENOUGH_SPACE], DRIVER_NAMES[d]);
+    const size_t n = strlen(s);
+    if (stop && n + 1 < sizeof(s)) {
+        s[n] = '.', s[n + 1] = 0;
+    }
+    return s;
+}
+
 // The ribbon's line: what the game is (a driver with no expedition), else their notes in turn and a tip.
 const char *ribbon_line()
 {
@@ -1007,9 +1029,8 @@ const char *ribbon_line()
     if (battery_note() && S.ribbon % 2 == 1) {  // (the battery low: every other line)
         return battery_note();
     }
-    if (S.write_err[RB_WRITE_PHOTO] != ESP_OK && S.ribbon % 2 == 0) {  // (a photo not kept: every other line, until one is)
-        return S.write_err[RB_WRITE_PHOTO] == ESP_ERR_NVS_NOT_ENOUGH_SPACE ? "Couldn't keep the photo: the board's storage is full."
-               : "Couldn't keep the photo: the board's storage gave an error.";
+    if (photo_not_kept(d, true) && S.ribbon % 2 == 0) {  // (their photo not kept: every other line, until one is)
+        return photo_not_kept(d, true);
     }
     // (a save this build can't read: every line; in test mode every other one (the odd ones: the hot note and a photo
     // take the even), the test's line between: it says why the copy aside Start a new one asks for isn't kept then)
@@ -1162,6 +1183,10 @@ void draw_photo_card(rb_overlay_t *o)
     cam_button(o, MIRROR_X, MIRROR_W, "Mirror", false, on);
     if (S.has_photo[S.photo_driver]) {
         rb_text(o, RB_TEXT_13, TC_X, REMOVE_Y, TC_W, RB_ALIGN_CENTER, RUST_D, 255, 0, 1, "Remove the photo");
+    }
+    if (const esp_err_t err = S.photo_err[S.photo_driver]; err != ESP_OK) {  // (theirs not kept: under the camera, the title naming them)
+        static const char *const WORDS[2] = RB_PHOTO_CARD_NOT_KEPT;
+        rb_text(o, RB_TEXT_13, TC_X + 20, CAM_CY + CAM_R + 12, TC_W - 40, RB_ALIGN_CENTER, RUST_D, 255, 0, 1, WORDS[err != ESP_ERR_NVS_NOT_ENOUGH_SPACE]);
     }
 }
 
@@ -1387,24 +1412,24 @@ void draw_title_card(rb_overlay_t *o)
 }
 
 // A write of app_main's that didn't go through (the last of its kind: a save, the trail board, a last expedition kept,
-// a copy of the save as the last version left it, a badge photo), in words for the pause card; nullptr: none.
+// a copy of the save as the last version left it, the driving one's badge photo), in words for the pause card;
+// nullptr: none.
 const char *unsaved_note()
 {
-    static const char *const WORDS[5][2] = {
+    static const char *const WORDS[4][2] = {
         {"Couldn't save: the board's storage is full", "Couldn't save: the board's storage gave an error"},
         {"Couldn't save the trail times: the board's storage is full", "Couldn't save the trail times: the board's storage gave an error"},
         {"Couldn't keep the last expedition: the board's storage is full", "Couldn't keep the last expedition: the board's storage gave an error"},
         {"Couldn't keep a copy of the old save: the board's storage is full", "Couldn't keep a copy of the old save: the board's storage gave an error"},
-        {"Couldn't keep the photo: the board's storage is full", "Couldn't keep the photo: the board's storage gave an error"},
     };
-    static const rb_write_t KINDS[5] = {RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITE_LAST, RB_WRITE_COPY, RB_WRITE_PHOTO};
-    for (int i = 0; i < 5; ++i) {
+    static const rb_write_t KINDS[4] = {RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITE_LAST, RB_WRITE_COPY};
+    for (int i = 0; i < 4; ++i) {
         const esp_err_t err = S.write_err[KINDS[i]];
         if (err != ESP_OK) {
             return WORDS[i][err != ESP_ERR_NVS_NOT_ENOUGH_SPACE];
         }
     }
-    return nullptr;
+    return photo_not_kept(S.prefs.driver, false);
 }
 
 void draw_paused(rb_overlay_t *o)
@@ -1529,16 +1554,19 @@ bool update_hud(int64_t now)
     {
         // (the saves, as one number: what each is to this build and one not kept aside, the writes that didn't go
         // through, whose is being kept aside, Bring back)
-        uint32_t saves = 0;
+        uint64_t saves = 0;
+        auto said = [](esp_err_t err) {
+            return uint64_t(err == ESP_OK ? 0 : err == ESP_ERR_NVS_NOT_ENOUGH_SPACE ? 1 : 2);
+        };
         for (int d = 0; d < RB_DRIVERS; ++d) {
-            saves = saves * 8 + uint32_t(S.state[d] + 4 * S.aside_fail[d]);
+            saves = (saves * 8 + uint64_t(S.state[d] + 4 * S.aside_fail[d])) * 3 + said(S.photo_err[d]);
         }
         for (int k = 0; k < RB_WRITES; ++k) {
-            saves = saves * 3 + (S.write_err[k] == ESP_OK ? 0 : S.write_err[k] == ESP_ERR_NVS_NOT_ENOUGH_SPACE ? 1 : 2);
+            saves = saves * 3 + said(S.write_err[k]);
         }
-        saves = (saves * 8 + uint32_t(S.aside_d + 1)) * 4 + has_last(S.prefs.driver) + 2 * back_armed();
+        saves = (saves * 8 + uint64_t(S.aside_d + 1)) * 4 + has_last(S.prefs.driver) + 2 * back_armed();
         const size_t n = strlen(key);
-        snprintf(key + n, sizeof(key) - n, "|%u", unsigned(saves));
+        snprintf(key + n, sizeof(key) - n, "|%llu", (unsigned long long)saves);
     }
     {
         // (the board set down: the pause card says so, and a Resume waiting for it lifted; test mode; the settings' page
@@ -2113,6 +2141,12 @@ void take_writes(int64_t now)
                     play_pressed();  // (now with no expedition: their level asked, as a new driver's)
                 }
             }
+        }
+    }
+    for (int d = 0; d < RB_DRIVERS; ++d) {
+        const uint32_t n = photo_written_n[d].load(std::memory_order_acquire);
+        if (n != S.photo_seen[d]) {
+            S.photo_seen[d] = n, S.photo_err[d] = photo_written_err[d].load(std::memory_order_relaxed);
         }
     }
     if (S.aside_d >= 0 && now - S.aside_at > ASIDE_WAIT_US) {  // (no answer: as one that didn't go; Play tries again)
@@ -3102,6 +3136,14 @@ void rb_play_written(rb_write_t what, esp_err_t err)
     if (unsigned(what) < RB_WRITES) {
         written_err[what].store(err, std::memory_order_relaxed);
         written_n[what].fetch_add(1, std::memory_order_release);
+    }
+}
+
+void rb_play_photo_written(int driver, esp_err_t err)
+{
+    if (unsigned(driver) < RB_DRIVERS) {
+        photo_written_err[driver].store(err, std::memory_order_relaxed);
+        photo_written_n[driver].fetch_add(1, std::memory_order_release);
     }
 }
 

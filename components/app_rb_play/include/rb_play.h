@@ -50,8 +50,8 @@ typedef struct {
 #define RB_CTL_KEPT 0x80  // (kept: the bits are theirs)
 
 // What app_main's flash writes came to (rb_play_written): a save, the trail board, a save set aside, a driver's last
-// expedition kept, another build's save kept aside as it was loaded, a badge photo kept (or removed).
-typedef enum { RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITE_ASIDE, RB_WRITE_LAST, RB_WRITE_COPY, RB_WRITE_PHOTO, RB_WRITES } rb_write_t;
+// expedition kept, another build's save kept aside as it was loaded (a badge photo: rb_play_photo_written).
+typedef enum { RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITE_ASIDE, RB_WRITE_LAST, RB_WRITE_COPY, RB_WRITES } rb_write_t;
 
 typedef struct {
     const uint8_t *save[RB_DRIVERS];  // each driver's saved expedition (the first's: NVS games/save9), or NULL
@@ -68,8 +68,8 @@ typedef struct {
     // Called from the game task; copy what you need and return at once.
     void (*want_save)(int driver, const uint8_t *data, int len);
     void (*want_prefs)(const rb_prefs_t *prefs);
-    // a new badge photo (RB_PHOTO_BYTES), or NULL: removed. Answered by rb_play_written(RB_WRITE_PHOTO, ...); one not
-    // kept is tried again after each save until it is.
+    // a new badge photo (RB_PHOTO_BYTES), or NULL: removed. Answered by rb_play_photo_written; one not kept is tried
+    // again after each save until it is (one refused for room, once more room is free).
     void (*want_photo)(int driver, const uint16_t *photo);
     void (*want_back)(void);  // the player asked to leave (to Vibe Mode)
     void (*want_board)(const uint8_t *data, int len);  // the trail board changed (at most RB_BOARD_CAP)
@@ -97,9 +97,12 @@ uint32_t rb_play_testing(void);
 // returns); the game goes on from it, made anew, and test mode is off. NULL: it couldn't be read (test mode stays on).
 void rb_play_reload(const rb_play_config_t *kept);
 // After each of app_main's writes: what it came to (ESP_OK, or why not; ESP_ERR_NVS_NOT_ENOUGH_SPACE: the storage is
-// full, or too full to spare the room). A save, the board, a last expedition, a copy aside or a photo not written is
-// said on the pause card until one goes through (a photo on the title's ribbon too).
+// full, or too full to spare the room). A save, the board, a last expedition or a copy aside not written is said on the
+// pause card until one goes through.
 void rb_play_written(rb_write_t what, esp_err_t err);
+// And a driver's badge photo, kept or removed (as rb_play_written): one not kept is said for that driver only (the
+// title's ribbon while they are chosen, their photo card, the pause card while they drive) until one of theirs is.
+void rb_play_photo_written(int driver, esp_err_t err);
 // What a kept save is to this build (games::ridgeback_save_state): none, one it goes on with, a newer build's, one it
 // can't read. For main.c: a save this build can't read is never written over before it is copied aside.
 typedef enum { RB_SAVE_NONE, RB_SAVE_READABLE, RB_SAVE_NEWER, RB_SAVE_DAMAGED } rb_save_state_t;

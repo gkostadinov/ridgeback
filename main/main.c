@@ -77,6 +77,9 @@ static struct {
     bool has_photo[RB_DRIVERS];
     uint16_t *photo_new[RB_DRIVERS];
     uint8_t photo_want, photo_gone;  // (a bit each: one waiting; removed)
+    // a driver's photo refused for room: the entries available then, plus one (0: none), tried again only once more
+    // are; and room_for's warning for the copy and the photo: the entries available it was said with, plus one
+    size_t photo_room[RB_DRIVERS], copy_said, photo_said;
     uint8_t *board, *board_new, *board_out;  // the trail board read at start, the one to write next and its copy (PSRAM)
     int board_len, board_new_len;
     bool board_locked;  // one there this build can't keep whole (a later build's): kept as it is, never written over
@@ -353,16 +356,20 @@ static size_t copy_room(void)
 }
 // Whether a blob the game can do without (a copy aside, a driver's first photo) has room to spare: what it takes and,
 // after it, copy_room (the copy) or the trail board's and a save's rewrites at their caps (the photo), so it never
-// takes the room the saves, last expeditions and the board need. Without: ESP_ERR_NVS_NOT_ENOUGH_SPACE.
-static esp_err_t room_for(size_t len, size_t keep, const char *what)
+// takes the room the saves, last expeditions and the board need. Without: ESP_ERR_NVS_NOT_ENOUGH_SPACE, logged once
+// for each change in the entries available (said: the kind's, as they were when it last was, plus one).
+static esp_err_t room_for(size_t len, size_t keep, const char *what, size_t *said)
 {
     nvs_stats_t stats = {0};
     const size_t need = blob_entries(len) + keep + 8;
     if (nvs_get_stats(NULL, &stats) == ESP_OK && stats.available_entries >= need) {
         return ESP_OK;
     }
-    ESP_LOGW(TAG, "%s wasn't written: NVS %u entries available, %u wanted (the saves' room kept)", what, (unsigned)stats.available_entries,
-             (unsigned)need);
+    if (*said != stats.available_entries + 1) {
+        *said = stats.available_entries + 1;
+        ESP_LOGW(TAG, "%s wasn't written: NVS %u entries available, %u wanted (the saves' room kept)", what, (unsigned)stats.available_entries,
+                 (unsigned)need);
+    }
     return ESP_ERR_NVS_NOT_ENOUGH_SPACE;
 }
 static bool kept_there(const char *key)
@@ -517,7 +524,7 @@ static esp_err_t keep_copies(int *tried)
             ESP_LOGW(TAG, "driver %d's save from another build: the copy aside there wasn't read (%s)", d + 1, esp_err_to_name(err));
         } else if (!keep) {
             ESP_LOGI(TAG, "driver %d's save from another build: the copy aside there kept (%u bytes)", d + 1, (unsigned)there);
-        } else if ((err = room_for((size_t)len, copy_room(), "the save from another build")) == ESP_OK &&
+        } else if ((err = room_for((size_t)len, copy_room(), "the save from another build", &M.copy_said)) == ESP_OK &&
                    (err = write_blob(ASIDE_KEYS[d], blob, (size_t)len, "the save from another build")) == ESP_OK) {
             ESP_LOGI(TAG, "driver %d's save from another build (%d bytes) kept aside before this one writes over it", d + 1, len);
         }
@@ -564,13 +571,12 @@ static esp_err_t write_last(int *tried)
     return first;
 }
 // Each driver's photo waiting, written (or removed: its key erased); a driver's first only with room to spare
-// (room_for). One that doesn't go through waits to be tried again, after the next save (what the first tried came to;
-// tried: how many were).
-static esp_err_t write_photo(int *tried)
+// (room_for). What each came to is the game's, for its driver (rb_play_photo_written). One that doesn't go through
+// waits to be tried again after the next save; one refused for room only once more entries are available (something
+// erased, or a blob written shorter): until then it is neither tried nor said again.
+static void write_photo(void)
 {
     static uint8_t blob[RB_PHOTO_BYTES];  // (app_main's: a copy taken out of the lock)
-    esp_err_t first = ESP_OK;
-    *tried = 0;
     for (int driver = 0; driver < RB_DRIVERS; ++driver) {
         taskENTER_CRITICAL(&M.lock);
         const bool want = M.photo_want >> driver & 1, gone = M.photo_gone >> driver & 1;
@@ -582,20 +588,25 @@ static esp_err_t write_photo(int *tried)
         if (!want) {
             continue;
         }
-        ++*tried;
-        esp_err_t err = gone || kept_there(PHOTO_KEYS[driver]) ? ESP_OK
-                        : room_for(RB_PHOTO_BYTES, blob_entries(RB_BOARD_CAP) + blob_entries(RB_SAVE_CAP), "the photo");
-        if (err == ESP_OK) {
-            err = write_blob(PHOTO_KEYS[driver], gone ? NULL : blob, RB_PHOTO_BYTES, "the photo");
+        nvs_stats_t stats = {0};
+        esp_err_t err = ESP_OK;
+        if (!gone && M.photo_room[driver] > 0 && nvs_get_stats(NULL, &stats) == ESP_OK && stats.available_entries < M.photo_room[driver]) {
+            err = ESP_ERR_NVS_NOT_ENOUGH_SPACE;  // (no more room than when it was refused: it waits, untried)
+        } else {
+            err = gone || kept_there(PHOTO_KEYS[driver]) ? ESP_OK
+                  : room_for(RB_PHOTO_BYTES, blob_entries(RB_BOARD_CAP) + blob_entries(RB_SAVE_CAP), "the photo", &M.photo_said);
+            if (err == ESP_OK) {
+                err = write_blob(PHOTO_KEYS[driver], gone ? NULL : blob, RB_PHOTO_BYTES, "the photo");
+            }
+            M.photo_room[driver] = err == ESP_ERR_NVS_NOT_ENOUGH_SPACE && nvs_get_stats(NULL, &stats) == ESP_OK ? stats.available_entries + 1 : 0;
+            rb_play_photo_written(driver, err);
         }
         if (err != ESP_OK) {
             taskENTER_CRITICAL(&M.lock);  // (in its place still, or a newer one the game asked for meanwhile)
             M.photo_want |= (uint8_t)(1 << driver);
             taskEXIT_CRITICAL(&M.lock);
         }
-        first = first != ESP_OK ? first : err;
     }
-    return first;
 }
 static void write_prefs(void)
 {
@@ -848,10 +859,7 @@ void app_main(void)
             write_prefs();
         }
         if (asks & (ASK_PHOTO | ASK_SAVE)) {
-            const esp_err_t err = write_photo(&tried);
-            if (tried > 0) {
-                rb_play_written(RB_WRITE_PHOTO, err);
-            }
+            write_photo();
         }
         if (asks & ASK_BOARD) {
             rb_play_written(RB_WRITE_BOARD, write_board());

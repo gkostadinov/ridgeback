@@ -4532,6 +4532,37 @@ void vibe_button()
 #endif
 }
 
+// A driver's photo not kept, in the app's words: with each driver's name whole on the title's ribbon (with a full stop:
+// two lines of 13 px, 356 pixels wide) and on the pause card (two of 360, as it is and as it leaves); on their photo
+// card, whose title names them, in its one line of 360 under the camera.
+void photo_lines()
+{
+#if defined(APP_FONT) && defined(RB_PHOTO_NOT_KEPT) && defined(RB_PHOTO_CARD_NOT_KEPT) && defined(RB_DRIVER_NAMES)
+    static const char *const names[] = RB_DRIVER_NAMES, *const lines[] = RB_PHOTO_NOT_KEPT, *const card[] = RB_PHOTO_CARD_NOT_KEPT;
+    int whole = 0, n = 0, in = 0;
+    for (const char *name : names) {
+        for (const char *line : lines) {
+            char s[96], going[128];  // (the app's buffers)
+            const int len = snprintf(s, sizeof(s), line, name);
+            snprintf(going, sizeof(going), "%s. Going to the title screen...", s);
+            const std::string stop = std::string(s) + ".";
+            whole += len + 1 < int(sizeof(s)) && fits(0, 356, 2, stop.c_str()) && fits(0, 360, 2, s) && fits(0, 360, 2, going);
+            ++n;
+        }
+    }
+    for (const char *c : card) {
+        in += fits(0, 360, 1, c);
+    }
+    printf("    a photo not kept: whole with the driver's name on the ribbon and the pause card in %d of %d (drivers by reasons), on the "
+           "photo card in %d of 2\n",
+           whole, n, in);
+    check(n == 8 && whole == n && in == 2, "a driver's photo not kept is said whole: with their name on the ribbon and the pause card, in one line on "
+          "their photo card");
+#else
+    printf("    (the app's font or its words for a photo not kept are not beside the engine: not measured)\n");
+#endif
+}
+
 // Places that look as their names say: The Snowcat, The Lost Bus and The Hay Wain each their own (all three were the
 // same teal pickup), Old Windpump a windpump (a fire lookout), Ivy Bridge its own bridge (the desert's red arch), a
 // lookout still a lookout; every look some name's. In the first land and 24 more (half of mixed places) each place's
@@ -5726,6 +5757,7 @@ int main()
     outlines_go_first();
     settings_note();
     vibe_button();
+    photo_lines();
     falls_trail_ends();
     wreck_hauled_card();
     animals_as_drawn();
