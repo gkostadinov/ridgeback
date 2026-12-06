@@ -437,20 +437,31 @@ void Ridgeback::open_menu(MenuKind k)
             }
         }
         for (int i = 0; i < 3; ++i) {
-            char d[40], n[20];
-            if (offers_[i].kind == J_NONE) {
+            const Job &j = offers_[i];
+            if (j.kind == J_NONE) {
                 row(i, false, "", "No work here");
                 deco(i, ICON_JOB);
                 continue;
             }
-            describe(offers_[i], d, sizeof(d), n, sizeof(n));
-            row(i, job_.kind == J_NONE, n, "%s", d);
+            // the place on the row with the pay, the job and the way there under it (a row holds a place's name and the
+            // pay, not the job as well: "Stuck truck: Trapper Pete's Cabin" was cut)
+            const Site &to = world_.site(j.to);
+            const int d = int(flat_dist(to.p, truck_.p));
+            char pay[16], what[48];
+            snprintf(pay, sizeof(pay), "+%d", j.pay);
+            if (j.kind == J_DELIVER && to.kind == CABIN && !(restored_ >> j.to & 1)) {
+                snprintf(what, sizeof(what), "Supplies %d/%d, %d m: drive gently", supplies_[j.to] + 1, CABIN_LOADS, d);
+            } else if (j.kind == J_DELIVER) {
+                snprintf(what, sizeof(what), "%d %scrate%s, %d m: drive gently", j.crates, j.fragile ? "fragile " : "", j.crates > 1 ? "s" : "", d);
+            } else if (j.kind == J_SCOUT) {
+                snprintf(what, sizeof(what), "Find it, %d m: paid when you get there", d);
+            } else {
+                snprintf(what, sizeof(what), "A truck stuck there, %d m: winch it free", d);
+            }
+            row(i, job_.kind == J_NONE, pay, "%s", site_name(to.name));
             {
                 static const uint8_t JOB_ICON[5] = {ICON_JOB, ICON_CRATE, ICON_PIN, ICON_FLAG, ICON_HOOK};
-                static const char *const JOB_FOR[5] = {"", "Crates to carry there: drive gently", "Find the place: paid when you get there",
-                                                       "", "A truck stuck out there: winch it free"
-                                                      };
-                deco(i, JOB_ICON[offers_[i].kind % 5], JOB_FOR[offers_[i].kind % 5]);
+                deco(i, JOB_ICON[j.kind % 5], what);
             }
         }
         if (job_.kind != J_NONE) {
@@ -483,7 +494,7 @@ void Ridgeback::open_menu(MenuKind k)
     }
     case M_PAINT:
     case M_PAINT2: {
-        snprintf(menu_.title, sizeof(menu_.title), "Paint shop  ·  %d Marks", marks_);
+        snprintf(menu_.title, sizeof(menu_.title), "Paint shop · %d Marks", marks_);  // (single spaces round the dot: Marks in five figures fit)
         snprintf(menu_.body, sizeof(menu_.body), "A new colour costs %d Marks; one you own is free to wear. Some only come in crates.", LIVERY_PRICE);
         const int first = k == M_PAINT ? 0 : 5;
         for (int r = 0; r < 5 && first + r < NLIVERIES; ++r) {
@@ -526,7 +537,7 @@ void Ridgeback::open_menu(MenuKind k)
         break;
     }
     case M_PAINT3: {  // a colour of your own: held up to the camera module, the truck painted it
-        snprintf(menu_.title, sizeof(menu_.title), "Paint shop  ·  %d Marks", marks_);
+        snprintf(menu_.title, sizeof(menu_.title), "Paint shop · %d Marks", marks_);
         snprintf(menu_.body, sizeof(menu_.body), "%s",
                  camera_ ? "Hold anything up to the camera, a shirt, a toy, a leaf: the truck is painted its colour."
                  : "With the camera module in the left slot, the truck can be painted any colour you hold up to it.");
@@ -747,11 +758,12 @@ void Ridgeback::open_menu(MenuKind k)
             }
         }
         snprintf(menu_.body, sizeof(menu_.body), "%d of %d trails done. Places not yet found show as ???", trails, trails_all);
-        for (int k = 0; k + 1 < n && k / 2 < 4; k += 2) {
+        for (int k = 0; k + 1 < n && k / 2 < 4; k += 2) {  // (two a row, a line each: side by side, two names were cut)
             const bool a = found_ >> places[k] & 1, b = found_ >> places[k + 1] & 1;
             snprintf(note, sizeof(note), "%d of 2", int(a) + int(b));
-            row(k / 2, false, note, "%s  ·  %s", a ? site_name(world_.site(places[k]).name) : "???", b ? site_name(world_.site(places[k + 1]).name) : "???");
-            deco(k / 2, ICON_PIN);
+            row(k / 2, false, note, "%s", a ? site_name(world_.site(places[k]).name) : "???");
+            deco(k / 2, ICON_PIN, b ? site_name(world_.site(places[k + 1]).name) : "???");
+            menu_.plain[k / 2] = true;  // (it tells, at full strength: not a button)
         }
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;
@@ -852,7 +864,7 @@ void Ridgeback::open_menu(MenuKind k)
             }
             row(t, t != vehicle_, note, "%s%s", TRUCKS[t].name, have || marks_ < TRUCKS[t].price ? "" : ": buy it");  // (any other: a tap tells of it)
             // (the one driven: what is on the card above; its row says how parts go between trucks)
-            deco(t, ICON_TRUCK, t == vehicle_ ? "Keeps its parts; new ones get the first tier" : TRUCKS[t].what);
+            deco(t, ICON_TRUCK, t == vehicle_ ? "Keeps its parts; new ones get the first tier" : TRUCK_ROW[t]);
         }
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;
@@ -893,12 +905,15 @@ void Ridgeback::open_menu(MenuKind k)
         row(0, q.camp >= 0 && short_by <= 0, note, "Pay the tow truck");
         deco(0, ICON_COIN, "To the camp, with a little fuel");
         snprintf(note, sizeof(note), "%d owed", std::max(0, short_by));
-        row(1, q.camp >= 0 && short_by > 0 && short_by <= room, short_by > 0 ? note : "", "Pay what you have, owe the rest");
+        row(1, q.camp >= 0 && short_by > 0 && short_by <= room, short_by > 0 ? note : "", "Pay what you have");  // (the note: the rest owed)
         deco(1, ICON_JOB, short_by > room ? "More than the camps will put on the slate" : "Half of all you earn pays it off");
         const int p = short_by > 0 ? part_for(short_by) : -1;
         if (p >= 0) {
+            char part[16];  // (the part by what it is: "the 9 kN, 18 m" said nothing, and longer ones were cut)
+            snprintf(part, sizeof(part), "%s", PARTS[p].name);
+            part[0] = char(tolower(part[0]));
             snprintf(note, sizeof(note), "worth %d", part_trade(p));
-            row(2, q.camp >= 0 && marks_ + part_trade(p) + room >= q.cost, note, "Hand over the %s", tier_name(p, tiers_[p]));
+            row(2, q.camp >= 0 && marks_ + part_trade(p) + room >= q.cost, note, "Trade in the %s", part);
             char sub[48];
             if (part_trade(p) > q.cost) {  // (worth more than the tow: the difference back, off the slate first)
                 snprintf(sub, sizeof(sub), "%s back to %s, %d change", PARTS[p].name, tier_name(p, tiers_[p] - 1), part_trade(p) - q.cost);
@@ -907,7 +922,7 @@ void Ridgeback::open_menu(MenuKind k)
             }
             deco(2, PART_ICON[p], sub);
         } else {
-            row(2, false, "", "Hand over a part");
+            row(2, false, "", "Trade in a part");
             deco(2, ICON_WRENCH, short_by > 0 ? "Nothing fitted worth taking" : "Only when the Marks don't cover it");
         }
         // (help for nothing only when the Marks don't cover the tow: else the tow truck, or the winch and the stakes)
@@ -1468,15 +1483,14 @@ void Ridgeback::refresh_hud_line()
     if (ch_ >= 0) {
         const Challenge &c = world_.challenge(ch_);
         const int s = int(ch_time_);
-        snprintf(line_, sizeof(line_), "%s · flag %d of %d · %d m · %d:%02d", trail_name(ch_), ch_next_, c.n - 1, int(flat_dist(c.flag[ch_next_], truck_.p)), s / 60,
+        snprintf(line_, sizeof(line_), "%s · flag %d/%d · %d m · %d:%02d", trail_name(ch_), ch_next_, c.n - 1, int(flat_dist(c.flag[ch_next_], truck_.p)), s / 60,
                  s % 60);
         return;
     }
     if (tow_ >= 0) {
         const int c = world_.nearest_camp(tow_p_);
-        if (tow_free_ && c >= 0) {
-            snprintf(line_, sizeof(line_), "Towing %s to %s · %d m", site_name(world_.site(tow_).name), site_name(world_.site(c).name),
-                     int(flat_dist(world_.site(c).p, tow_p_)));
+        if (tow_free_ && c >= 0) {  // (the camp only: with the wreck's name too, the way left was cut off)
+            snprintf(line_, sizeof(line_), "Towing to %s · %d m", site_name(world_.site(c).name), int(flat_dist(world_.site(c).p, tow_p_)));
         } else {
             snprintf(line_, sizeof(line_), "Dragging %s free · %d%%", site_name(world_.site(tow_).name), int(tow_pull_ * 100));
         }
@@ -1486,7 +1500,7 @@ void Ridgeback::refresh_hud_line()
         const Site &to = world_.site(job_.to);
         const int d = int(flat_dist(to.p, truck_.p));
         if (job_.kind == J_RECOVER) {
-            snprintf(line_, sizeof(line_), "Stuck truck near %s · %d m", site_name(to.name), int(flat_dist(stranded_, truck_.p)));
+            snprintf(line_, sizeof(line_), "Stuck truck: %s · %d m", site_name(to.name), int(flat_dist(stranded_, truck_.p)));
         } else {
             snprintf(line_, sizeof(line_), "%s to %s · %d m", job_.kind == J_DELIVER ? "Deliver" : "Scout", site_name(to.name), d);
         }
@@ -1519,7 +1533,7 @@ void Ridgeback::refresh_hud_line()
     // (the ground as the weather has left it, when it has: mud, drifted sand, fresh snow)
     static const char *const CHANGED[NMATS][NREGIONS] = {
         {"Wet ground", "Wet ground", "Drifted sand", "Fresh snow"}, {"Muddy trail", "Muddy trail", "Sanded trail", "Snowed-in trail"},
-        {"Deep mud", "Deep mud", "Loose sand", "Deep fresh snow"},  {"Rock", "Rock", "Slickrock", "Rock"},
+        {"Deep mud", "Deep mud", "Loose sand", "Deep powder"},      {"Rock", "Rock", "Slickrock", "Rock"},
         {"Mud bank", "Mud bank", "Sanded wash", "Snowed bank"},     {"Ice", "Ice", "Ice", "Ice"},
     };
     const bool changed = world_.condition(m, region_) > 0.45f;
