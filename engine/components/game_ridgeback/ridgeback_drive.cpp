@@ -174,9 +174,14 @@ void Ridgeback::weather_step(float dt)
         const float r = rng_.f();
         const Temper *t = land_temper(world_.seed(), lands_);
         const float showers = t ? t->showers : 1.f;  // (a later land's: more often, or fewer)
+        desert_shower_ = region_ == DESERT && r > 0.9f;  // (one turn of the mesas' weather in ten: a shower of their own)
         switch (region_) {
         case DESERT:
             weather_goal_.dust = r < 0.3f ? 1.f : 0;
+            weather_goal_.rain = desert_shower_ ? 0.6f : 0.f, weather_goal_.cloud = desert_shower_ ? 1.f : 0.f;
+            if (desert_shower_ && !demo_) {
+                toast("A shower over the mesas: their tortoises come out after rain");
+            }
             break;
         case SNOW:
             weather_goal_.cloud = r < std::min(0.9f, 0.7f * showers) ? 1.f : 0;
@@ -190,7 +195,8 @@ void Ridgeback::weather_step(float dt)
     auto ease = [&](float & v, float goal) {
         v += clampf(goal - v, -dt / 20, dt / 20);
     };
-    ease(weather_.rain, region_ == DESERT || region_ == SNOW ? 0 : weather_goal_.rain);
+    ease(weather_.rain, region_ == SNOW || (region_ == DESERT && !desert_shower_) ? 0 : weather_goal_.rain);
+    dry_t_ = weather_.rain > 0.25f && region_ == DESERT ? 0.f : std::min(dry_t_ + dt, 1e6f);
     ease(weather_.snow, region_ == SNOW ? weather_goal_.snow : 0);
     ease(weather_.dust, region_ == DESERT ? weather_goal_.dust : 0);
     ease(weather_.cloud, std::max(weather_goal_.cloud, std::max(weather_.rain, weather_.snow)));
@@ -1586,28 +1592,26 @@ bool Ridgeback::in_sight(const Animal &a, float ahead) const
     return true;
 }
 
-// A kind seen (or photographed) for the first time in this land: the logbook, a reward.
+// A kind seen (or photographed) for the first time in this land: the logbook, a reward; and the album, kept from land
+// to land (one new to it said so).
 void Ridgeback::log_species(const Animal &a, bool photo)
 {
     const bool first_seen = !(species_ >> a.kind & 1);  // (a photo of one never seen: both rewards)
-    species_ = uint8_t(species_ | 1 << a.kind);
+    const bool new_photo = photo && !(album_photos_ >> a.kind & 1);
+    species_ = uint16_t(species_ | 1 << a.kind);
+    album_seen_ = uint16_t(album_seen_ | 1 << a.kind);
     if (photo) {
-        photos_ = uint8_t(photos_ | 1 << a.kind);
+        photos_ = uint16_t(photos_ | 1 << a.kind);
+        album_photos_ = uint16_t(album_photos_ | 1 << a.kind);
         spot_t_ = 0;
     }
     const int pay = int(((photo ? 120 : 90) + (photo && first_seen ? 90 : 0)) * REGION_PAY[region_at(a.p.z)]);
     earn(pay);
     rep_ += 3;
-    int seen = 0;
-    for (int k = 0; k < NSPECIES; ++k) {
-        seen += species_ >> k & 1;
-    }
-    int shot = 0;
-    for (int k = 0; k < NSPECIES; ++k) {
-        shot += photos_ >> k & 1;
-    }
+    const int seen = popcount(album_seen_), shot = popcount(album_photos_);
     if (photo) {
-        toast("A photo of %s! +%d Marks (%d of %d in the album)", species_name(a.kind), pay, shot, int(NSPECIES));
+        toast(new_photo ? "A photo of %s, new in the album! +%d Marks (%d of %d)" : "A photo of %s! +%d Marks (%d of %d in the album)", species_name(a.kind),
+              pay, shot, int(NSPECIES));
     } else {
         toast("You saw %s! +%d Marks (%d of %d kinds; centre one and tap for its photo)", species_name(a.kind), pay, seen, int(NSPECIES));
     }
@@ -1634,8 +1638,10 @@ bool Ridgeback::photo()
 
 // Wildlife: up to four animals out of sight about the truck, a region's kinds (deer and foxes in the
 // pines, boar among the birches, jackrabbits and coyotes on the mesas, goats and hares in the snow; at
-// night only the foxes, coyotes and hares). They graze and wander; close to the truck they bolt away.
-// The first of each kind seen in a land goes in the logbook.
+// night only the foxes, coyotes and hares), and now and then a rarer one at its time: an elk at dawn in
+// the pines, a lynx on the snow by night, a tortoise on the mesas after rain. They graze and wander;
+// close to the truck they bolt away (a tortoise draws into its shell). The first of each kind seen in a
+// land goes in the logbook.
 void Ridgeback::wildlife(float dt)
 {
     const int reg = region_at(truck_.p.z);
@@ -1655,24 +1661,27 @@ void Ridgeback::wildlife(float dt)
             continue;
         }
         ++n;
-        static const float SCARE[NSPECIES] = {16, 10, 13, 7, 12, 15, 6};  // (the small ones sit tight longer)
+        static const float SCARE[NSPECIES] = {16, 10, 13, 7, 12, 15, 6, 20, 12, 5};  // (the small ones sit tight longer)
         const float scare = SCARE[a.kind] * (fabsf(truck_.speed()) > 5 ? 1.6f : 1.f);
         const bool bolting = d < scare && a.flee <= 0;
         if (d < scare) {
             a.flee = 4;
         }
-        // heard: one bolting, a snort and its hooves (a small one's quick feet); now and then a call out to 100 m (a
-        // deer's bark, a boar's grunts, a goat's bleat; a fox's yelps and a coyote's yips mostly by night), as loud
-        // as it is near (the nearest of a step's)
-        static const uint8_t CALL_OF[NSPECIES] = {CALL_DEER, CALL_FOX, CALL_BOAR, CALL_COUNT, CALL_COYOTE, CALL_GOAT, CALL_COUNT};
-        static const float CALL_EVERY[NSPECIES] = {40, 35, 14, 0, 30, 25, 0};  // (about, s: a boar grunts as it roots; 0 never)
-        static const bool HOOVES[NSPECIES] = {true, false, true, false, false, true, false};
+        // heard: one bolting, a snort and its hooves (a small one's quick feet, a tortoise's hiss into its shell); now
+        // and then a call out to 100 m (a deer's bark, a boar's grunts, a goat's bleat, an elk's bugle, a tortoise's
+        // shell knocking on stone; a fox's yelps, a coyote's yips and a lynx's yowl mostly by night), as loud as it is
+        // near (the nearest of a step's)
+        static const uint8_t CALL_OF[NSPECIES] = {CALL_DEER, CALL_FOX, CALL_BOAR, CALL_COUNT, CALL_COYOTE, CALL_GOAT, CALL_COUNT, CALL_ELK, CALL_LYNX, CALL_SHELL};
+        static const float CALL_EVERY[NSPECIES] = {40, 35, 14, 0, 30, 25, 0, 45, 40, 18};  // (about, s: a boar grunts as it roots; 0 never)
+        static const uint8_t BOLT[NSPECIES] = {CALL_HOOVES, CALL_PATTER, CALL_HOOVES, CALL_PATTER, CALL_PATTER, CALL_HOOVES, CALL_PATTER,
+                                               CALL_HOOVES, CALL_PATTER, CALL_HISS
+                                              };
         uint8_t heard = CALL_COUNT;
         if (bolting) {
-            heard = HOOVES[a.kind] ? CALL_HOOVES : CALL_PATTER;
+            heard = BOLT[a.kind];
         } else if (CALL_EVERY[a.kind] > 0 && (a.call -= dt) <= 0) {
             a.call = CALL_EVERY[a.kind] * rng_.range(0.6f, 1.4f);
-            const bool by_night = a.kind == FOX || a.kind == COYOTE;
+            const bool by_night = a.kind == FOX || a.kind == COYOTE || a.kind == LYNX;
             heard = d < 100 && heard_wait_ <= 0 && (night == by_night || rng_.f() < 0.25f) ? CALL_OF[a.kind] : uint8_t(CALL_COUNT);
             heard_wait_ = heard < CALL_COUNT ? rng_.range(12, 30) : heard_wait_;
         }
@@ -1681,7 +1690,7 @@ void Ridgeback::wildlife(float dt)
             heard_ = heard, heard_level_ = near;
             events_ |= EV_CALL;
         }
-        static const float RUN[NSPECIES] = {8.5f, 6.5f, 5.5f, 9.f, 7.5f, 5.5f, 8.f};
+        static const float RUN[NSPECIES] = {8.5f, 6.5f, 5.5f, 9.f, 7.5f, 5.5f, 8.f, 9.5f, 8.f, 0.f};  // (a tortoise stays put, drawn in)
         float want_speed, want_yaw = a.yaw;
         if (a.flee > 0) {
             a.flee -= dt;
@@ -1691,7 +1700,7 @@ void Ridgeback::wildlife(float dt)
             if ((a.turn_wait -= dt) <= 0) {  // graze, then amble a few steps
                 a.turn_wait = rng_.range(2, 6);
                 a.yaw += rng_.range(-1.2f, 1.2f);
-                a.speed = rng_.f() < 0.45f ? 0 : rng_.range(0.5f, 1.2f);
+                a.speed = (rng_.f() < 0.45f ? 0 : rng_.range(0.5f, 1.2f)) * (a.kind == TORTOISE ? 0.2f : 1.f);  // (a tortoise's plod)
             }
             want_speed = a.speed;
         }
@@ -1708,7 +1717,7 @@ void Ridgeback::wildlife(float dt)
         }
         a.phase += dt * (2 + a.speed * 2.2f);
         // seen: near enough the truck to make out (by its size), in front of the camera, nothing of the land between
-        static const float SEE[NSPECIES] = {26, 18, 20, 14, 18, 20, 13};
+        static const float SEE[NSPECIES] = {26, 18, 20, 14, 18, 20, 13, 32, 16, 11};
         if (!(species_ >> a.kind & 1) && !demo_ && d < SEE[a.kind] && in_sight(a, 0.75f)) {
             log_species(a, false);
         } else if (!(photos_ >> a.kind & 1) && !demo_ && !a.hinted && d < 38 && in_sight(a, 0.88f) && hints_[a.kind] < 2 && hint_wait_ <= 0 &&
@@ -1731,6 +1740,16 @@ void Ridgeback::wildlife(float dt)
     if (night) {
         kind = reg == DESERT ? COYOTE : reg == SNOW ? HARE : FOX;
     }
+    {
+        // a rarer one, a third of those met at its time: the sun low of a morning in the pines, night on the snow, the
+        // mesas by day after rain (within five minutes of it)
+        const float sun = sun_elevation();
+        const int rare = reg == PINE && tod_ < 0.5f && sun > -0.35f && sun < 0.5f ? ELK : reg == SNOW && night ? LYNX
+                         : reg == DESERT && !night && dry_t_ < 300 ? TORTOISE : -1;
+        if (rare >= 0 && rng_.below(3) == 0) {
+            kind = uint8_t(rare);
+        }
+    }
     const float ang = atan2f(cam_.fwd.x, cam_.fwd.z) + rng_.range(-1.1f, 1.1f), d = rng_.range(42, 70);  // ahead, out where it will be met
     const V3 at{truck_.p.x + sinf(ang) * d, 0, truck_.p.z + cosf(ang) * d};
     float level;
@@ -1738,7 +1757,7 @@ void Ridgeback::wildlife(float dt)
             world_.trail_distance(at.x, at.z) < 4) {
         return;
     }
-    const int herd = (kind == DEER || kind == GOAT || kind == BOAR) ? 1 + rng_.below(3) : 1;
+    const int herd = (kind == DEER || kind == GOAT || kind == BOAR || kind == ELK) ? 1 + rng_.below(3) : 1;
     for (int h = 0; h < herd; ++h) {
         for (Animal &a : animals_) {
             if (!a.on) {

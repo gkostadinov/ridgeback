@@ -23,8 +23,8 @@ namespace {
 const char *TAG = "rb_audio";
 constexpr int RATE = 48000, BLOCK = 128;  // (2.7 ms a block: short bursts over the panel's sender, which runs below it)
 constexpr uint8_t WAKE = 0x60, SWEEP = 0x61;  // queue items: something started, the speaker's sweep (else an effect's index)
-constexpr uint8_t CALL = 0x80;  // (and an animal heard: this, its call << 4, its level 1..15)
-static_assert(games::CALL_PATTER < 8, "a game's calls in three bits");
+constexpr uint8_t CALL = 0x80;  // (and an animal heard: this, its call << 3, its level 1..7)
+static_assert(games::CALL_COUNT <= 16, "a game's calls in four bits");
 constexpr float SWEEP_LOW = 60, SWEEP_HIGH = 2000, SWEEP_S = 16;
 static_assert(int(RB_SOUND_COUNT) == int(games::SND_COUNT), "rb_sound_t is games::Sound");
 
@@ -82,7 +82,7 @@ void cue(uint8_t c)
     } else if (c == SWEEP) {
         A.sweep_at = A.sweep_at >= 0 ? -1 : 0, A.sweep_phase = 0, A.sweep_octave = -1;  // (again while it plays: stopped)
     } else if (c & CALL) {
-        A.mixer.call(games::Call(c >> 4 & 7), (c & 15) * 17);
+        A.mixer.call(games::Call(c >> 3 & 15), (c & 7) * 36);
     } else if (c < games::SND_COUNT) {
         A.mixer.play(games::Sound(c));
     }
@@ -246,9 +246,10 @@ void rb_audio_effect(rb_sound_t sound)
 
 void rb_audio_call(int call, float level)
 {
-    const uint32_t l = uint32_t(std::clamp(level, 0.f, 1.f) * 15 + 0.5f);
-    const uint8_t cue = uint8_t(CALL | uint32_t(call & 7) << 4 | l);
-    if (A.queue && A.amp && l > 0 && call >= 0 && call <= games::CALL_PATTER) {
+    const uint32_t l = uint32_t(std::clamp(level, 0.f, 1.f) * 7 + 0.5f);
+    const uint8_t cue = uint8_t(CALL | uint32_t(call & 15) << 3 | l);
+    const bool game = (call >= 0 && call <= games::CALL_PATTER) || (call >= games::CALL_ELK && call < games::CALL_COUNT);  // (not the bed's own)
+    if (A.queue && A.amp && l > 0 && game) {
         xQueueSend(A.queue, &cue, 0);
     }
 }

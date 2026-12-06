@@ -121,7 +121,7 @@ constexpr const char *ENGINES[NTRUCKS][4] = {
     {"4.2 diesel six", "Ported 4.2 diesel", "4.5 diesel six", "4.5 turbodiesel"},
 };
 
-constexpr const char *SPECIES_SHORT[NSPECIES] = {"Red deer", "Fox", "Wild boar", "Jackrabbit", "Coyote", "Mountain goat", "Snow hare"};
+constexpr const char *SPECIES_SHORT[NSPECIES] = {"Red deer", "Fox", "Wild boar", "Jackrabbit", "Coyote", "Mountain goat", "Snow hare", "Elk", "Lynx", "Tortoise"};
 
 // Each truck's paint as it comes from the dealer (the paint shop repaints the one driven).
 constexpr uint8_t FACTORY_PAINT[5] = {0, 3, 5, 1, 6};  // Ember, Olive, Slate, Crimson, Moss
@@ -275,6 +275,7 @@ enum SaveTag : uint8_t {
     // sound (90-99)
     // the app's settings (100-109)
     // albums and the expedition's end (110-119)
+    TAG_ALBUM = 110,  // the album: every kind seen and photographed, this land's the same (u16 each: the fields hold the first seven)
 };
 template <class F>
 void put_record(Writer &w, SaveTag tag, F fill)  // a record: its tag, its length (filled in after) and what fill(w) writes
@@ -526,7 +527,7 @@ private:
     float confirm_at_ = -100, wall_ = 0;  // (wall_: seconds since start, menus and maps included)
     V3 pin_{0, 0, 0};
     Animal animals_[MAX_ANIMALS];
-    uint8_t species_ = 0, photos_ = 0;  // the kinds of animal seen in this land, and photographed (by Species)
+    uint16_t species_ = 0, photos_ = 0;  // the kinds of animal seen in this land, and photographed (by Species)
     float animal_wait_ = 2;
     int boards_ = 2, kits_ = 1;           // traction boards (back in the truck at a base) and repair kits (bought at camps)
     float boards_t_ = 0, stuck_t_ = 0;    // the boards under the wheels (s left); how long it has been stuck
@@ -880,6 +881,14 @@ private:
     bool photo();
 
     void wildlife(float dt);
+
+    // ---- albums and the expedition's end -------------------------------------------------------------
+    // the album, kept from land to land (a new driver's afresh): every kind seen and photographed (by Species)
+    uint16_t album_seen_ = 0, album_photos_ = 0;
+    // a shower over the desert now and then (its own: the woods' rain stops at its edge), and how long since rain fell
+    // on the desert (s): its tortoises come out after rain
+    bool desert_shower_ = false;
+    float dry_t_ = 1e6f;
 
     void challenges(float dt);
     uint32_t daily_key() const  // today: the date's day, else the game's (marked apart, so the date coming in starts afresh)

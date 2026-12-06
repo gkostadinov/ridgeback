@@ -3190,6 +3190,172 @@ void damaged_numbers()
     check(kept == 3, "a damaged save's numbers (NaN, infinite, huge) never reach the game: at its camp, none driven, a full tank");
 }
 
+// ---- albums and the expedition's end
+
+// The rarer animals: each one's call and its bolting heard on a small speaker (a fifth of each above 300 Hz; 100 m off
+// at most a quarter as loud as near by). An elk met at dawn in the pines and not at noon, a lynx on the snow by night
+// and not by day, a tortoise on the mesas in a shower and not when long dry (the truck stopped, those about sent off
+// every ten seconds so others come); each heard as the game says it (EV_CALL, Hud::call): one 40 m off its own call,
+// one close by its bolting (an elk's hooves, a lynx's quick feet, a tortoise's hiss into its shell).
+void rare_animals()
+{
+    using namespace games::rb;
+    static games::Mixer m;
+    static int16_t buf[48000 * 3];
+    bool small = true;
+    double far_ratio = 0;
+    for (int c = games::CALL_ELK; c < games::CALL_COUNT; ++c) {
+        double level[2] = {};
+        for (int k = 0; k < 2; ++k) {
+            m = games::Mixer{};
+            m.init(18000);
+            m.call(games::Call(c), k ? 46 : 256);
+            m.mix(buf, 48000 * 3);
+            level[k] = rms(buf, 48000 * 3);
+            small = small && (k || (level[0] > 200 && above(buf, 48000 * 3) > 0.2));
+        }
+        far_ratio = std::max(far_ratio, level[1] / std::max(level[0], 1.0));
+    }
+    struct Meet {
+        int region, hour, rain, kind, call, bolt, off_hour;
+    };
+    static const Meet MEETS[3] = {{PINE, 26, 0, ELK, games::CALL_ELK, games::CALL_HOOVES, 50}, {SNOW, 2, 0, LYNX, games::CALL_LYNX, games::CALL_PATTER, 50},
+        {DESERT, 45, 1, TORTOISE, games::CALL_SHELL, games::CALL_HISS, 45}
+    };
+    int met[3][2] = {}, called[3] = {}, bolted[3] = {};
+    bool set = true;
+    for (int i = 0; i < 3; ++i) {
+        const Meet &w = MEETS[i];
+        for (int off = 0; off < 2; ++off) {  // (at its time, then not)
+            Scene s;
+            s.blob[AT_OPENED] = 4;
+            if (!s.load() || !s.g->debug(64, w.region)) {
+                set = false;
+                continue;
+            }
+            s.g->debug(3, off ? w.off_hour : w.hour);
+            s.g->debug(63, off ? 0 : w.rain);
+            for (int t = 0; t < 30 * 100; ++t) {
+                s.g->step(DT, {});
+                s.g->take_events();
+                if (t % 30 == 29) {
+                    s.g->debug(65, t % 300 == 299);  // (every tenth second: sent off)
+                    const Hud h = s.hud();
+                    int k = -1, at = 7, used = 0;
+                    while (sscanf(h.toast + at, " %d%n", &k, &used) == 1) {
+                        met[i][off] += k == w.kind, at += used;
+                    }
+                }
+            }
+            if (!off) {  // (one 40 m off: its call; one close by: it bolts)
+                s.g->debug(66, w.kind + 16 * 40);
+                for (int t = 0; t < 60; ++t) {
+                    s.g->step(DT, {});
+                    called[i] += (s.g->take_events() & games::EV_CALL) && s.hud().call == w.call;
+                }
+                s.g->debug(66, w.kind + 16 * 3);
+                for (int t = 0; t < 10; ++t) {
+                    s.g->step(DT, {});
+                    bolted[i] += (s.g->take_events() & games::EV_CALL) && s.hud().call == w.bolt;
+                }
+            }
+        }
+    }
+    printf("    the rarer calls on a small speaker: %s; 100 m off at most %.2f of near\n", small ? "each" : "not all", far_ratio);
+    printf("    met (seconds about in 100, at its time and not): an elk at dawn %d, at noon %d; a lynx by night %d, by day %d; a tortoise in a shower %d, "
+           "dry %d; their calls heard %d, %d, %d; bolting %d, %d, %d\n",
+           met[0][0], met[0][1], met[1][0], met[1][1], met[2][0], met[2][1], called[0], called[1], called[2], bolted[0], bolted[1], bolted[2]);
+    check(small && far_ratio < 0.25 && set && met[0][0] > 0 && met[1][0] > 0 && met[2][0] > 0 && !met[0][1] && !met[1][1] && !met[2][1] && called[0] == 1 &&
+          called[1] == 1 && called[2] == 1 && bolted[0] == 1 && bolted[1] == 1 && bolted[2] == 1,
+          "the rarer animals at their times and weather (an elk at dawn, a lynx by night, a tortoise after rain), heard calling and bolting");
+}
+
+// The message said in the next steps (as the HUD shows each, after those before it) that begins with these words, if
+// one does (else the last said).
+Hud said_next(games::Game &g, const char *words, int steps = 30 * 15)
+{
+    Hud h, said;
+    g.hud(&h);
+    uint32_t seq = h.toast_seq;
+    for (int t = 0; t < steps; ++t) {
+        g.hud(&h);
+        if (h.toast_seq != seq || t == 0) {
+            seq = h.toast_seq, said = h;
+            if (!strncmp(h.toast, words, strlen(words))) {
+                return h;
+            }
+        }
+        g.step(DT, {});
+        g.take_events();
+    }
+    return said;
+}
+
+// The album kept: a rarer animal photographed goes in it (said new), and a new land keeps it (its own logbook afresh:
+// that kind's photo pays there again, not new to the album); the save keeps it, in a record (the fields an older build
+// reads hold the land's first seven kinds); a save without the record (an older build's) gives the land's own.
+void album_kept()
+{
+    using namespace games::rb;
+    constexpr int AT_PHOTOS = SAVE_GEN - 10;  // (the land's kinds photographed, a byte: just before the pin)
+    Scene s;
+    s.blob[AT_OPENED] = 4;
+    Input act, pick;
+    act.action = true, pick.choice = 0;
+    auto photo = [&]() {  // (a tortoise 20 m ahead on the mesas by day, the view settled behind the truck; a tap)
+        s.g->debug(64, DESERT);
+        s.g->debug(3, 45);
+        s.g->debug(66, TORTOISE + 16 * 20);
+        for (int t = 0; t < 30; ++t) {
+            s.step();
+        }
+        s.step(act);
+    };
+    auto album = [](games::Game & g) {  // (the records card's album row: "1 of 10")
+        g.debug(7, M_RECORDS);
+        const int n = atoi(g.menu()->note[1]);
+        Input shut;
+        shut.choice = -2;
+        g.step(DT, shut);
+        g.step(DT, shut);
+        g.take_events();
+        return n;
+    };
+    const bool loaded = s.load();
+    photo();
+    const Hud first = said_next(*s.g, "A photo of");
+    const int one = album(*s.g);
+    s.g->debug(7, M_CONFIRM);  // a new land, the family's next (two taps)
+    s.step(pick);
+    s.step(pick);
+    const int kept = album(*s.g);
+    photo();
+    const Hud again = said_next(*s.g, "A photo of a desert tortoise!");  // (the first's message, put off by a card, may come again first)
+    static uint8_t b[2048];
+    const int n = s.save(b);
+    int at = 0;
+    const bool field = n > 0 && b[AT_PHOTOS] == 0 && save_record(b, n, TAG_ALBUM, &at);  // (the tortoise: the eighth kind on, none in the field)
+    auto back = games::make_ridgeback();
+    back->reset(2, false);
+    const bool reloaded = back->load(b, n);
+    const int after = album(*back);
+    const int n2 = strip_record(b, n, TAG_ALBUM);
+    auto old = games::make_ridgeback();
+    old->reset(2, false);
+    const bool old_loaded = old->load(b, n2);
+    const int older = album(*old);
+    printf("    \"%s\"; in the album %d, after a new land %d; there again: \"%s\"; saved and loaded %d, without the record %d\n", first.toast, one, kept,
+           again.toast, after, older);
+#ifdef APP_FONT
+    const bool whole = note_fits(first.toast) && note_fits(again.toast);
+#else
+    const bool whole = true;
+#endif
+    check(loaded && strstr(first.toast, "new in the album") && one == 1 && kept == 1 && !strncmp(again.toast, "A photo of a desert tortoise!", 29) && field &&
+          reloaded && after == 1 && old_loaded && older == 0 && whole,
+          "the album kept from land to land and in the save (a rarer one in a record an older build skips)");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3249,6 +3415,8 @@ int main()
     family_end();
     older_build();
     damaged_numbers();
+    rare_animals();
+    album_kept();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

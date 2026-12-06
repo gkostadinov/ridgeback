@@ -704,7 +704,7 @@ void Ridgeback::open_menu(MenuKind k)
         snprintf(note, sizeof(note), "%d of %d", popcount(feats_), int(NFEATS));
         row(0, true, note, "Achievements");
         deco(0, ICON_FLAG, "Kept with you from land to land");
-        snprintf(note, sizeof(note), "%d of %d", popcount(photos_), int(NSPECIES));
+        snprintf(note, sizeof(note), "%d of %d", popcount(album_photos_), int(NSPECIES));
         row(1, true, note, "Album: the animals");
         deco(1, ICON_CAMERA, "Seen and photographed");
         snprintf(menu_.close, sizeof(menu_.close), "Back");
@@ -729,18 +729,18 @@ void Ridgeback::open_menu(MenuKind k)
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;
     }
-    case M_ALBUM: {  // the animals by name, two a row: seen, photographed, or not yet
+    case M_ALBUM: {  // the animals by name, two a row: seen, photographed, or not yet (kept from land to land)
         snprintf(menu_.title, sizeof(menu_.title), "Album");
         menu_.title_icon = ICON_CAMERA;
         snprintf(menu_.body, sizeof(menu_.body), "%d of %d seen, %d photographed. Centre one in the view and tap for its photo. Tap a row: where they live",
-                 popcount(species_), int(NSPECIES), popcount(photos_));
+                 popcount(album_seen_), int(NSPECIES), popcount(album_photos_));
         for (int r = 0; r < (NSPECIES + 1) / 2; ++r) {
             const int a = 2 * r, b = 2 * r + 1;
             auto state = [&](int k) {
-                return photos_ >> k & 1 ? "photo" : species_ >> k & 1 ? "seen" : "-";
+                return album_photos_ >> k & 1 ? "photo" : album_seen_ >> k & 1 ? "seen" : "-";
             };
             auto name = [&](int k) {
-                return species_ >> k & 1 ? SPECIES_SHORT[k] : "???";
+                return album_seen_ >> k & 1 ? SPECIES_SHORT[k] : "???";
             };
             if (b < NSPECIES) {
                 snprintf(note, sizeof(note), "%s · %s", state(a), state(b));
@@ -1297,13 +1297,17 @@ void Ridgeback::choose(int c)
         open_menu(M_FEATS);
         return;
     case M_ALBUM:
-        if (c >= 0 && c < (NSPECIES + 1) / 2) {  // where a row's animals live (the one not yet photographed first)
-            const int k = 2 * c + 1 < NSPECIES && (photos_ >> (2 * c) & 1) ? 2 * c + 1 : 2 * c;
-            static const int8_t HOME[NSPECIES][2] = {{PINE, AUTUMN}, {PINE, AUTUMN}, {AUTUMN, -1}, {DESERT, -1}, {DESERT, -1}, {SNOW, -1}, {SNOW, -1}};
-            const bool nights = k == FOX || k == COYOTE || k == HARE;
+        if (c >= 0 && c < (NSPECIES + 1) / 2) {  // where a row's animals live, and when (the one not yet photographed first)
+            const int k = 2 * c + 1 < NSPECIES && (album_photos_ >> (2 * c) & 1) ? 2 * c + 1 : 2 * c;
+            static const int8_t HOME[NSPECIES][2] = {{PINE, AUTUMN}, {PINE, AUTUMN}, {AUTUMN, -1}, {DESERT, -1}, {DESERT, -1}, {SNOW, -1}, {SNOW, -1},
+                {PINE, -1}, {SNOW, -1}, {DESERT, -1}
+            };
+            static const char *const WHEN[NSPECIES] = {", out by day", ", out by day and night", ", out by day", ", out by day", ", out by day and night",
+                                                       ", out by day", ", out by day and night", ", out at dawn", ", out by night", ", out after rain"
+                                                      };
             char where[48];
             snprintf(where, sizeof(where), "%s%s%s", region_name(HOME[k][0]), HOME[k][1] >= 0 ? " and " : "", HOME[k][1] >= 0 ? region_name(HOME[k][1]) : "");
-            toast("%s lives in %s%s", species_ >> k & 1 ? SPECIES_SHORT[k] : "Something not yet seen", where, nights ? ", out by day and night" : ", out by day");
+            toast("%s lives in %s%s", album_seen_ >> k & 1 ? SPECIES_SHORT[k] : "Something not yet seen", where, WHEN[k]);
         }
         open_menu(M_ALBUM);
         return;

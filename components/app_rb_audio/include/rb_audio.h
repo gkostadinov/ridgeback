@@ -41,8 +41,8 @@ void rb_audio_engine(float revs, float load, float whine, float slip, int kind, 
 // woods, 1 the desert: its insects and a hawk far off; 2 the snow: snow sifting, a creak; games::AudioState::land):
 // about every frame while it plays; it fades out soon after the last call.
 void rb_audio_ambient(float wind, float rain, float birds, float crickets, int land);
-// An animal heard (games::Call, the first seven: its call, or one bolting) as near as level says (0..1: 1 within
-// 18 m, ~0.18 at 100 m), on a voice of its own under the effects. Never blocks.
+// An animal heard (games::Call, the first seven and the rarer animals' from CALL_ELK: its call, or one bolting) as near
+// as level says (0..1: 1 within 18 m, ~0.18 at 100 m), on a voice of its own under the effects. Never blocks.
 void rb_audio_call(int call, float level);
 // Round the truck, about every frame while it plays (it fades soon after the last call): the tyres
 // rolling (crunch) on ground (games::AudioState::ground), water at the wheels, a winch reeling and its

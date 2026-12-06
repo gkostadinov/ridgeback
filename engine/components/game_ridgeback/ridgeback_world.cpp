@@ -195,7 +195,9 @@ const Palette &palette(int r)
 }
 const char *species_name(int k)
 {
-    static const char *const N[NSPECIES] = {"a red deer", "a fox", "a wild boar", "a jackrabbit", "a coyote", "a mountain goat", "a snow hare"};
+    static const char *const N[NSPECIES] = {"a red deer", "a fox", "a wild boar", "a jackrabbit", "a coyote", "a mountain goat", "a snow hare",
+                                            "an elk", "a lynx", "a desert tortoise"
+                                           };
     return N[std::clamp(k, 0, NSPECIES - 1)];
 }
 

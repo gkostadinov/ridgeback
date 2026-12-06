@@ -62,6 +62,7 @@ void Ridgeback::start(bool demo, bool keep_land)
     way_n_ = way_n_open_ = 0;  // (Easy's way along the trails: the last driver's no more)
     engine_on_ = true, stall_t_ = 0;
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
+    album_seen_ = album_photos_ = 0;  // (nor an animal in the album)
     days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
     if (!demo) {  // a driver's run: the new driver's tips and the one-time words afresh (the last driver's are not theirs)
@@ -414,7 +415,7 @@ void Ridgeback::board(char out[NOTES][NOTE_LEN], char *next, int next_cap) const
         {F_SELF, int((distance_ - tow_at_) / 1000), 30, tows_ ? "km since the last tow" : "km with no tow"},
         {F_RICH, lifetime_, 20000, "Marks earned"},
         {F_FLEET, popcount(vehicles_), NTRUCKS, "trucks"},
-        {F_ALBUM, popcount(photos_), NSPECIES, "animals photographed"},
+        {F_ALBUM, popcount(album_photos_), NSPECIES, "animals photographed"},
         {F_TRAILS, popcount(ch_done_), world_.challenge_count(), "trails"},
         {F_MAPPER, explored * 100 / (EXX * EXZ), 25, "% of the map"},
         {F_DAILY, dailies_, 5, "trails of the day"},
@@ -529,10 +530,10 @@ int Ridgeback::save(uint8_t *out, int cap) const
     for (int t = 0; t < NTRUCKS; ++t) {
         w.bytes(t == vehicle_ ? tiers_ : stash_[t], NPARTS);
     }
-    w.put(species_);
+    w.put(uint8_t(species_ & 0x7F));  // (the first seven kinds, all an older build knows: the rest in TAG_ALBUM)
     w.put(uint8_t(boards_));
     w.put(uint8_t(kits_));
-    w.put(photos_);
+    w.put(uint8_t(photos_ & 0x7F));
     w.put(uint8_t(pin_on_));
     w.put(pin_.x);
     w.put(pin_.z);
@@ -609,6 +610,12 @@ void Ridgeback::save_records(Writer &w) const
     // sound
     // the app's settings
     // albums and the expedition's end
+    put_record(w, TAG_ALBUM, [&](Writer & rec) {
+        rec.put(album_seen_);
+        rec.put(album_photos_);
+        rec.put(species_);
+        rec.put(photos_);
+    });
     w.put(uint8_t(TAG_END));
 }
 
@@ -663,6 +670,15 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
     // sound
     // the app's settings
     // albums and the expedition's end
+    case TAG_ALBUM: {
+        const uint16_t seen = r.get<uint16_t>(), shot = r.get<uint16_t>(), here = r.get<uint16_t>(), here_shot = r.get<uint16_t>();
+        const int all = (1 << NSPECIES) - 1;  // (a later build's kinds: not this one's)
+        if (r.ok) {
+            album_seen_ = uint16_t((album_seen_ | seen) & all), album_photos_ = uint16_t((album_photos_ | shot) & all);
+            species_ = uint16_t((species_ | here) & all), photos_ = uint16_t((photos_ | here_shot) & all);
+        }
+        break;
+    }
     default:  // (a later build's: not this one's to read)
         break;
     }
@@ -687,6 +703,7 @@ void Ridgeback::reset_records()
     // sound
     // the app's settings
     // albums and the expedition's end
+    album_seen_ = species_, album_photos_ = photos_;  // (none kept: the land's own)
 }
 
 void Ridgeback::step(float dt, const Input &input_in)
@@ -1382,6 +1399,80 @@ bool Ridgeback::debug(int op, int arg)
         }
         truck_.v = truck_.w = V3{0, 0, 0};
         jacks_ = std::clamp(arg, 0, 2);
+        return true;
+    }
+    // (60..69: the albums' and the expedition's end's)
+    if (op == 63) {  // rain: arg 1 a shower here now (the mesas' own too; none in the snow); 0 none, nor any for long (the ground dry)
+        weather_goal_ = Weather{}, weather_wait_ = 240;
+        desert_shower_ = arg == 1 && region_ == DESERT;
+        if (arg == 1 && region_ != SNOW) {
+            weather_goal_.rain = weather_.rain = 0.6f, weather_goal_.cloud = weather_.cloud = 1;
+        } else {
+            weather_.rain = world_.wet = 0, dry_t_ = 1e6f;
+        }
+        return true;
+    }
+    if (op == 64 && arg >= 0 && arg < NREGIONS) {  // set down at rest in region arg (the passes open to it), on open, gentle ground
+        // near its middle (out from it in rings 8 m apart), clear of the water, the rocks, the trees and the places
+        opened_ = std::max(opened_, arg + 1), world_.open_regions = std::max(world_.open_regions, arg + 1);
+        for (int r = 0; r < 40; ++r) {
+            for (int k = 0, n = std::max(1, 6 * r); k < n; ++k) {
+                const float a = float(k) * TAU / float(n), x = sinf(a) * 8 * float(r), z = (float(arg) + 0.5f) * BAND + cosf(a) * 8 * float(r);
+                const Tree *tr = world_.tree(int(floorf(x / (CELL * 3))), int(floorf(z / (CELL * 3))));
+                float level;
+                bool clear = region_at(z) == arg && fabsf(x) < HALF_W - 60 && !world_.water(x, z, &level) && world_.terrain(x, z).n.y > 0.97f &&
+                             !world_.touch(x, z).rock && !(tr && sq(tr->base.x - x) + sq(tr->base.z - z) < 25);
+                for (int s = 0; s < world_.site_count() && clear; ++s) {
+                    clear = flat_dist(world_.site(s).p, V3{x, 0, z}) > 40;
+                }
+                if (!clear) {
+                    continue;
+                }
+                menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
+                truck_.place({x, world_.ground(x, z) + 1.2f, z}, a);
+                for (int i = 0; i < 90; ++i) {
+                    truck_.ctl = VehicleControls{};
+                    truck_.ctl.brake = 1;
+                    truck_.step(STEP, world_);
+                }
+                truck_.v = truck_.w = V3{0, 0, 0};
+                if (truck_.by.y < 0.95f) {
+                    continue;
+                }
+                drive_dir_ = 1, stuck_t_ = 0, eye_set_ = false;
+                region_ = last_region_ = arg;
+                for (Animal &an : animals_) {
+                    an.on = false;  // (the last place's left behind)
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+    if (op == 65) {  // the animals about, as a message: "animals", then each one's kind (Species); arg 1: then gone (others come)
+        show_toast("");
+        int n = snprintf(toast_, sizeof(toast_), "animals");
+        for (Animal &a : animals_) {
+            if (a.on && n < int(sizeof(toast_)) - 4) {
+                n += snprintf(toast_ + n, sizeof(toast_) - size_t(n), " %d", int(a.kind));
+            }
+            a.on = a.on && arg != 1;
+        }
+        return true;
+    }
+    if (op == 66) {  // the one animal about: of kind arg % 16, arg / 16 m straight ahead of the truck, facing across, at rest (its
+        // call due in a second)
+        const V3 fwd = norm(V3{truck_.bz.x, 0, truck_.bz.z} + V3{1e-4f, 0, 0});
+        for (Animal &a : animals_) {
+            a.on = false;
+        }
+        Animal &a = animals_[0];
+        a = Animal{};
+        a.on = true, a.kind = uint8_t(std::clamp(arg % 16, 0, NSPECIES - 1));
+        a.p = truck_.p + fwd * float(std::max(arg / 16, 1));
+        a.p.y = world_.ground(a.p.x, a.p.z);
+        a.yaw = atan2f(fwd.z, -fwd.x), a.turn_wait = 30, a.call = 1;
+        animal_wait_ = 30, heard_wait_ = 0;  // (no other comes meanwhile)
         return true;
     }
     if (op != 1 || world_.landform_count() == 0) {

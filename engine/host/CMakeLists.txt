@@ -21,7 +21,7 @@ endif()
 set(E "${CMAKE_CURRENT_LIST_DIR}/../components/games_engine")
 set(R "${CMAKE_CURRENT_LIST_DIR}/../components/game_ridgeback")
 add_library(games_engine STATIC ${E}/games_common.cpp ${E}/games_3d.cpp ${E}/games_light.cpp ${E}/games_fx.cpp ${E}/games_sky.cpp
-    ${E}/games_terrain.cpp ${E}/games_model.cpp ${E}/games_vehicle.cpp ${E}/games_vehicle_fx.cpp ${E}/games_audio.cpp)
+    ${E}/games_terrain.cpp ${E}/games_model.cpp ${E}/games_vehicle.cpp ${E}/games_vehicle_fx.cpp ${E}/games_audio.cpp ${E}/games_calls.cpp)
 target_include_directories(games_engine PUBLIC ${E})
 target_compile_options(games_engine PRIVATE -ffast-math)
 add_library(game_ridgeback STATIC ${R}/ridgeback_world.cpp ${R}/ridgeback_land.cpp ${R}/ridgeback_truck.cpp ${R}/ridgeback_draw.cpp ${R}/game_ridgeback.cpp ${R}/ridgeback_drive.cpp ${R}/ridgeback_jobs.cpp ${R}/ridgeback_menus.cpp ${R}/ridgeback_map.cpp)

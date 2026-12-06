@@ -795,7 +795,8 @@ void Scenery::draw_tow(uint16_t *fb, const Camera &cam, World &w, const View &v)
     }
 }
 
-// An animal: a box of a body, a head, legs that swing as it runs (lines), ears, a tail, antlers or horns.
+// An animal: a box of a body, a head, legs that swing as it runs (lines), ears, a tail, antlers or horns (a tortoise:
+// a domed shell, drawn in when it is scared).
 void Scenery::blob_shadow(uint16_t *fb, const Camera &cam, World &w, const Light &l, V3 base, float rr, float height)
 {
     static constexpr float C8[8] = {1, 0.7071f, 0, -0.7071f, -1, -0.7071f, 0, 0.7071f}, S8[8] = {0, 0.7071f, 1, 0.7071f, 0, -0.7071f, -1, -0.7071f};
@@ -815,7 +816,7 @@ void Scenery::draw_animal(uint16_t *fb, const Camera &cam, World &w, const View 
     struct Shape {
         float len, tall, wide, hip, head;  // body half sizes, the body's middle above the ground, the head's half size
         uint32_t col, belly;
-        uint8_t ears, tail, horns;  // 0 none; ears: 1 short, 2 long; tail: 1 short, 2 bushy; horns: 1 antlers, 2 curled
+        uint8_t ears, tail, horns;  // 0 none; ears: 1 short, 2 long, 3 tufted; tail: 1 short, 2 bushy; horns: 1 antlers, 2 curled, 3 an elk's
     };
     static const Shape SHAPES[NSPECIES] = {
         {0.62f, 0.26f, 0.19f, 0.98f, 0.15f, 0x8C5A34, 0xD8C0A0, 1, 1, 1},   // deer
@@ -825,6 +826,9 @@ void Scenery::draw_animal(uint16_t *fb, const Camera &cam, World &w, const View 
         {0.44f, 0.15f, 0.12f, 0.50f, 0.11f, 0xA48A68, 0xE0D4C0, 1, 2, 0},   // coyote
         {0.48f, 0.24f, 0.19f, 0.76f, 0.13f, 0xEAE6DC, 0xF6F4EE, 1, 1, 2},   // mountain goat
         {0.17f, 0.10f, 0.08f, 0.16f, 0.07f, 0xF2F4F6, 0xFFFFFF, 2, 1, 0},   // snow hare
+        {0.82f, 0.32f, 0.24f, 1.22f, 0.19f, 0x6E4A2E, 0xD0B48A, 1, 1, 3},   // elk
+        {0.40f, 0.16f, 0.12f, 0.50f, 0.12f, 0xB09A80, 0xEDE6DA, 3, 1, 0},   // lynx
+        {0.26f, 0.10f, 0.20f, 0.13f, 0.06f, 0x6A6438, 0xB8A468, 0, 1, 0},   // desert tortoise
     };
     const Shape &sh = SHAPES[a.kind % NSPECIES];
     if (dist < 30) {  // its shadow (it would float without)
@@ -833,6 +837,7 @@ void Scenery::draw_animal(uint16_t *fb, const Camera &cam, World &w, const View 
     const V3 f{sinf(a.yaw), 0, cosf(a.yaw)}, r{f.z, 0, -f.x}, up{0, 1, 0};
     const float hop = (a.kind == JACKRABBIT || a.kind == HARE) && a.speed > 1 ? fabsf(sinf(a.phase)) * 0.25f : 0;
     const V3 c = a.p + up * (sh.hip + hop);
+    const bool shell = a.kind == TORTOISE, drawn_in = shell && a.flee > 0;  // (a tortoise scared: no head nor legs)
     auto box = [&](V3 m, float hl, float hh, float hw, uint32_t col) {
         V3 p[8];
         for (int k = 0; k < 8; ++k) {
@@ -843,12 +848,18 @@ void Scenery::draw_animal(uint16_t *fb, const Camera &cam, World &w, const View 
         f3({p[1], p[5], p[7], p[3]}, m, col), f3({p[0], p[2], p[6], p[4]}, m, col);  // front, back
     };
     box(c, sh.len, sh.tall, sh.wide, sh.col);
-    const V3 neck = c + f * (sh.len + sh.head * 0.6f) + up * (sh.tall * (a.kind == BOAR ? 0.1f : 0.9f) - (a.speed < 0.2f && a.kind != BOAR ? 0.35f * sh.tall : 0));
-    box(neck, sh.head * 1.2f, sh.head, sh.head * 0.85f, sh.col);
+    const bool low = a.kind == BOAR || shell;  // (the head carried low)
+    const V3 neck = c + f * (sh.len + sh.head * 0.6f) + up * (sh.tall * (low ? 0.1f : 0.9f) - (a.speed < 0.2f && !low ? 0.35f * sh.tall : 0));
+    if (shell) {  // the shell's dome, its plates darker
+        box(c + up * (sh.tall * 1.6f), sh.len * 0.72f, sh.tall * 0.6f, sh.wide * 0.72f, mixhex(sh.col, 0x2A2410, 0.3f));
+    }
+    if (!drawn_in) {
+        box(neck, sh.head * 1.2f, sh.head, sh.head * 0.85f, shell ? sh.belly : sh.col);
+    }
     solid(fb, cam, v.light, 0, 0, dist);
     const uint16_t dark = v.light.px(mixhex(sh.col, 0x201810, 0.5f), up, c, cam.pos);
     const float swing = a.speed > 0.2f ? sinf(a.phase) * std::min(0.5f, a.speed * 0.08f) : 0;
-    for (int k = 0; k < 4; ++k) {  // legs: front pair and back pair swing opposite
+    for (int k = 0; k < 4 && !drawn_in; ++k) {  // legs: front pair and back pair swing opposite
         const float along = (k < 2 ? 0.8f : -0.8f) * sh.len, side = (k & 1 ? 0.7f : -0.7f) * sh.wide;
         const float sw = (k < 2 ? swing : -swing) * ((k & 1) ? 1.f : -1.f);
         const V3 top = c + f * along + r * side - up * sh.tall;
@@ -859,6 +870,13 @@ void Scenery::draw_animal(uint16_t *fb, const Camera &cam, World &w, const View 
         const float el = sh.ears == 2 ? sh.head * 2.6f : sh.head * 0.9f;
         cam.edge_world(fb, head_top + r * sh.head * 0.5f, head_top + r * sh.head * 0.7f + up * el - f * el * 0.3f, dark);
         cam.edge_world(fb, head_top - r * sh.head * 0.5f, head_top - r * sh.head * 0.7f + up * el - f * el * 0.3f, dark);
+        if (sh.ears == 3) {  // (a lynx's black tufts, straight up off their tips)
+            const uint16_t tuft = v.light.px(0x1A1612, up, c, cam.pos);
+            for (int s = -1; s <= 1; s += 2) {
+                const V3 tip = head_top + r * (sh.head * 0.7f * float(s)) + up * el - f * el * 0.3f;
+                cam.edge_world(fb, tip, tip + up * (sh.head * 0.6f), tuft);
+            }
+        }
     }
     if (sh.horns == 1 && (a.p.x > 0) == (a.p.z > 0)) {  // (some of the deer: a stag's antlers)
         for (int s = -1; s <= 1; s += 2) {
@@ -870,12 +888,21 @@ void Scenery::draw_animal(uint16_t *fb, const Camera &cam, World &w, const View 
         for (int s = -1; s <= 1; s += 2) {
             cam.edge_world(fb, head_top + r * (sh.head * 0.4f * float(s)), head_top + r * (sh.head * 0.5f * float(s)) + up * 0.12f - f * 0.22f, dark);
         }
+    } else if (sh.horns == 3) {  // an elk's: a long beam swept back, three tines forward off it
+        for (int s = -1; s <= 1; s += 2) {
+            const V3 b = head_top + r * (sh.head * 0.4f * float(s)), t = b + up * 0.85f + r * (0.32f * float(s)) - f * 0.45f;
+            cam.edge_world(fb, b, t, dark);
+            for (int k = 1; k <= 3; ++k) {
+                const V3 on = b + (t - b) * (float(k) * 0.25f);
+                cam.edge_world(fb, on, on + f * 0.24f + up * 0.1f, dark);
+            }
+        }
     }
     // by night, caught in the headlamps: two eyes shine back (green-white; a fox's and a coyote's yellower)
     const V3 eyes = neck + f * (sh.head * 1.15f) + up * (sh.head * 0.3f);
     const float k = v.light.lamp_at(eyes);
-    if (k > 0.05f && dot(f, cam.pos - eyes) > 0) {
-        const uint16_t shine = a.kind == FOX || a.kind == COYOTE ? rgb(255, 235, 140) : rgb(215, 255, 200);
+    if (k > 0.05f && dot(f, cam.pos - eyes) > 0 && !drawn_in) {
+        const uint16_t shine = a.kind == FOX || a.kind == COYOTE || a.kind == LYNX ? rgb(255, 235, 140) : rgb(215, 255, 200);
         for (int s = -1; s <= 1; s += 2) {
             cam.glow_at(fb, eyes + r * (sh.head * 0.42f * float(s)), 0.05f + 0.05f * k, shine, 0.7f, 2 + 4 * k);
         }

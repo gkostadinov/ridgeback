@@ -34,11 +34,15 @@ mixer (`games_audio.h`, `games::Mixer`). The mixer does the following:
   off now and then; the snow's cold wind, sifting snow in its gusts and
   whistling thin, a tree creaking now and then.
 - **Animals:** `rb_audio_call()` plays an animal heard (a red deer's bark, a
-  fox's yelps, a boar's grunts, a coyote's yips and howl, a goat's bleat) or
-  one bolting (a snort and its hooves galloping off; a small one's quick
-  feet), as loud as it is near: one 100 m off about a fifth as loud as one
-  near by. They have a voice of their own under the effects (never in an
-  effect's way), one at a time, a nearer one taking it from a farther one.
+  fox's yelps, a boar's grunts, a coyote's yips and howl, a goat's bleat; the
+  rarer ones: an elk's bugle, a lynx's yowl, a tortoise's shell knocking on
+  stone) or one bolting (a snort and its hooves galloping off; a small one's
+  quick feet; a tortoise's hiss as it draws into its shell), as loud as it is
+  near (in seven steps): one 100 m off about a seventh as loud as one near by.
+  They have a voice of their own under the effects (never in an effect's
+  way), one at a time, a nearer one taking it from a farther one. The rarer
+  ones' notes are in `games_calls.cpp`, out of the internal RAM that
+  `games_audio.cpp` is mapped to.
 - **Music:** sparse plucked phrases on each region's pentatonic scale. Camps
   get a low root and a motif when you arrive; nights are slower and lower.
   Entering a new region, the music swells with its motif. On a trail run (the
