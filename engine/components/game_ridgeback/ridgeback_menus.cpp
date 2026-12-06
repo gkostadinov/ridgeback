@@ -189,7 +189,14 @@ void Ridgeback::action()
             if (ch.region < world_.open_regions && sd < 8 && sd < base_d) {
                 ch_found_ = uint16_t(ch_found_ | 1 << t);
                 ch_ = t, ch_next_ = 1, ch_clean_ = true;
-                toast("%s: %d flags. No righting, no going back: a clean run pays half again", trail_name(t), ch.n - 1);
+                // (what a clean run pays: half again the first time; once run, its bonus if no run was clean; then nothing)
+                if (clean_paid_ >> t & 1) {
+                    toast("%s: %d flags", trail_name(t), ch.n - 1);
+                } else if (ch_done_ >> t & 1) {
+                    toast("%s: %d flags. No righting, no going back: a clean run still pays its bonus", trail_name(t), ch.n - 1);
+                } else {
+                    toast("%s: %d flags. No righting, no going back: a clean run pays half again", trail_name(t), ch.n - 1);
+                }
                 run_begin();
                 events_ |= EV_POWER;
                 return;
