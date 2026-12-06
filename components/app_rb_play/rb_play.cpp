@@ -1923,8 +1923,8 @@ void start_play(bool fresh, bool paused = false)
             }
             S.done[d] = S.game->progress();  // (a save from before progress was kept: known from here)
             if (games::ridgeback_other_build(*S.game) && S.cfg.want_copy) {  // (another build's: kept aside as it was first)
+                ESP_LOGI(TAG, "%s's save is another build's: a copy kept aside", DRIVER_NAMES[d]);  // (said first: before app_main's line on it)
                 S.cfg.want_copy(d, S.store[d], S.store_len[d]);
-                ESP_LOGI(TAG, "%s's save is another build's: a copy kept aside", DRIVER_NAMES[d]);
             }
         } else {
             S.game->reset(seed, false);
@@ -1984,13 +1984,14 @@ void bring_back(int d)
     std::swap(S.store[d], S.last[d]);
     std::swap(S.store_len[d], S.last_len[d]);
     learn(d);
+    // (said first: app_main prints it before any line of its own on the writes)
+    ESP_LOGI(TAG, "%s's last expedition brought back (%d bytes; the one before kept in its place, %d)", DRIVER_NAMES[d], S.store_len[d], S.last_len[d]);
     if (S.cfg.want_last) {  // (app_main writes the last one first: the save then goes over the one it was)
         S.cfg.want_last(d, S.last_len[d] > 0 ? S.last[d] : nullptr, S.last_len[d]);
     }
     if (S.cfg.want_save) {
         S.cfg.want_save(d, S.store[d], S.store_len[d]);
     }
-    ESP_LOGI(TAG, "%s's last expedition brought back (%d bytes; the one before kept in its place, %d)", DRIVER_NAMES[d], S.store_len[d], S.last_len[d]);
 }
 
 // The trail board, if a run changed it: kept for all the drivers.
@@ -2590,7 +2591,8 @@ void update_brightness(int64_t now)
 
 // A developer's op (the dev RPC: one at a time, each answered by its log line), taken as each frame begins, in every
 // mode, so none waits in its place: the app's own (test mode, the heat's test, the speaker's sweep) act anywhere; the
-// game's (Game::debug) only while driving (not under the scan's card), else dropped with a word.
+// game's (Game::debug) only while driving (not under the scan's card), else dropped with a word. (Each answer is said
+// before what it asks of app_main, which prints the game's lines as it gets to them: so before its own on that.)
 void take_dev()
 {
     int op, arg;
@@ -2607,17 +2609,17 @@ void take_dev()
         // (their expedition, while it is up: driving, counting in, paused. On the title the game is the title's land,
         // never theirs: their save is as it was last kept, asked for as it was made)
         const bool theirs = S.mode != Mode::Title;
+        ESP_LOGI(TAG, "debug 50: test mode %u on: %s, then nothing written until debug 51 or a restart", unsigned(S.tests + 1),
+                 theirs ? "the game kept as it is" : "the driver's save as last kept (the title's land isn't theirs)");
         if (theirs) {
             keep_save();
         }
         testing.store(++S.tests);
         rb_pad_keep_bonds(false);  // (a controller paired meanwhile: not remembered)
-        ESP_LOGI(TAG, "debug 50: test mode %u on: %s, then nothing written until debug 51 or a restart", unsigned(S.tests),
-                 theirs ? "the game kept as it is" : "the driver's save as last kept (the title's land isn't theirs)");
     } else if (op == 51 && testing.load() && !S.test_leaving && S.cfg.want_reload) {  // (its end: what is kept, read again)
         S.test_leaving = true;
-        S.cfg.want_reload();
         ESP_LOGI(TAG, "debug 51: test mode %u ending: what is kept read again", unsigned(testing.load()));
+        S.cfg.want_reload();
     } else if (op == 50 || op == 51) {  // (a 50 while one ends: not taken, as the reload turns test mode off)
         ESP_LOGI(TAG, "debug %d: test mode %s", op, !testing.load() ? "isn't on" : op == 51 ? "is ending already"
                  : S.test_leaving ? "is ending: not taken (send it again once it is off)" : "is on already");
