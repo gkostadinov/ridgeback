@@ -89,7 +89,11 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   `want_save`, `want_prefs` and `want_photo` hand copies to the caller
   (app_main writes them, in Glimdock's NVS keys so progress carries over; the
   photos in `games/rb_photo1..4`). A save another build wrote is copied aside
-  (`want_copy`) before this build first writes over it; a copy that doesn't
-  go through is tried again before each save, and the pause card says so.
+  (`want_copy`) before this build first writes over it. A copy aside and a
+  driver's first photo are written only with room to spare in the shared NVS
+  (the trail board's and a save's at their caps), so the saves keep theirs; a
+  save, last expedition, copy or photo that doesn't go through is tried again
+  with the next save, and the pause card says so (a photo on the title too).
+  The saves go ahead while a copy waits: until it is kept, it is only in RAM.
 - **Dependencies:** app_rb_engine, app_rb_display, app_rb_hud, app_rb_input,
   app_rb_camera.

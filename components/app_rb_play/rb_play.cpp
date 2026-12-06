@@ -983,6 +983,10 @@ const char *ribbon_line()
     if (battery_note() && S.ribbon % 2 == 1) {  // (the battery low: every other line)
         return battery_note();
     }
+    if (S.write_err[RB_WRITE_PHOTO] != ESP_OK && S.ribbon % 2 == 0) {  // (a photo not kept: every other line, until one is)
+        return S.write_err[RB_WRITE_PHOTO] == ESP_ERR_NVS_NOT_ENOUGH_SPACE ? "Couldn't keep the photo: the board's storage is full."
+               : "Couldn't keep the photo: the board's storage gave an error.";
+    }
     if (S.state[d] >= RB_SAVE_NEWER) {
         return unread_line(d);
     }
@@ -1350,17 +1354,18 @@ void draw_title_card(rb_overlay_t *o)
 }
 
 // A write of app_main's that didn't go through (the last of its kind: a save, the trail board, a last expedition kept,
-// a copy of the save as the last version left it), in words for the pause card; nullptr: none.
+// a copy of the save as the last version left it, a badge photo), in words for the pause card; nullptr: none.
 const char *unsaved_note()
 {
-    static const char *const WORDS[4][2] = {
+    static const char *const WORDS[5][2] = {
         {"Couldn't save: the board's storage is full", "Couldn't save: the board's storage gave an error"},
         {"Couldn't save the trail times: the board's storage is full", "Couldn't save the trail times: the board's storage gave an error"},
         {"Couldn't keep the last expedition: the board's storage is full", "Couldn't keep the last expedition: the board's storage gave an error"},
         {"Couldn't keep a copy of the old save: the board's storage is full", "Couldn't keep a copy of the old save: the board's storage gave an error"},
+        {"Couldn't keep the photo: the board's storage is full", "Couldn't keep the photo: the board's storage gave an error"},
     };
-    static const rb_write_t KINDS[4] = {RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITE_LAST, RB_WRITE_COPY};
-    for (int i = 0; i < 4; ++i) {
+    static const rb_write_t KINDS[5] = {RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITE_LAST, RB_WRITE_COPY, RB_WRITE_PHOTO};
+    for (int i = 0; i < 5; ++i) {
         const esp_err_t err = S.write_err[KINDS[i]];
         if (err != ESP_OK) {
             return WORDS[i][err != ESP_ERR_NVS_NOT_ENOUGH_SPACE];
