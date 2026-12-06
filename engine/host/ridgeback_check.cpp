@@ -5380,7 +5380,10 @@ void wreck_hauled_card()
 
 // An animal counts as in sight only as the frame draws it: a deer 34 m ahead of the truck on open desert (the camera
 // behind it, past the depth animals are drawn to) is not photographed by a tap, one 20 m ahead in the pines is; a
-// tortoise 4 m ahead, hidden by the truck's own bonnet and cab, is neither seen (no pay) nor photographed.
+// tortoise 4 m ahead, hidden by the truck's own bonnet and cab, is neither seen (no pay) nor photographed. And one
+// photographed is drawn whole: a lynx, a fox or a hare 15 m ahead of the Ox fitted out (its rack loaded) in the pines
+// changes about as much of the frame as one 14 m ahead (the far half of the 4 m cell it stood on, drawn after it, hid
+// its legs and body: a lynx 14 px of 39, a fox 4 of 29, a hare 1 of 10, each told of and photographed).
 void animals_as_drawn()
 {
     using namespace games::rb;
@@ -5431,6 +5434,59 @@ void animals_as_drawn()
            seen_far, far, seen_near, near, seen_hidden, hidden);
     check(!far && near && seen_near && !seen_hidden && !hidden,
           "an animal in sight only as it is drawn: none past the depth animals are drawn to, nor behind the truck's own body");
+    Input shut;
+    shut.choice = -2;
+    Scene ox;  // (the Ox, its engine, tyres, suspension and lockers two tiers up, a rack and its load bought)
+    ox.load();
+    ox.g->debug(20, 4 + 8 * 2);
+    ox.g->debug(26, 5000);
+    ox.g->debug(7, M_GARAGE2);
+    Input rack;
+    rack.choice = 4;
+    ox.step(rack);
+    for (int t = 0; t < 300 && (ox.hud().quiet || ox.g->menu()->open); ++t) {  // (the rack shown on the truck, then the garage: closed)
+        ox.step(shut);
+    }
+    ox.n = ox.save(ox.blob);
+    static uint16_t with[games::W * games::H], again[games::W * games::H], none[games::W * games::H];
+    auto drawn = [&](int kind, int metres, bool * photo) {  // (stopped at noon in the pines, one ahead: photographed? the pixels it changes)
+        ox.load();
+        ox.g->debug(64, PINE);
+        ox.g->debug(3, 50);
+        ox.g->debug(63, 0);
+        ox.g->debug(66, kind + 16 * metres);
+        for (int t = 0; t < 30; ++t) {
+            ox.step();
+        }
+        const int had = here(*ox.g);
+        ox.step(tap);
+        for (int t = 0; t < 160; ++t) {  // (the viewfinder's corners gone, the needle solid again: only the animal changes the frame)
+            ox.step();
+        }
+        *photo = here(*ox.g) > had;
+        for (int k = 0; k < 20 && (k < 2 || memcmp(again, with, sizeof(with))); ++k) {  // (drawn till the frame stands still)
+            memcpy(again, with, sizeof(with));
+            ox.g->render(with);
+        }
+        ox.g->debug(65, 1);
+        ox.g->render(none);
+        int n = 0;
+        for (int i = 0; i < games::W * games::H; ++i) {
+            n += with[i] != none[i];
+        }
+        return n;
+    };
+    static const uint8_t KINDS[3] = {LYNX, FOX, HARE};
+    int whole = 0, photos = 0;
+    for (int k = 0; k < 3; ++k) {
+        bool photo_near = false, photo = false;
+        const int near = drawn(KINDS[k], 14, &photo_near), px = drawn(KINDS[k], 15, &photo);
+        printf("    %s 14 m ahead of the Ox fitted out: photographed %d, %d px; 15 m ahead: photographed %d, %d px\n", species_name(KINDS[k]), photo_near,
+               near, photo, px);
+        whole += px * 10 >= near * 6;
+        photos += photo_near && photo;
+    }
+    check(whole == 3 && photos == 3, "an animal photographed 15 m ahead is drawn whole: about as much of the frame as one a metre nearer");
 }
 
 // The compass needle sits where the player centres things: drawn see-through over a deer 20 m ahead that a tap would

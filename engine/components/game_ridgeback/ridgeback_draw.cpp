@@ -900,6 +900,24 @@ void build_look(Model &m, int look)
         break;
     }
 }
+// The animals as drawn (draw_animal; the body's middle above the ground: ANIMAL_HIP)
+struct AnimalShape {
+    float len, tall, wide, head;  // body half sizes, the head's half size
+    uint32_t col, belly;
+    uint8_t ears, tail, horns;  // 0 none; ears: 1 short, 2 long, 3 tufted; tail: 1 short, 2 bushy; horns: 1 antlers, 2 curled, 3 an elk's
+};
+constexpr AnimalShape ANIMAL_SHAPES[NSPECIES] = {
+    {0.62f, 0.26f, 0.19f, 0.15f, 0x8C5A34, 0xD8C0A0, 1, 1, 1},  // deer
+    {0.34f, 0.12f, 0.10f, 0.10f, 0xD2692A, 0xF2E8DC, 1, 2, 0},  // fox
+    {0.48f, 0.24f, 0.21f, 0.15f, 0x4C3C32, 0x5E4A3E, 1, 1, 0},  // boar
+    {0.19f, 0.11f, 0.09f, 0.08f, 0x9C8A6C, 0xE6DCCC, 2, 1, 0},  // jackrabbit
+    {0.44f, 0.15f, 0.12f, 0.11f, 0xA48A68, 0xE0D4C0, 1, 2, 0},  // coyote
+    {0.48f, 0.24f, 0.19f, 0.13f, 0xEAE6DC, 0xF6F4EE, 1, 1, 2},  // mountain goat
+    {0.17f, 0.10f, 0.08f, 0.07f, 0xF2F4F6, 0xFFFFFF, 2, 1, 0},  // snow hare
+    {0.82f, 0.32f, 0.24f, 0.19f, 0x6E4A2E, 0xD0B48A, 1, 1, 3},  // elk
+    {0.40f, 0.16f, 0.12f, 0.12f, 0xB09A80, 0xEDE6DA, 3, 1, 0},  // lynx
+    {0.26f, 0.10f, 0.20f, 0.06f, 0x6A6438, 0xB8A468, 0, 1, 0},  // desert tortoise
+};
 }  // namespace
 
 int site_look(int i)
@@ -1483,24 +1501,7 @@ void Scenery::blob_shadow(uint16_t *fb, const Camera &cam, World &w, const Light
 
 void Scenery::draw_animal(uint16_t *fb, const Camera &cam, World &w, const View &v, const Animal &a, float dist)
 {
-    struct Shape {
-        float len, tall, wide, head;  // body half sizes, the head's half size (the body's middle above the ground: ANIMAL_HIP)
-        uint32_t col, belly;
-        uint8_t ears, tail, horns;  // 0 none; ears: 1 short, 2 long, 3 tufted; tail: 1 short, 2 bushy; horns: 1 antlers, 2 curled, 3 an elk's
-    };
-    static const Shape SHAPES[NSPECIES] = {
-        {0.62f, 0.26f, 0.19f, 0.15f, 0x8C5A34, 0xD8C0A0, 1, 1, 1},   // deer
-        {0.34f, 0.12f, 0.10f, 0.10f, 0xD2692A, 0xF2E8DC, 1, 2, 0},   // fox
-        {0.48f, 0.24f, 0.21f, 0.15f, 0x4C3C32, 0x5E4A3E, 1, 1, 0},   // boar
-        {0.19f, 0.11f, 0.09f, 0.08f, 0x9C8A6C, 0xE6DCCC, 2, 1, 0},   // jackrabbit
-        {0.44f, 0.15f, 0.12f, 0.11f, 0xA48A68, 0xE0D4C0, 1, 2, 0},   // coyote
-        {0.48f, 0.24f, 0.19f, 0.13f, 0xEAE6DC, 0xF6F4EE, 1, 1, 2},   // mountain goat
-        {0.17f, 0.10f, 0.08f, 0.07f, 0xF2F4F6, 0xFFFFFF, 2, 1, 0},   // snow hare
-        {0.82f, 0.32f, 0.24f, 0.19f, 0x6E4A2E, 0xD0B48A, 1, 1, 3},   // elk
-        {0.40f, 0.16f, 0.12f, 0.12f, 0xB09A80, 0xEDE6DA, 3, 1, 0},   // lynx
-        {0.26f, 0.10f, 0.20f, 0.06f, 0x6A6438, 0xB8A468, 0, 1, 0},   // desert tortoise
-    };
-    const Shape &sh = SHAPES[a.kind % NSPECIES];
+    const AnimalShape &sh = ANIMAL_SHAPES[a.kind % NSPECIES];
     const float hip = ANIMAL_HIP[a.kind % NSPECIES];
     if (dist < 30) {  // its shadow (it would float without)
         blob_shadow(fb, cam, w, v.light, a.p, (sh.len + sh.wide) * 0.55f, hip + sh.tall);
@@ -3149,9 +3150,15 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
     auto is_small = [&](int bi, int bj) {
         return std::abs(bi - ci) <= R && std::abs(bj - cj) <= R && small_[(bj - cj + BIG_R) * G + (bi - ci + BIG_R)];
     };
+    auto big_mid = [&](int bi, int bj) {  // (where a 4 m cell is keyed, and a 2 m one)
+        return V3{(float(bi) + 0.5f) * 2 * CELL, w.hf.vh(bi * 2 + 1, bj * 2 + 1), (float(bj) + 0.5f) * 2 * CELL};
+    };
+    auto cell_mid = [&](int i, int j) {
+        return V3{(float(i) + 0.5f) * CELL, w.hf.vh(i, j), (float(j) + 0.5f) * CELL};
+    };
     for (int bj = cj - R; bj <= cj + R; ++bj) {
         for (int bi = ci - R; bi <= ci + R; ++bi) {
-            const V3 c{(float(bi) + 0.5f) * 2 * CELL, w.hf.vh(bi * 2 + 1, bj * 2 + 1), (float(bj) + 0.5f) * 2 * CELL};
+            const V3 c = big_mid(bi, bj);
             const float dxz = length(V3{c.x - cam.pos.x, 0, c.z - cam.pos.z});
             if (dxz > reach + 3) {
                 continue;
@@ -3170,7 +3177,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             } else {
                 for (int k = 0; k < 4; ++k) {
                     const int i = bi * 2 + (k & 1), j = bj * 2 + (k >> 1);
-                    const V3 cc{(float(i) + 0.5f) * CELL, w.hf.vh(i, j), (float(j) + 0.5f) * CELL};
+                    const V3 cc = cell_mid(i, j);
                     float dd;
                     if (in_view(cam, cc, CELL * 1.5f, reach, &dd)) {
                         scene_.add(dd, K_CELL, i, j);
@@ -3321,8 +3328,19 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         }
     }
     for (int i = 0; v.animals && i < MAX_ANIMALS; ++i) {  // wildlife
+        const Animal &a = v.animals[i];
         float d;
-        if (v.animals[i].on && in_view(cam, v.animals[i].p + V3{0, 0.5f, 0}, 1.2f, reach, &d)) {
+        if (a.on && in_view(cam, a.p + V3{0, 0.5f, 0}, 1.2f, reach, &d)) {
+            // (over the land it stands on, as a rock is: drawn after the cells under it, nose to tail; keyed as itself,
+            // the far half of a 4 m cell drawn after it covered its legs and body)
+            const AnimalShape &sh = ANIMAL_SHAPES[a.kind % NSPECIES];
+            const V3 along = V3{sinf(a.yaw), 0, cosf(a.yaw)} * (sh.len + 1.8f * sh.head);
+            for (int k = -1; k <= 1; ++k) {
+                const V3 q = a.p + along * float(k);
+                const int bi = int(floorf(q.x / (2 * CELL))), bj = int(floorf(q.z / (2 * CELL)));
+                const V3 mid = is_small(bi, bj) ? cell_mid(int(floorf(q.x / CELL)), int(floorf(q.z / CELL))) : big_mid(bi, bj);
+                d = std::min(d, cam.to_cam(mid).z - 0.01f);
+            }
             scene_.add(d, K_ANIMAL, i);
         }
     }
@@ -3504,9 +3522,11 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         case K_FALLEN:  // (a fallen tree fades in at the reach as a standing one does: by its middle, where in_view let it in)
             draw_fallen(fb, fading(reach + 6 - cam.to_cam((v.fallen_root + v.fallen_top) * 0.5f + V3{0, 0.6f, 0}).z), w, v);
             break;
-        case K_ANIMAL:
-            draw_animal(fb, cam, w, v, v.animals[it.a], it.depth);
+        case K_ANIMAL: {  // (its haze and shadow by its own depth: its key may be nearer)
+            const Animal &a = v.animals[it.a];
+            draw_animal(fb, cam, w, v, a, cam.to_cam(a.p + V3{0, 0.5f, 0}).z);
             break;
+        }
         case K_METEOR:
             draw_meteor(fb, cam, w, v, it.a, it.depth);
             break;
