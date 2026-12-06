@@ -1160,8 +1160,10 @@ void Ridgeback::progress(float dt)
     if (flipped_for_ > 1.2f && flipped_for_ - dt <= 1.2f) {
         if (jacks_ > 0) {
             toast("Rolled! %s to right the truck", act(true));
+        } else if (truck_.by.y < -0.5f) {  // (on its roof a winch only drags it; on its side a pull can stand it up)
+            toast("No jack left: %s for a tow", act(false));  // (the tap opens the tow card)
         } else {
-            toast("No jack left: %s for a tow, or winch to a tree", act(false));  // (the tap opens the tow card)
+            toast("No jack left: %s for a tow, or winch to a tree", act(false));
         }
     }
     // into water at a pace: a splash

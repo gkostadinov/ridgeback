@@ -376,7 +376,7 @@ void driving()
     }
     printf("    a kitted Jackal at full lock at 40 km/h: its up at least %.2f high, %d wheels up at most\n", double(upright), lifted);
     check(upright > 0.6f && lifted < 2, "a kitted truck at full lock slides wide, its wheels down");
-    bool told = false, towed = false;  // (rolled over on a gentle 5% grade, no jack left)
+    bool told = false, winch = true, towed = false;  // (rolled onto its roof on a gentle 5% grade, no jack left)
     if (fresh(0, 5)) {
         g->debug(25, 0);
         for (int i = 0; i < 90 && !told; ++i) {
@@ -385,6 +385,7 @@ void driving()
             Hud h;
             g->hud(&h);
             told = strstr(h.toast, "No jack left") != nullptr;
+            winch = strstr(h.toast, "winch") != nullptr;
         }
         Input tap;
         tap.action = true;
@@ -392,7 +393,7 @@ void driving()
         const games::Menu *m = g->menu();
         towed = m && m->open && !strcmp(m->title, "Call for help");
     }
-    check(told && towed, "rolled with no jack left: the prompt and the tap are a tow");
+    check(told && !winch && towed, "on its roof with no jack left: the prompt and the tap are a tow (a winch only drags it)");
     // the speed over the minimap, a setting off at first: two runs alike but for it, their frames differ there alone
     std::unique_ptr<games::Game> bare = games::make_ridgeback(), shown = games::make_ridgeback();
     Input speed = pedal;
