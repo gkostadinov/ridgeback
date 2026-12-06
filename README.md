@@ -42,7 +42,7 @@ python ../../mosaico.py iris app-update --project . --skip-build --timeout 300
 
 | Path | Purpose |
 | --- | --- |
-| `main/main.c` | Start-up order; the saved games, settings and badge photos (written on its internal stack) |
+| `main/main.c` | Start-up order; the saved games, settings and badge photos (written on its internal stack); the game's and the speaker's log lines (printed on its task) |
 | `components/app_rb_display` | The panel: sender, doubling, screenshots |
 | `components/app_rb_input` | Touch, IMU, scripted touch; the Interaction module (buttons, LEDs, light and motion sensors); the Joystick module |
 | `components/app_rb_camera` | The camera module: its view as a small picture, open only while a card wants it |

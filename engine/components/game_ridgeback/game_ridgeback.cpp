@@ -1152,12 +1152,17 @@ void Ridgeback::render(uint16_t *fb)
         // not grow into the same slowness again.
         const bool view = vista_cam_ > 0.5f;
         if (view != far_in_view_ || flat_dist(cam_.pos, far_cap_at_) > 60) {
-            far_in_view_ = view, far_cap_ = FAR_VIEW, far_cap_at_ = cam_.pos, outline_off_ = false;
+            far_in_view_ = view, far_cap_ = FAR_VIEW, far_cap_at_ = cam_.pos, outline_off_ = false, outline_wait_ = 0;
         }
-        const bool slow = view ? render_avg_ > FAR_SLOW_MS + 7 : render_avg_ > FAR_SLOW_MS + 2 || dt_avg_ > 1.f / 27.f;
+        const float line = view ? FAR_SLOW_MS + 7 : FAR_SLOW_MS + 2;  // (the drawing's time past which it is slow)
+        const bool slow = render_avg_ > line || (!view && dt_avg_ > 1.f / 27.f);
         const bool quick = view ? render_avg_ < FAR_SLOW_MS + 4 : render_avg_ < FAR_SLOW_MS - 3 && dt_avg_ < 1.f / 29.f;
         // (the far land's trees in outline go before its reach does, and stay off here: no coming and going; the
-        // reach waits while they go and a second after, for the frames' average to show what that did)
+        // reach waits while they go and a second after, for the frames' average to show what that did. Unless a view's
+        // frames run far over the line, by more than the outlines could give back: they are worth 1-1.5 ms of a
+        // board's 33 ms frame, so 3 ms past it a view's reach steps back at once, as they go. Not the driving reach:
+        // a place set down in draws its first frames slowly, which the wait rides out)
+        const bool far_over = view && render_avg_ > line + 3;
         outline_off_ = outline_off_ || slow;
         outline_k_ = outline_off_ ? std::max(0.f, outline_k_ - 0.1f) : quick ? std::min(1.f, outline_k_ + 0.02f) : outline_k_;
         outline_wait_ = outline_off_ && outline_k_ > 0 ? 30 : std::max(0, outline_wait_ - 1);
@@ -1170,7 +1175,7 @@ void Ridgeback::render(uint16_t *fb)
             // (back 12 m at most at a time, then a second for the frames' average to catch up: it lags, and
             // would otherwise take far more back than the slowness asked for)
             float &reach = view ? far_ : far_drive_;
-            if (slow && outline_wait_ == 0 && reach > FAR_MIN && far_back_ > 0) {
+            if (slow && (outline_wait_ == 0 || far_over) && reach > FAR_MIN && far_back_ > 0) {
                 reach = std::max(FAR_MIN, reach - 0.6f);
                 far_back_ -= 0.6f;
                 far_cap_ = std::min(far_cap_, reach), far_wait_ = 30;

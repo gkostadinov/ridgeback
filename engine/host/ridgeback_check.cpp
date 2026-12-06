@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <chrono>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "game_ridgeback.h"
 #include "games_audio.h"
@@ -30,6 +32,10 @@
 #endif
 #if __has_include("../../components/app_rb_play/rb_settings_note.h")  // (and the settings card's note, RB_SETTINGS_NOTE)
 #include "../../components/app_rb_play/rb_settings_note.h"
+#endif
+#if __has_include("../../main/rb_log_ring.h")  // (and main.c's ring, where the game's log lines wait for app_main)
+#include "../../main/rb_log_ring.h"
+#define APP_LOG_RING 1
 #endif
 
 namespace {
@@ -4400,10 +4406,15 @@ int64_t frame_clock()
 }
 
 // The far land's trees in outline are the first of its detail to go while frames run slow (they cost about what 30 m of
-// its reach does, and went last): with the reach at its most, all of them within a second of slow frames (40 ms by the
-// clock), the reach kept whole meanwhile; off then while the truck stays where it got slow, even as frames are quick
-// again (10 ms: no coming and going), the reach still whole; back once it has moved on (a summit). Slow frames that go
-// on without them: the reach steps back then, a second after the last of them went.
+// its reach does, and went last): with the reach at its most, all of them within a second of slow frames (30 ms of
+// drawing by the clock, just over the line while driving), the reach kept whole meanwhile; off then while the truck stays
+// where it got slow, even as frames are quick again (10 ms: no coming and going), the reach still whole; back once it
+// has moved on (a summit). Slow frames that go on without them (35 ms in the view): the reach steps back then, a second
+// after the last of them went. A view's frames far over the line (45 ms on another summit, more than the outlines could
+// give back): the reach steps back at once, as they go. Where the truck is set down while the reach waits on them (gone
+// where it was, 300 m off), it doesn't wait on: frames still slow there, the reach steps back at once. And driving at
+// 112 m, set down 300 m off, the first frame there slow as its land is made (200 ms) and the next 16 over the line (28
+// ms): the driving reach rides that out whole while the outlines go, and keeps it after.
 void outlines_go_first()
 {
     auto g = games::make_ridgeback();
@@ -4428,46 +4439,79 @@ void outlines_go_first()
         const char *f = strstr(line, " items; far ");
         return f ? atof(f + strlen(" items; far ")) : -1.0;
     };
+    auto in = [&](int us, int frames) {  // (frames of us each: the most trees in outline drawn)
+        frame_us = us;
+        int most = 0;
+        for (int i = 0; i < frames; ++i) {
+            most = std::max(most, outlines());
+        }
+        return most;
+    };
+    // frames of us each until the outlines are gone (*gone: how many) and, if back, until the reach steps back
+    auto slow = [&](int us, int *gone, int *back) {
+        frame_us = us;
+        double most = far();
+        *gone = -1;
+        for (int i = 0; i < 150 && (back ? *back < 0 : *gone < 0); ++i) {
+            const int n = outlines();
+            const double now = far();
+            *gone = *gone < 0 && n == 0 ? i + 1 : *gone;
+            if (back) {
+                *back = now < most ? i + 1 : -1;
+            }
+            most = std::max(most, now);
+        }
+    };
     games::clock_us = frame_clock;
-    frame_us = 10000;
     g->debug(31, 112);
-    int quick = 0, gone = -1, again = 0, moved = 0, gone2 = -1, back = -1;
-    for (int i = 0; i < 30; ++i) {
-        quick = outlines();
-    }
-    frame_us = 40000;
-    for (int i = 0; i < 90 && gone < 0; ++i) {
-        gone = outlines() == 0 ? i + 1 : -1;
-    }
+    int gone = -1, gone2 = -1, back = -1, gone3 = -1, back3 = -1, gone4 = -1, gone5 = -1, back5 = -1;
+    const int quick = in(20000, 30);
+    slow(30000, &gone, nullptr);
     const double held = far();
-    frame_us = 10000;
-    for (int i = 0; i < 90; ++i) {
-        again = std::max(again, outlines());
-    }
+    const int again = in(10000, 90);
     const double kept = far();
     g->debug(1, 0);
     g->debug(31, 112);
-    for (int i = 0; i < 90; ++i) {
-        moved = std::max(moved, outlines());
-    }
-    double most = far();  // (on a summit: grown out into its view)
-    const double grown = most;
-    frame_us = 40000;  // (and slow frames that go on without them)
-    for (int i = 0; i < 150 && back < 0; ++i) {
-        const int n = outlines();
-        const double now = far();
-        gone2 = gone2 < 0 && n == 0 ? i + 1 : gone2;
-        back = now < most ? i + 1 : -1;
-        most = std::max(most, now);
-    }
+    const int moved = in(20000, 90);
+    const double grown = far();  // (on a summit: grown out into its view)
+    slow(35000, &gone2, &back);  // (and slow frames that go on without them)
+    g->debug(1, 1);  // (another summit: frames far over the line there)
+    const int moved2 = in(20000, 90);
+    const double grown2 = far();
+    slow(45000, &gone3, &back3);
+    g = games::make_ridgeback();  // (begun again: just slow at the start until they're gone, then set down 300 m off)
+    g->reset(1, false);
+    welcomed(*g);
+    g->debug(31, 112);
+    const int moved3 = in(20000, 30);
+    slow(30000, &gone4, nullptr);
+    g->debug(44, 0);
+    slow(30000, &gone5, &back5);
+    g = games::make_ridgeback();  // (begun again, driving at 112 m: set down 300 m off, its first frames slow)
+    g->reset(1, false);
+    welcomed(*g);
+    g->debug(31, 112);
+    const int moved4 = in(20000, 30);
+    g->debug(44, 0);
+    in(200000, 1);
+    in(28000, 16);
+    in(16000, 120);
+    const double rode = far();
     games::clock_us = nullptr;
     printf("    reach 112 m, quick frames: %d trees in outline; slow: none after %d frames, the reach %.0f m; quick again there: %d at most, "
            "the reach %.0f m; moved on: %d (the reach %.0f m); slow on: none after %d frames, the reach back after %d\n",
            quick, gone, held, again, kept, moved, grown, gone2, back);
+    printf("    far over on another summit (%d trees, the reach %.0f m): the reach back after %d frames, none left after %d; begun again, slow (%d "
+           "trees): none after %d, then set down 300 m off: the reach back after %d\n", moved2, grown2, back3, gone3, moved3, gone4, back5);
+    printf("    driving at 112 m (%d trees), set down 300 m off, its first frame 200 ms and 16 at 28 ms: the reach %.1f m after\n", moved4, rode);
     check(quick > 0 && gone > 0 && gone <= 30 && held == 112 && again == 0 && kept == 112 && moved > 0 && gone2 > 0 && back >= gone2 + 25 &&
           back <= gone2 + 40,
           "the far land's trees in outline go first while frames run slow, its reach whole meanwhile, and stay off there till the "
           "truck moves on");
+    check(moved2 > 0 && back3 > 0 && back3 <= 15 && gone3 < 0 && moved3 > 0 && gone4 > 0 && back5 > 0 && back5 <= 5,
+          "a view's frames far over the line: the far land's reach steps back at once, as its outlines go; and a place moved to doesn't "
+          "wait on the outlines gone where the truck was");
+    check(moved4 > 0 && rode == 112, "a set-down's slow first frames don't cost the driving reach: it waits while the outlines go, as ever");
 }
 
 // The settings card's note (rb_play.cpp's draw_settings: whose the settings are, and the AI key) whole in its two lines
@@ -4486,6 +4530,145 @@ void settings_note()
     check(N == 4 && whole == N, "the settings card's note is whole in its two lines with every driver's name");
 #else
     printf("    (the app's font or its settings note is not beside the engine: the note not measured)\n");
+#endif
+}
+
+// The settings card's Vibe Mode button: its words (as it is, tapped once, and dimmed in test mode) in one line of the
+// app's 16 px between its rounded ends.
+void vibe_button()
+{
+#if defined(APP_FONT) && defined(RB_VIBE_WORDS)
+    static const char *const words[] = RB_VIBE_WORDS;  // (the app's)
+    constexpr int N = int(sizeof(words) / sizeof(words[0])), INSIDE = RB_VIBE_W - RB_VIBE_H;
+    int in = 0, widest = 0;
+    for (const char *w : words) {
+        in += fits(1, INSIDE, 1, w);
+        widest = std::max(widest, text_width(1, w, w + strlen(w)));
+    }
+    printf("    the Vibe Mode button's words: %d of %d within its %d pixels between the rounded ends (the widest %d)\n", in, N, INSIDE, widest);
+    check(N == 3 && in == N, "the Vibe Mode button's words, the test mode's too, fit between its rounded ends");
+#else
+    printf("    (the app's font or the Vibe Mode button's words are not beside the engine: not measured)\n");
+#endif
+}
+
+// A driver's photo not kept, in the app's words: with each driver's name whole on the title's ribbon (with a full stop:
+// two lines of 13 px, 356 pixels wide) and on the pause card (two of 360, as it is and as it leaves); on their photo
+// card, whose title names them, in its one line of 360 under the camera.
+void photo_lines()
+{
+#if defined(APP_FONT) && defined(RB_PHOTO_NOT_KEPT) && defined(RB_PHOTO_CARD_NOT_KEPT) && defined(RB_DRIVER_NAMES)
+    static const char *const names[] = RB_DRIVER_NAMES, *const lines[] = RB_PHOTO_NOT_KEPT, *const card[] = RB_PHOTO_CARD_NOT_KEPT;
+    int whole = 0, n = 0, in = 0;
+    for (const char *name : names) {
+        for (const char *line : lines) {
+            char s[96], going[128];  // (the app's buffers)
+            const int len = snprintf(s, sizeof(s), line, name);
+            snprintf(going, sizeof(going), "%s. Going to the title screen...", s);
+            const std::string stop = std::string(s) + ".";
+            whole += len + 1 < int(sizeof(s)) && fits(0, 356, 2, stop.c_str()) && fits(0, 360, 2, s) && fits(0, 360, 2, going);
+            ++n;
+        }
+    }
+    for (const char *c : card) {
+        in += fits(0, 360, 1, c);
+    }
+    printf("    a photo not kept: whole with the driver's name on the ribbon and the pause card in %d of %d (drivers by reasons), on the "
+           "photo card in %d of 2\n",
+           whole, n, in);
+    check(n == 8 && whole == n && in == 2, "a driver's photo not kept is said whole: with their name on the ribbon and the pause card, in one line on "
+          "their photo card");
+#else
+    printf("    (the app's font or its words for a photo not kept are not beside the engine: not measured)\n");
+#endif
+}
+
+// The pause card's line for a write that didn't go through (a save, the trail board, a last expedition, a copy of the
+// old save, the settings; the storage full, or an error), in the app's words: whole in its two lines of 13 px, 360
+// pixels wide, as it is and as it leaves (with ". Going to the title screen...", in the app's buffer).
+void unsaved_lines()
+{
+#if defined(APP_FONT) && defined(RB_UNSAVED_WORDS)
+    static const char *const words[][2] = RB_UNSAVED_WORDS;
+    constexpr int N = int(sizeof(words) / sizeof(words[0]));
+    int whole = 0;
+    for (const auto &kind : words) {
+        for (const char *w : kind) {
+            char going[128];  // (the app's buffer)
+            const int len = snprintf(going, sizeof(going), "%s. Going to the title screen...", w);
+            whole += len < int(sizeof(going)) && fits(0, 360, 2, w) && fits(0, 360, 2, going);
+        }
+    }
+    printf("    a write that didn't go through: said whole on the pause card, as it is and as it leaves, in %d of %d (kinds by reasons)\n", whole,
+           2 * N);
+    check(N == 5 && whole == 2 * N, "the pause card says whole each write that didn't go through, the settings too, as it is and as it leaves");
+#else
+    printf("    (the app's font or its words for a write that didn't go through are not beside the engine: not measured)\n");
+#endif
+}
+
+// main.c's ring, where the game's and the speaker's log lines wait for app_main to print them: lines of every length,
+// put and taken out over many turns of a small ring (an odd size: each line and its two length bytes split over its end
+// in every way), come out whole, byte for byte and in order; one there's no room for isn't kept, none of it, and is
+// counted; a line longer than its buffer is cut, still ending its line.
+void log_ring()
+{
+#ifdef APP_LOG_RING
+    char buf[61];
+    rb_log_ring_t r = {buf, sizeof(buf), 0, 0, 0};
+    std::vector<std::string> waiting;  // (what the ring should hold, oldest first)
+    unsigned seed = 12345, lost = 0;
+    int put = 0, taken = 0, wrong = 0, splits = 0, len_splits = 0;
+    auto next = [&seed](int n) {
+        seed = seed * 1103515245u + 12345u;
+        return int(seed >> 16) % n;
+    };
+    size_t used = 0;  // (the bytes the lines waiting take, their lengths with them)
+    for (int i = 0; i < 20000; ++i) {
+        if (next(3) > 0) {
+            std::string line;
+            const int n = 1 + next(40);
+            for (int k = 0; k < n; ++k) {
+                line += char('a' + (put + k) % 26);
+            }
+            const size_t end = (r.at + r.used) % r.cap;
+            const bool room = used + 2 + line.size() <= r.cap;
+            if (rb_log_ring_put(&r, line.data(), line.size()) != room) {
+                ++wrong;
+            }
+            if (room) {
+                waiting.push_back(line), used += 2 + line.size(), ++put;
+                len_splits += end == r.cap - 1;
+                splits += end + 2 < r.cap && end + 2 + line.size() > r.cap;
+            } else {
+                ++lost;
+            }
+        } else {
+            char out[64];
+            const size_t n = rb_log_ring_take(&r, out, sizeof(out));
+            if (waiting.empty()) {
+                wrong += n != 0;
+                continue;
+            }
+            wrong += std::string(out, n) != waiting.front();
+            used -= 2 + waiting.front().size();
+            waiting.erase(waiting.begin());
+            ++taken;
+        }
+    }
+    wrong += r.used != used || r.lost != lost;
+    const std::string longer = "a line longer than its buffer\n";
+    char line[16], small[16];  // (as vsnprintf leaves them)
+    const size_t cut = rb_log_line_len(line, snprintf(line, sizeof(line), "%s", longer.c_str()), sizeof(line));
+    const size_t whole = rb_log_line_len(small, snprintf(small, sizeof(small), "%s", "short\n"), sizeof(small));
+    const bool cut_ok = cut == sizeof(line) - 1 && !strcmp(line, "a line longer \n") && whole == 6 && !strcmp(small, "short\n");
+    printf("    the log's ring (61 bytes): %d lines put and %d taken out whole, %u with no room counted, %d wrong; %d split over its "
+           "end, %d with their length split; a line too long %s\n",
+           put, taken, lost, wrong, splits, len_splits, cut_ok ? "cut to its buffer, ending its line" : "not cut as it should be");
+    check(wrong == 0 && taken > 1000 && lost > 100 && splits > 100 && len_splits > 10 && cut_ok,
+          "the log's waiting lines come out whole and in order, through the ring's end; one with no room is counted, a long one cut");
+#else
+    printf("    (main.c's ring for the log's lines is not beside the engine: not checked)\n");
 #endif
 }
 
@@ -5697,7 +5880,11 @@ void standing_said()
 void test_mode()
 {
     using namespace games::rb;
-    constexpr const char *NAMES[4] = {"Fox", "Hawk", "Bear", "Elk"};  // (the app's)
+#ifdef RB_DRIVER_NAMES
+    static const char *const NAMES[4] = RB_DRIVER_NAMES;  // (the app's)
+#else
+    static const char *const NAMES[4] = {"A", "B", "C", "D"};  // (the app's names are not beside the engine)
+#endif
     // every debug op the game has in 1-10, 20-27, 30-32, 40-44, 60-68 and 92-94 (there is no 62), mixed
     constexpr int OPS[][2] = {{3, 80}, {5, 6}, {63, 1}, {41, 30}, {20, 19}, {21, 10}, {26, 5000}, {23, 2}, {92, 30}, {93, 40}, {94, 15}, {31, 150},
         {24, 30}, {25, 0}, {42, 3}, {43, 10}, {64, 2}, {65, 0}, {66, 129}, {61, 0}, {1, 0}, {67, 5}, {68, 5}, {10, 500 * 16 + 1}, {27, 12}, {40, 20},
@@ -5867,6 +6054,10 @@ int main()
     land_card_back();
     outlines_go_first();
     settings_note();
+    vibe_button();
+    photo_lines();
+    unsaved_lines();
+    log_ring();
     falls_trail_ends();
     wreck_hauled_card();
     animals_as_drawn();

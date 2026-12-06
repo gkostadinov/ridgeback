@@ -45,6 +45,19 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   condition in percent (0: wrecked), and `debug 94 N` drops the truck from N
   tenths of a metre where it stands: a landing to feel, the motor as hard as
   the fall (`Hud::thud`).
+- **Debug ops:** the dev RPC's (`debug N A`) are taken as each frame begins, in
+  any mode, one at a time: one sent while another waits is refused with an
+  error, and each taken is answered by its log line (`debug N ...`). The app's
+  own (50, 51, 90, 91) act in any mode; the game's (`Game::debug`, 92 to 94
+  and the rest) only while driving, else `debug N A: not taken: drive first`.
+  After `debug 51`, wait for `test mode N off` before the next `debug 50`: one
+  sent while a test ends is answered `not taken` (the reload turns test mode
+  off, so the ops after it would be the driver's).
+- **The log:** the game's lines (and the speaker's) wait in main.c and go out
+  from app_main's task, so none holds a frame on the console (UART0 at
+  115,200 baud: the line every ten seconds, about 450 bytes, takes 40 ms to
+  send). They read as ever (`rb_play: game: N fps, chip N C, ...`,
+  `rb_audio: mix: worst ...`), with the time they were said.
 - **The battery:** its charge (the gauge's) on the title and the pause card.
   At 15% they say it is low; at 5% while playing, the game is saved and
   paused (once, until it charges).
@@ -91,12 +104,19 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   photos in `games/rb_photo1..4`). A save another build wrote is copied aside
   (`want_copy`) before this build first writes over it. A copy aside and a
   driver's first photo are written only with room to spare in the shared NVS
-  (the trail board's and a save's at their caps), so the saves keep theirs; a
-  save, last expedition, copy or photo that doesn't go through is tried again
-  with the next save, and the pause card says so (a photo on the title too).
+  (after either, the trail board's and a save's rewrites at their caps), so
+  the saves keep theirs. A save, last expedition, copy or the settings that
+  don't go through are tried again with the next save, and the pause card
+  says so (the log, for the settings, once until they are written). A photo
+  too, said for its driver only (the title's ribbon while they are chosen,
+  their photo card, the pause card while they drive). The log says a copy or
+  a photo refused for room, or a photo that doesn't go through, the first
+  time, then again only once more room is free than it said.
   The saves go ahead while a copy waits: until it is kept, it is only in RAM.
-- **Test mode:** `debug 50` (the dev RPC, while driving) keeps the game as it
-  is, then nothing at all is written: main.c's `want_` callbacks drop what is
+- **Test mode:** `debug 50` (in any mode) keeps the driver's game as it
+  stands (their expedition while it is up: driving, counting in or paused; on
+  the title, whose land isn't theirs, their save as it was last kept), then
+  nothing at all is written: main.c's `want_` callbacks drop what is
   asked for (never queued, nor tried again later; each kind said once in the
   log), what was asked for before still goes through, the controllers' bonds
   are held (`rb_pad_keep_bonds`) and Vibe Mode doesn't leave (it writes the
@@ -107,8 +127,10 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   (`want_reload`, after the writes asked for before the test; one of those
   that didn't go through is given as it waits, and still tried again with the
   next save) and the game takes them in place of all the tests changed, made
-  anew, the expedition going on from the driver's save as Play has it (a land
-  made: seconds); then writes go on. A restart ends it too. ESP-Iris's own
+  anew: an expedition up (or Play pressed) goes on from the driver's save as
+  Play has it (a land made: seconds; on the pause card, it comes back on the
+  pause card, and Resume goes on as ever), the title (or leaving for it) is the
+  title; then writes go on. A restart ends it too. ESP-Iris's own
   writes (the install accepted at start, its crash-loop count, the
   installer's calls) aren't the game's and go on.
 - **Dependencies:** app_rb_engine, app_rb_display, app_rb_hud, app_rb_input,

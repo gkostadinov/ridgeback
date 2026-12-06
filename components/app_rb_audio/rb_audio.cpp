@@ -185,7 +185,7 @@ void worker(void *)
             }
             const int64_t t1 = esp_timer_get_time();
             worst = std::max(worst, t1 - t0);
-            if (t1 >= log_at) {
+            if (t1 >= log_at) {  // (app_main prints it, never this task: main.c)
                 ESP_LOGI(TAG, "mix: worst %d us a block of %d", int(worst), BLOCK);
                 worst = 0, log_at = t1 + 60000000;
             }

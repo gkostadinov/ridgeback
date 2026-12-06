@@ -344,15 +344,16 @@ void motor_tick(void *)
     }
 }
 
-// A developer's command for the game (Game::debug): two bytes, op and arg.
+// A developer's command for the game (Game::debug): two bytes, op and arg. Taken only into an empty place: one sent
+// while another still waits is refused (ESP_ERR_INVALID_STATE), never put over it, so the sender sees it wasn't taken.
 esp_err_t dev_rpc(const esp_iris_rpc_request_t *request, uint8_t *, size_t, size_t *size, void *)
 {
     *size = 0;
     if (request->payload_size != 2) {
         return ESP_ERR_INVALID_ARG;
     }
-    I.dev.store(int(request->payload[0]) << 8 | int(request->payload[1]));
-    return ESP_OK;
+    int none = -1;
+    return I.dev.compare_exchange_strong(none, int(request->payload[0]) << 8 | int(request->payload[1])) ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 
 esp_err_t script_rpc(const esp_iris_rpc_request_t *request, uint8_t *, size_t, size_t *size, void *)
