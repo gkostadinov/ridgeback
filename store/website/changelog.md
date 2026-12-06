@@ -1,5 +1,87 @@
 # Changelog
 
+## 0.4.0
+
+- Updating: lands change once with this version, so each driver's truck
+  starts from its camp, and a trail laid out anew loses its old best times
+  and ghosts (the first land's twelve regular trails, most of a later
+  land's).
+- A land's % done counts the land alone now, no longer your achievements
+  and trucks, and the elk, the lynx and the tortoise are new animals that
+  count toward it and toward the land's gold stamp: after the update a
+  land's % can read lower than it did.
+- The first time each driver plays after the update, a copy of their save as
+  the older version left it is kept aside on the board, in case the update
+  has to be undone. With the board's storage nearly full, the copy waits for
+  room (until then it lasts only while the board stays on) and the save goes
+  ahead.
+- When the board's storage runs short, the saves keep their room first: a
+  photo or the trail board may not be kept, and the pause card says so (the
+  title too, for a photo).
+- Going back to 0.3.0 keeps every expedition, but 0.3.0 lays the lands out
+  its own way and drops what only 0.4.0 keeps. Back on 0.4.0, the pennants,
+  postcards, passport, a gale's fallen tree and the album's photos of other
+  lands and of the new animals are gone; Self-reliant (after a tow) and the
+  trail of the day start afresh; a crossed land is stamped again; a land of
+  your own or from scratch has its places and trails moved.
+- On 0.3.0 the trail board shows none of the runs 0.4.0 kept; once 0.3.0
+  writes it, only trails with a ghost keep their best times (12 at most), and
+  a big board is lost.
+- A new driver picks their level at their first Play and starts at the
+  camp's card, told to take a job. With nothing to follow, the compass
+  suggests the way (the trail of the day, or fuel when low), and the pause
+  card says what is next.
+- Easy keeps its promises: no knocks to the load, no kits to buy, the free
+  wait always on offer near a trail, the tyres down with the low range when
+  stuck, and a compass that leads along the trails.
+- Let go on a slope and the truck holds, out of fuel or wrecked too; the
+  winch reels it in with the pedal left alone. Kitted trucks slide wide
+  instead of rolling, and the tilt warning comes before the wheels lift.
+  "Back to the last flag" sets the truck down where it stands still.
+- Each new truck comes with a part of its own, the Trucks card compares
+  them, and the Jackal floats on sand. A tow names what it took and gives
+  change; Self-reliant is 30 km since the last tow.
+- Reputation past 750 pays: radio calls by name, more fragile loads, a
+  richer trail of the day, and pennants for the aerial. Finished trails pay
+  for beating another driver's time, a first clean finish and a daily best.
+- The family shares its lands: "A new land, same trucks" is the same for
+  every driver, with its trail board and ghosts, and "A land of your own" is
+  a new row. Ending an expedition takes a second tap, and the drivers card
+  can bring it back.
+- New lands no longer crash as they are made, every trail is checked for
+  tilt, and later lands have a weather and a mix of places of their own.
+  The trail of the day is the family's and stays put; the trail board keeps
+  96 trails' best times and 16 ghosts.
+- Expedition complete: at the top of Frost Pass the land is stamped in a
+  passport, in gold once everything in it is found.
+- Elk at dawn, a lynx by night, a tortoise after rain, and an album kept
+  from land to land. Postcards: a place found, again at its moment. After an
+  autumn gale, a tree across a woodland trail to winch off.
+- A storm's front darkens the sky upwind before it breaks; a falls faces its
+  river, with a pool, white water and its roar; many places look as their
+  names say; one sun crosses the whole land, east to west.
+- Trees and places fade in at the land's edge, forests go on past it as
+  outlines, camps show from afar by their smoke and glow, the river looks
+  like water, dust billows in soft puffs, and the top of the sky is no
+  longer dimmed.
+- The map shows woods, rock and bogs and opens at once; the status line
+  reads at night; the grip dots tell by their shape too; a Speed switch
+  shows the truck's km/h.
+- Sound: the engine misses, stalls and starts; landings and knocks reach the
+  small speaker; each land has its own sound bed and animal calls; sand,
+  rain, the winch, a falling star and a radio call have their own sounds; a
+  trail run has a pulse, and chimes ahead of the pale truck or behind it.
+- Each driver keeps their own controls (Tilt, Flip, Pedals, which thumb
+  steers), and a second settings page has Music, Vibration, Brightness, the
+  battery and Vibe Mode. The battery warns at 15% and at 5% saves and
+  pauses; with tilt steering, a board set down mid-drive pauses; the AI key
+  pauses; the Joystick module steers and drives.
+- Cards and the map no longer redraw the world behind them, so the board
+  stays cooler. A save from a newer Ridgeback is never played or written
+  over.
+- And many smaller changes: the whole history is in
+  [CHANGELOG.md](https://github.com/gkostadinov/ridgeback/blob/main/CHANGELOG.md).
+
 ## 0.3.0
 
 - Settings: each switch's line fits beside it (two ran under their switches).
@@ -48,55 +130,3 @@
 - A weather report at camps, under Rest: a storm blowing now and how long it
   has left, when the next is due ("a blizzard this afternoon, in 3 h"), or
   fair. Resting through a storm that was due lets it blow through.
-
-## 0.2.0
-
-- Tows priced by how far out you are from the nearest camp and how bad the
-  spot is (a bog, a slope, deep water, on its roof, night, a storm); repairs
-  by what the truck is worth. Short of Marks: pay what you have and owe the
-  rest, hand over a part, or wait for someone passing (a search party far out).
-- Round tyres that stay inside their arches, fitted to each truck; wheels
-  spinning in mud, sand or snow dig in and show it.
-- Two new truck bodies, a low desert runner with a cage (the Jackal) and an
-  old flatbed crawler (the Ox), and each truck keeps its own paint.
-- Twenty-five achievements, a records card in the logbook, and how much of the
-  land is done on the title.
-- The title: the driver, Play or Continue, and Settings (the switches and the
-  volume on a card of their own); up to four drivers, each with their own
-  expedition; and music of its own. Its ribbon is a message board once you
-  have an expedition: the achievement nearest, the next truck or pass, where
-  you left off, and a tip.
-- With the Interaction module: the panel follows the room's light (dimmer in
-  the dark), and the title or the pause card left alone for three minutes goes
-  to sleep, dark and quiet, until a touch or someone moving near the board
-  wakes it (Room sensors, in Settings).
-- With the camera module: a photo for each driver's badge (the camera button
-  on the drivers card), and a third page in the paint shop that paints the
-  truck any colour you hold up to the camera, each truck its own.
-- Going to the title from the pause card, and Continue on the title, take a
-  moment instead of six seconds: the land is no longer made again when it is
-  the one already there (the title shows the land last driven). When one has
-  to be made (another driver's, a new land), the button says so at once
-  ("Going to the title screen..." or "Loading Fox's expedition..."), and a tap
-  made meanwhile no longer lands on the screen that comes up.
-- A land is made in about two seconds instead of six (switching to a driver
-  on another land, a new land, the first title after switching on): the
-  rivers' curves no longer go through the board's slow sine. Every land is the
-  same as before.
-- The game looks after the board's heat: when the chip runs warm on a long
-  drive it eases off to 20 frames a second (15 if it is hot) until it has
-  cooled, and the pause card says so.
-- The store page's links (the source code, reporting a problem) go to the
-  right place.
-- And many smaller changes: the whole history is in
-  [CHANGELOG.md](https://github.com/gkostadinov/ridgeback/blob/main/CHANGELOG.md).
-
-## 0.1.0
-
-- Ridgeback as an app of its own for the board: the game draws in fast memory
-  and sends its frames straight to the screen, up to 30 frames a second, with
-  its HUD and menus at the screen's full resolution.
-- Sound: the engine hums with the revs (a winch's whine, tyres spinning), wind,
-  rain, birds and crickets around you, and the game's effects over them.
-- The Interaction module's buttons are pedals; the motor buzzes on knocks.
-- Shares the saved expedition and settings with Ridgeback in Glimdock.

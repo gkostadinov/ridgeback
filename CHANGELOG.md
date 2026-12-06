@@ -4,6 +4,178 @@ What changed in each version. The store page keeps its own copy of the recent
 ones, store/website/changelog.md (the store takes 10,000 characters at most):
 a change goes in both.
 
+## 0.4.0
+
+- Updating: lands change once with this version, so each driver's truck
+  starts from its camp, the pin cleared. A trail laid out anew loses its old
+  best times and ghosts: the first land's twelve regular trails (its four
+  ridge crawls keep theirs) and most of a later land's. Trails found and run
+  stay so, though on a later land a run may now and then count on another
+  trail.
+- A land's % done counts the land alone now (its places, trails, passes,
+  summits, crates and animals), no longer the achievements and trucks a
+  driver carries from land to land (a veteran's new land began at 20%), and
+  the elk, the lynx and the tortoise are new animals that count toward it
+  and toward the land's gold stamp: after the update a land's % can read
+  lower than it did.
+- The first time each driver plays after the update, a copy of their save as
+  the older version left it is kept aside on the board, in case the update
+  has to be undone. With the board's storage nearly full, the copy waits for
+  room and the save goes ahead; until the copy is written, it lasts only
+  while the board stays on.
+- When the board's storage runs short, the saves keep their room first: a
+  photo or the trail board may not be kept, and the pause card says so (the
+  title too, for a photo).
+- Going back to 0.3.0 keeps every driver's expedition (the truck at its camp
+  each way), but 0.3.0 lays the lands out its own way and drops what only
+  0.4.0 keeps. Back on 0.4.0, the pennants, the postcards, the passport and
+  a gale's fallen tree are gone, and the album holds only this land's photos
+  of the seven older animals.
+- Back from 0.3.0, too: a driver ever towed counts Self-reliant's 30 km
+  afresh, the trail of the day is picked afresh, beating another driver's
+  time may pay once more, a land already crossed is stamped again, a land of
+  your own or from scratch comes back with its places and trails moved, and
+  on a later land a run may count on another trail.
+- On 0.3.0 the trail board shows none of the runs 0.4.0 kept. Once 0.3.0 has
+  written it, it keeps the best times only of trails with a ghost (12 at
+  most); a big one (long runs on many trails) reads there as empty, and the
+  first run finished writes over it.
+- A new driver's first Play asks their level (Easy, Normal or Hard, with a
+  line on each), and the title shows it by their name. Their run opens on
+  the camp's card: "Start here: take a job. It pays, and the compass leads
+  there". A second new driver in one switch-on gets the tips too.
+- Idle at a camp, the status line says how to open the job board; the map's
+  first hint teaches the pin; the pause card says what is next ("Next:
+  Summiteer, 3 of 5 summits").
+- With nothing to follow, a dimmer compass arrow suggests the way: to the
+  trail of the day's sign or, low on fuel, to the nearest camp, which the
+  fuel warning names ("Fuel low: the nearest fuel is at Larch Camp, 640 m").
+- Easy keeps its promises: the load takes no knocks, the free wait for
+  someone passing is always on offer near a trail, no repair kit is sold
+  (nothing breaks), a tow made as a save loads is half price too, and when
+  stuck the tyres go down with the low range. Its compass leads along the
+  trails, never across a cliff or a river.
+- Let go on a slope and the truck holds: a failed climb stops within a few
+  metres instead of rolling back, and out of fuel or wrecked it holds with
+  the pedal down too ("Out of fuel" is said again). The winch reels the
+  truck to a tree or a stake with the pedal left alone (its own brakes held
+  it back), and down a slope at a walking pace.
+- Kitted trucks slide wide in a hard turn or a swerve instead of rolling
+  over, and hold steeper side slopes; better tyres climb at least as well as
+  lesser ones again. The tilt warning comes as the weight leaves one side's
+  wheels, before they lift, and no longer on every bump.
+- "Back to the last flag" sets the truck down beside the flag on a level,
+  dry spot where it stands still, in a storm's gusts too. Rolled with no
+  jack left, the prompt says so and a tap opens the tow card; a save left on
+  its roof with a jack aboard is righted as it loads, not towed.
+- Trucks: each new one comes with a part of its own at the second tier (the
+  Burro its tyres, the Bison its armour, the Jackal its suspension, the Ox
+  its lockers), the Trucks card says how each compares with the one you
+  drive, and the Jackal floats on soft sand.
+- Tows: one made as a save loads says what it took, counts as a tow and goes
+  by the driver's level. A part handed over is named with what it went back
+  to, and gives change when worth more than the tow. Self-reliant is 30 km
+  since the last tow (one tow put it out of reach for good).
+- Late in an expedition every job slot has work. Wrecked and broke, the free
+  help patches the truck to 10%, enough to limp home. A camp keeps the cans
+  and the fuel within a smaller tank (its card read "Fuel -14"), and a
+  storm's bonus pays the slate first.
+- Reputation past 750 pays: radio calls come oftener, from farther, asking
+  for you by name and paying up to half again; fragile loads come oftener
+  and pay up to 70% over a plain one; the trail of the day pays up to half
+  again. The paint shop sells pennants for the aerial (red, yellow, green or
+  blue, 120 Marks each), and the pennant now shows from behind.
+- Finished trails pay more: beating another driver's time pays once a trail,
+  the clean bonus comes with the first clean finish (whenever it is), and a
+  best time of your own pays a little once a day. A trail's start says what
+  a clean run still pays, and the title tells a driver who beat their time.
+- The family shares its lands: "A new land, same trucks" goes to the
+  family's next land, the same for every driver, with its trail board and
+  ghosts; "A land of your own" is a new row, and switching drivers on one
+  land is quick. Ending an expedition takes a second tap, and the drivers
+  card can bring the last one back.
+- New lands no longer crash as they are made (about one in 200 did, some at
+  every switch-on after), and a trail is checked for tilt on every leg (on
+  later lands nearly half had ground no truck could hold). From the fourth
+  new land on, each land has a weather of its own (settled, showery, stormy
+  or wild); new lands mix each region's places, and every summit name turns
+  up.
+- The trail of the day is the family's, picked from every trail of the
+  regions open; one not yet found is a goal to find (the map marks it, the
+  compass leads there). It no longer moves when you find another trail, and
+  it holds through a switch-off.
+- The trail board keeps the best times of 96 trails and the leaders' ghosts
+  on 16 (it had 12 places, fewer than the first land's trails), and a ghost
+  runs on past four minutes.
+- Expedition complete: at the top of Frost Pass, its pass open, a card sums
+  up the land (days, km, tows, your best times) and stamps it in a passport
+  in the logbook, gold once everything in the land is found; then on to the
+  next land, or stay.
+- New animals: elk at dawn in the pines, a lynx by night on Frost Pass and a
+  tortoise on Red Mesa after rain (the mesas get showers now), each with its
+  call. The album is kept from land to land, and marks what this land still
+  needs photographed.
+- Postcards: stop by a place you found at its moment (dusk at an arch, dawn
+  at a cairn, night at a lookout, rain at the falls) and tap for its
+  postcard, once a land, for Marks and reputation.
+- After an autumn gale a tree lies across a woodland trail until you winch
+  it off, for the rangers' pay. In its last two minutes a storm's front
+  darkens the sky upwind, with far flashes and a soft rumble.
+- A falls faces its river: a rock lip, a pool, a stream to the river, white
+  water, spray and its roar. Many places look as their names say: a snowcat,
+  a bus, a windpump, masts, a mill, adobe houses, grey stone arches.
+- One sun crosses the whole land, up in the east at six and down in the west
+  at six (each region had its own, which swung round at the passes).
+- Trees, rocks and places fade in at the land's edge instead of popping in,
+  and trees change shape gradually. Forests go on past the edge as outlines
+  while frames have time; camps show from afar by their smoke by day and
+  their glow at night; hot springs steam; a region's landmark shows whole
+  from 330 m.
+- By day the river looks like water, not pale ice, with foam along its
+  banks. Dust and snow powder billow as soft puffs and take the moon's and
+  the lamps' colour at night; a wet truck no longer glares white into a low
+  sun; the top of the sky is no longer dimmed (noon in the desert is
+  bright).
+- The map shows woods, rock and bogs, and opens at once after the first
+  time. The status line reads at night (cream on dark leather), words are
+  no longer cut off, and counts of one read right ("1 tow").
+- The grip dots tell by their shape too (filled, hollow, blinking, a speck
+  in the air) and stay in sight on steep climbs, and a Speed switch shows
+  the truck's km/h over the minimap.
+- The engine misses near empty, coughs and stalls when it runs dry, dies
+  with a clank when wrecked, and a starter turns it over before it catches.
+- Landings, knocks, mud and the music's bass ring through their harmonics
+  so the board's small speaker plays them. Effects take turns by weight,
+  and far thunder rumbles where near thunder cracks.
+- Each land sounds its own (desert insects and a hawk, snow sifting in the
+  gusts, a creaking tree), and animals call about you and bolt. Sand
+  shushes, rain falls in drops, the winch's ratchet clacks over its whine, a
+  falling star whistles down and a radio call opens with a squelch.
+- A trail run has a soft pulse that quickens with the truck; flags chime
+  rising ahead of the pale truck and falling behind it; the music swells at
+  a new region. The motor buzzes as hard as you land, a knock hardest.
+- With tilt steering, a board set down mid-drive pauses the game instead of
+  driving off; Resume then waits until it is lifted (or, tapped again, plays
+  on as it lies).
+- Settings: the first page is the driver's own (Tilt, Flip, Pedals and
+  which thumb steers with two), and More settings has Sound, Music (the
+  tunes alone), Vibration (off, light or full), Brightness (auto or 25 to
+  100%), Speed, Room sensors, a Vibe Mode button, the version and the
+  battery.
+- The battery shows on the title and the pause card: at 15% they say it is
+  low, and at 5%, driving and not charging, the game saves and pauses. The
+  AI key pauses and resumes.
+- The Joystick module (in either slot; beside the Interaction module, the
+  right one) steers and drives once a card has had you circle its stick;
+  its keys 1 to 4 press the buttons and B is the tap.
+- A card or the map left up no longer redraws the world behind it, so the
+  board does far less work and stays cooler, and the night sky draws for
+  less. Title cards ignore a quick second tap.
+- Saves: one from a newer Ridgeback, or one this one can't read, is never
+  played or written over (the title says so, and Start a new one keeps it
+  aside first); a save that doesn't go through is said on the pause card;
+  a damaged save's broken numbers are set right as it loads.
+
 ## 0.3.0
 
 - Settings: each switch's line fits beside it (two ran under their switches).
@@ -101,8 +273,9 @@ a change goes in both.
 - The headlamps light the land and what stands on it, tile by tile (further
   with the light bar), instead of a painted pool.
 - Sound goes on under menus, the map and the pause card (the engine idles).
-- New engines, from firing pulses and their exhaust: a four (the Ridgeback's
-  and the Burro's), a V8, a turbo four and a diesel six.
+- New engines, from firing pulses and their exhaust: a four for the Ridgeback
+  and the Burro (a V6 once the garage fits the 4.0), a V8 for the Bison, a
+  turbo four for the Jackal and a diesel six for the Ox.
 - The map zooms (tilt, pedals or stick forward and back) and pans (drag).
 - Damage: wheels slammed into rocks and holes at speed, and the body against
   the ground, cost the truck; a battered truck loses power.
