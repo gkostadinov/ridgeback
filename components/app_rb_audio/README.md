@@ -17,10 +17,12 @@ mixer (`games_audio.h`, `games::Mixer`). The mixer does the following:
 - **Engine:** a firing pulse at 70-220 Hz with grit when the tyres spin, and a
   winch motor's whine.
 - **Under the tyres:** a crunch for each surface (stones, dirt, mud with its
-  sucks, sand, snow, ice, grass) and a slosh in water.
+  sucks, snow, ice, grass; sand a soft shush that swells as the wheels spin)
+  and a slosh in water. The tyres' air let out is a high hiss.
 - **Winch:** the ratchet clicks while it reels, and the cable creaks as it
   strains.
-- **Sound bed:** wind with gusts, rain, birds and crickets.
+- **Sound bed:** wind with gusts, rain falling in separate drops (a light
+  hiss under them only in a downpour), birds and crickets.
 - **Music:** sparse plucked phrases on each region's pentatonic scale. Camps
   get a low root and a motif when you arrive; nights are slower and lower.
 

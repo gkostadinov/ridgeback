@@ -4,8 +4,8 @@
 // takes a job, keeps the job and the Marks through save() and load() (its progress readable at the save's end), and pays
 // for paint; a save in a new land goes on from the title (resume) as reset() and load() have it, its land made once,
 // and the title keeps the land. Its sound, rendered as the board's audio task would: what a small speaker gives back of
-// the low sounds, the effects by weight, thunder near and far, a falling star's and a radio call's own sounds. 30 steps
-// a second with fixed seeds; exits non-zero when a check fails.
+// the low sounds, the effects by weight, thunder near and far, a falling star's and a radio call's own sounds, sand,
+// rain and the tyres' air each its own. 30 steps a second with fixed seeds; exits non-zero when a check fails.
 //   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
 #include <math.h>
 #include <stdio.h>
@@ -363,6 +363,60 @@ void star_and_radio()
     check(stars > 0 && calls > 0 && whistle > 2 * away && second > 1.2 * first, "a falling star whistles down, a radio call beeps: each its own sound");
 }
 
+// Sand, rain and the tyres' air were one hiss: sand is a shush (most of it 0.5-2.4 kHz) swelling as the wheels spin,
+// light rain separate drops (quiet between them; a hiss only in a downpour), the air let out still a high hiss.
+void hisses()
+{
+    static games::Mixer m;
+    static int16_t buf[96000];
+    auto render = [&](const games::AudioState & st) {
+        m = games::Mixer{};
+        m.init(18000);
+        for (int at = 0; at < 96000; at += 256) {
+            m.set(st);
+            m.mix(buf + at, 256);
+        }
+    };
+    auto rms = [&](int from, int n) {
+        double e = 0;
+        for (int i = from; i < from + n; ++i) {
+            e += double(buf[i]) * buf[i];
+        }
+        return sqrt(e / n);
+    };
+    auto quiet = [&]() {  // the share of 5 ms spans under a tenth of the loudest one (after the first half second)
+        double loud = 0, level[300];
+        for (int w = 0; w < 300; ++w) {
+            level[w] = rms(24000 + w * 240, 240), loud = std::max(loud, level[w]);
+        }
+        return double(std::count_if(level, level + 300, [&](double l) {
+            return l < loud / 10;
+        })) / 300;
+    };
+    games::AudioState sand;
+    sand.crunch = 0.8f, sand.ground = 4;
+    render(sand);
+    const double shush = above(buf + 24000, 72000, 500) - above(buf + 24000, 72000, 2400), rolling = rms(24000, 72000);
+    sand.slip = 1;
+    render(sand);
+    const double spinning = rms(24000, 72000);
+    games::AudioState rain;
+    rain.bed = true, rain.rain = 0.3f;
+    render(rain);
+    const double light = quiet();
+    rain.rain = 1;
+    render(rain);
+    const double pour = quiet();
+    games::AudioState air;
+    air.hiss = 0.55f;
+    render(air);
+    const double high = above(buf + 24000, 72000, 5000);
+    printf("    sand: %.0f%% at 0.5-2.4 kHz, %.1fx as loud spinning; rain quiet between drops %.0f%% of the time, in a downpour %.0f%%; "
+           "the air %.0f%% over 5 kHz\n", shush * 100, spinning / rolling, light * 100, pour * 100, high * 100);
+    check(shush > 0.5 && spinning > 1.8 * rolling && light > 0.4 && pour < 0.1 && high > 0.7,
+          "sand shushes (more as the wheels spin), rain falls in drops, the tyres' air hisses: each its own");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -375,6 +429,7 @@ int main()
     ranked();
     thunder();
     star_and_radio();
+    hisses();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
