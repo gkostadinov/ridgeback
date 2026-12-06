@@ -642,8 +642,15 @@ void Ridgeback::draw_compass(uint16_t *fb) const
         tri[i] = {CX + x, CY + y};
         back[i] = {CX + x * 1.35f, CY + y * 1.35f};
     }
+    const uint16_t col = sure ? rgb(255, 170, 70) : rgb(160, 120, 75);  // (a suggestion: dimmer)
+    // (see-through, without its dark edge, over what the player is asked to centre there: an animal its viewfinder
+    // picks out, one a tap would photograph, a place a tap would take the postcard of)
+    if ((spot_ >= 0 && spot_t_ > 0 && animals_[spot_].on) || photo_subject() || (!demo_ && fabsf(truck_.speed()) <= 4 && card_in_view(70) >= 0)) {
+        tint_poly(fb, tri, 3, col, 16);
+        return;
+    }
     fill_poly(fb, back, 3, rgb(30, 20, 10));
-    fill_poly(fb, tri, 3, sure ? rgb(255, 170, 70) : rgb(160, 120, 75));  // (a suggestion: dimmer)
+    fill_poly(fb, tri, 3, col);
 }
 
 // The map's woods, a region's (none on the desert's sand): its trees' canopy, darker

@@ -1888,10 +1888,11 @@ void Ridgeback::log_species(const Animal &a, bool photo)
     events_ |= EV_PICKUP | EV_DISCOVER | EV_SAVE;
 }
 
-// The action's photo: an animal in the middle of the view, within 40 m (a new kind goes in the logbook).
-bool Ridgeback::photo()
+// What the action's photo would take: an animal in the middle of the view, within 40 m, its kind not yet photographed
+// in this land (the tap is otherwise the usual tap).
+const Animal *Ridgeback::photo_subject() const
 {
-    const Animal *best = nullptr;  // (only a kind not yet in the album: the tap is otherwise the usual tap)
+    const Animal *best = nullptr;
     float bd = 40;
     for (const Animal &a : animals_) {
         const float d = flat_dist(a.p, truck_.p);
@@ -1899,6 +1900,13 @@ bool Ridgeback::photo()
             bd = d, best = &a;
         }
     }
+    return best;
+}
+
+// The action's photo (a new kind goes in the logbook).
+bool Ridgeback::photo()
+{
+    const Animal *best = photo_subject();
     if (!best) {
         return false;
     }

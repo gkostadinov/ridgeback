@@ -952,6 +952,7 @@ private:
 
     bool in_sight(const Animal &a, float ahead) const;
     void log_species(const Animal &a, bool photo);
+    const Animal *photo_subject() const;
     bool photo();
 
     void wildlife(float dt);

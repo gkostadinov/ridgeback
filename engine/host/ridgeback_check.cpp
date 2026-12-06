@@ -5407,6 +5407,49 @@ void animals_as_drawn()
           "an animal in sight only as it is drawn: none past the depth animals are drawn to, nor behind the truck's own body");
 }
 
+// The compass needle sits where the player centres things: drawn see-through over a deer 20 m ahead that a tap would
+// photograph, solid again once it is photographed; and so before a place found, at its moment for a postcard (at noon,
+// not its moment: solid).
+void needle_over_subject()
+{
+    using namespace games::rb;
+    Scene s;
+    s.load();
+    s.g->debug(64, PINE);
+    s.g->debug(3, 45);
+    s.g->debug(66, DEER + 16 * 20);
+    for (int t = 0; t < 30; ++t) {
+        s.step();
+    }
+    int bright[4], dim[4];
+    compass_pixels(*s.g, &bright[0], &dim[0]);
+    Input tap;
+    tap.action = true;
+    s.step(tap);
+    for (int t = 0; t < 30; ++t) {
+        s.step();
+    }
+    compass_pixels(*s.g, &bright[1], &dim[1]);
+    Scene p;
+    p.load();
+    int at = 0;
+    while (at < 48 && !p.g->debug(67, at)) {
+        ++at;
+    }
+    for (int k = 0; k < 2; ++k) {
+        p.g->debug(67, at + 64 * k);
+        for (int t = 0; t < 30; ++t) {
+            p.step();
+        }
+        compass_pixels(*p.g, &bright[2 + k], &dim[2 + k]);
+    }
+    printf("    the compass's solid pixels (bright, dim): a deer 20 m ahead to photograph %d, %d; once photographed %d, %d; a place at its moment %d, %d; "
+           "at noon %d, %d\n",
+           bright[0], dim[0], bright[1], dim[1], bright[2], dim[2], bright[3], dim[3]);
+    check(!bright[0] && !dim[0] && bright[1] + dim[1] > 10 && !bright[2] && !dim[2] && bright[3] + dim[3] > 10,
+          "the compass needle see-through over an animal a tap would photograph or a place it would take the postcard of; solid otherwise");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -5495,6 +5538,7 @@ int main()
     falls_trail_ends();
     wreck_hauled_card();
     animals_as_drawn();
+    needle_over_subject();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
