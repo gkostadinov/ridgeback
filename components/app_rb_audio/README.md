@@ -36,7 +36,9 @@ mixer (`games_audio.h`, `games::Mixer`). The mixer does the following:
   under the key's root and heard through its harmonics: 66 a minute stopped,
   up to 144 at the truck's top speed. A flag passed ahead of the ghost raced
   chimes rising (`RB_SOUND_AHEAD`), one behind it falling
-  (`RB_SOUND_BEHIND`), in the music's key.
+  (`RB_SOUND_BEHIND`), in the music's key. `rb_audio_music(false)` turns
+  the music off, the title's and the run's pulse with it; everything else
+  plays on.
 
 A worker task (`rb_audio`, priority 5, core 0) owns the mixer. The game's calls
 pack their levels into atomics and return at once. The worker:
@@ -58,6 +60,8 @@ costs a few percent of a core.
   - Call `rb_audio_engine()`, `rb_audio_ambient()` and `rb_audio_world()`
     about every frame while their sounds should play. Each layer fades out
     about 0.3 s after its last call.
+  - `rb_audio_music()` is a switch: the music is on until it is called. It
+    can be called at any time, before `rb_audio_start()` too.
 - **The speaker's sweep:** `rb_audio_sweep()` (the app's `debug 91`) plays a
   sine from 60 Hz to 2 kHz over 16 s, rising evenly by octaves (each logged as
   it starts), with the mixer held meanwhile: to hear where the speaker's low

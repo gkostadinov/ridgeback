@@ -47,6 +47,9 @@ void rb_audio_ambient(float wind, float rain, float birds, float crickets);
 void rb_audio_world(float crunch, int ground, float wade, float reel, float strain, int music, int key, float pulse);
 // The tyres' air (0..1 each, held ~0.3 s like the others): let out (a hiss), pumped in (the compressor).
 void rb_audio_tyres(float hiss, float pump);
+// The music on or off (on until told): off, the moods' tunes (the title's too) and a run's pulse go quiet, notes
+// ringing dying away; the effects, the engine, the land and the tyres play on. Any time, before rb_audio_start() too.
+void rb_audio_music(bool on);
 // A test of the speaker's low end: a sine sweep from 60 Hz to 2 kHz over 16 s (by octaves, each logged as it starts),
 // at the volume's level, everything else held meanwhile. Again while it plays: stopped.
 void rb_audio_sweep(void);

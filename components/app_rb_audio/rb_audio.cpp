@@ -39,6 +39,7 @@ struct {
     std::atomic<uint16_t> engine_kind{0};  // (its voice and tier, the low byte; its missed firings, the high one)
     std::atomic<int64_t> engine_until{0}, ambient_until{0}, world_until{0}, tyres_until{0};
     std::atomic<bool> live{false}, asked{false};
+    std::atomic<bool> music_on{true};  // (the music's switch)
     // the worker's
     games::Mixer mixer;
     int16_t mono[BLOCK];
@@ -117,6 +118,9 @@ games::AudioState state()
         const uint32_t q = A.world.load(), m = A.music.load();
         s.crunch = f(q, 24), s.wade = f(q, 16), s.reel = f(q, 8), s.strain = f(q, 0);
         s.ground = uint8_t(m >> 16 & 0xFF), s.music = uint8_t(m >> 8 & 0xFF), s.key = uint8_t(m & 0xFF), s.pulse = f(m, 24);
+    }
+    if (!A.music_on.load()) {  // (the music off: its tunes and a run's pulse; the rest plays on)
+        s.music = 0, s.pulse = 0;
     }
     return s;
 }
@@ -233,6 +237,11 @@ void rb_audio_effect(rb_sound_t sound)
     if (A.queue && A.amp && cue < games::SND_COUNT) {
         xQueueSend(A.queue, &cue, 0);
     }
+}
+
+void rb_audio_music(bool on)
+{
+    A.music_on.store(on);  // (before the start too: the switch's setting from the first frame)
 }
 
 void rb_audio_sweep(void)
