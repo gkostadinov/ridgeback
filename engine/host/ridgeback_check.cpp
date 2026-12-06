@@ -1471,13 +1471,21 @@ const char *card_cut(const games::Menu &m)
     }
     return nullptr;
 }
+
+// Whether a message is drawn whole on the app's note (rb_play.cpp's note: one line or two of its 16 px as the words
+// break, else three of its 13), and was whole in the game's buffer.
+bool note_fits(const char *s)
+{
+    return strlen(s) + 1 < sizeof(Hud{}.toast) && (fits(1, 400 - 32, 2, s) || fits(0, 400 - 32, 3, s));
+}
 #endif
 
 // Every card's words, and the status line, as the app draws them (its font, its card), in eight lands made anew (their
 // places' names on the job board, the logbook, the camp's card), and every place's name on its own card: none cut, at
 // its buffer's end or by the app (no ellipsis, no word split). With them a new driver's first card, the new expedition
 // card's rows waiting for their second tap, the status line at a camp as each way to drive has it, and a driver well
-// known: the job board, the paint shop's pennants, a part handed over for a tow with change, a call on the radio.
+// known: the job board, the paint shop's pennants, a part handed over for a tow with change, a call on the radio. And
+// every message said meanwhile (a tow on a save's load too), whole on the app's note.
 void words()
 {
 #ifdef APP_FONT
@@ -1497,11 +1505,28 @@ void words()
         snprintf(m.close, sizeof(m.close), "Drive on");
         look(m, "a place's card");
     }
+    int said = 0, said_cut = 0;
+    auto heard = [&](games::Game & on, uint32_t *seq) {  // (a message new since: whole on the app's note?)
+        Hud h;
+        on.hud(&h);
+        if (h.toast[0] && h.toast_seq != *seq) {
+            ++said;
+            if (!note_fits(h.toast)) {
+                ++said_cut;
+                if (!first[0]) {
+                    snprintf(first, sizeof(first), "a message: \"%s\"", h.toast);
+                }
+            }
+        }
+        *seq = h.toast_seq;
+    };
     auto g = games::make_ridgeback();
     g->reset(1, false);
+    uint32_t seq = 0;
     auto step = [&](Input in) {
         g->step(DT, in);
         g->take_events();
+        heard(*g, &seq);
     };
     Input pick, shut;
     pick.choice = 0, shut.choice = -2;
@@ -1577,24 +1602,43 @@ void words()
     known.blob[AT_OPENED] = 4;
     memcpy(known.blob + AT_TIERS, TURBO, sizeof(TURBO));
     known.load();
-    static const int KINDS[4] = {2, 10, 17, M_PAINT3};  // (the job board, the paint shop's second page, the tow card, its last page)
+    static const int KINDS[4] = {2, 10, M_PAINT3, 17};  // (the job board, the paint shop's second page, its last page, the tow card)
     for (int k : KINDS) {
         known.g->debug(7, k);
         look(*known.g->menu(), "a well-known driver's card");
     }
+    Input trade;
+    trade.choice = 2;  // (the engine handed over for the tow: what it says)
+    known.step(trade);
+    seq = 0;
+    heard(*known.g, &seq);
+    Scene rolled;  // (left on its roof, no jack, 60 Marks, the slate near full: towed as the save loads, the tyres handed over)
+    static const uint8_t TYRES[10] = {0, 1};
+    rolled.blob[AT_ROLLED] = 1, rolled.blob[AT_JACKS] = 0;
+    poke<int32_t>(rolled.blob, AT_MARKS, 60);
+    poke<int32_t>(rolled.blob, AT_OWED, 540);
+    memcpy(rolled.blob + AT_TIERS, TYRES, sizeof(TYRES));
+    rolled.load();
+    seq = 0;
+    heard(*rolled.g, &seq);
     known.load();
     const games::Menu *call = nullptr;
-    for (int i = 0; i < 30 * 400 && !(call && call->open); ++i) {
+    seq = 0;
+    for (int i = 0; i < 30 * 400 && !(call && call->open); ++i) {  // (the trail of the day told on the way)
         known.step();
         call = known.g->menu();
+        if (i % 15 == 0) {
+            heard(*known.g, &seq);
+        }
     }
     const bool called = call && call->open && strstr(call->body, "by name");
     if (called) {
         look(*call, "a call on the radio");
     }
-    printf("    %d places' names, %d cards in 8 lands and a well-known driver's, %d status lines (%d at a camp naming its job board): %d cut%s%s\n", names,
-           cards - names, lines, at_camp, cut + lines_cut, first[0] ? ", the first " : "", first);
-    check(names > 100 && at_camp == 24 && called && cut + lines_cut == 0, "no card's words are cut, nor the status line (as the app draws them)");
+    printf("    %d places' names, %d cards in 8 lands and a well-known driver's, %d status lines (%d at a camp naming its job board), %d messages: %d cut%s%s\n",
+           names, cards - names, lines, at_camp, said, cut + lines_cut + said_cut, first[0] ? ", the first " : "", first);
+    check(names > 100 && at_camp == 24 && called && said > 20 && cut + lines_cut + said_cut == 0,
+          "no card's words are cut, nor the status line or a message (as the app draws them)");
 #else
     printf("    (the app's font is not beside the engine: the words not measured)\n");
 #endif

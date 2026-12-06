@@ -243,9 +243,11 @@ int rb_text(rb_overlay_t *o, rb_text_size_t size, int x, int y, int w, rb_align_
         }
         int tw = width_of(f, p, stop) + (dots ? width_of(f, dots, dots + 3) : 0);
         const int tx = align == RB_ALIGN_CENTER ? x + (w - tw) / 2 : align == RB_ALIGN_RIGHT ? x + w - tw : x;
-        draw_run(o, f, tx, y, c, alpha, p, stop);
-        if (dots) {
-            draw_run(o, f, tx + width_of(f, p, stop), y, c, alpha, dots, dots + 3);
+        if (o) {  // (none: only measured)
+            draw_run(o, f, tx, y, c, alpha, p, stop);
+            if (dots) {
+                draw_run(o, f, tx + width_of(f, p, stop), y, c, alpha, dots, dots + 3);
+            }
         }
         ++lines;
         y += f.height;

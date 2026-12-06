@@ -26,7 +26,7 @@ void rb_bitmap_pal(rb_overlay_t *o, int x, int y, int scale, const char *const *
 void rb_fill_fade(rb_overlay_t *o, int y, int h, int dark_top, int dark_bottom);
 // Text in the box x..x+w (aligned there), top at y. Returns the lines drawn
 // (wrap: break at spaces to fit w, at most max_lines; the last is cut with an
-// ellipsis).
+// ellipsis). With o null nothing is drawn: the lines it would take.
 int rb_text(rb_overlay_t *o, rb_text_size_t size, int x, int y, int w, rb_align_t align, uint32_t rgb, int alpha, int wrap,
             int max_lines, const char *utf8);
 int rb_text_width(rb_text_size_t size, const char *utf8);

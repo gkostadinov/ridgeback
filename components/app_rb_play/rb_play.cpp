@@ -503,7 +503,8 @@ void card(rb_overlay_t *o, int x, int y, int w, int h, const char *title, int ti
 void note(rb_overlay_t *o, int y, int wmax, const char *text, int alpha)
 {
     const int inner = wmax - 40, tw = rb_text_width(RB_TEXT_16, text);
-    const bool small = tw > inner * 2 - 24;  // (more than two lines would hold: three smaller ones)
+    // (more than two lines would hold, as its words break: three smaller ones)
+    const bool small = tw > inner && rb_text(nullptr, RB_TEXT_16, 0, 0, wmax - 32, RB_ALIGN_LEFT, 0, 0, 1, 3, text) > 2;
     const rb_text_size_t size = small ? RB_TEXT_13 : RB_TEXT_16;
     const int lines = small ? 3 : tw > inner ? 2 : 1, lh = rb_text_height(size);
     const int w = lines == 1 ? tw + 40 : wmax, h = lines * lh + 14, x = (PW - w) / 2;
