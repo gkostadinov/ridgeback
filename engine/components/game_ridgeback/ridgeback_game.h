@@ -70,6 +70,8 @@ constexpr float NEAR_TRAIL = 150;     // m: near enough a trail for someone pass
 constexpr int SEARCH_REP = 8;         // what a search party costs in the camps' trust
 constexpr int COMPASS_Y = 78;  // the compass's row (a tap on it turns the view back behind the truck)
 constexpr int MINI_R = 27, MINI_CX = 4 + MINI_R, MINI_CY = 206 - MINI_R;  // the minimap's disc (a tap on it opens the map)
+// the grip dots' tab: above where the tilt gauge comes beside the minimap (from 18 degrees of lean), right of the speed
+constexpr int GRIP_X = MINI_CX + MINI_R + 6, GRIP_Y = MINI_CY - MINI_R - 12;
 
 // The hull: points of the body that touch the ground.
 constexpr V3 HULL[] = {

@@ -261,7 +261,7 @@ void Ridgeback::draw_minimap(uint16_t *fb) const
     }
     // grip: a dot a wheel on a dark tab, said by its shape and its blink as well as its colour: filled holding (green),
     // hollow near the limit (amber), blinking slipping (red), a speck in the air (grey)
-    constexpr int GX = CX + R + 6, GY = CY - R + 4;
+    constexpr int GX = GRIP_X, GY = GRIP_Y;
     for (int y = GY - 1; y < GY + 13; ++y) {
         for (int x = GX - 1; x < GX + 11; ++x) {
             tint_px(fb, x, y, rgb(8, 10, 14), 26);

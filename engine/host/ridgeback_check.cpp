@@ -3655,10 +3655,11 @@ void counted_one()
 
 // The grip dots say how each wheel holds by their shape as well as their colour (red, amber and green alone left some
 // drivers guessing): standing at the camp all four filled; dropped from 8 m, in the air, each a speck. (Hollow near the
-// limit and blinking when slipping: the probe's.)
+// limit and blinking when slipping: the probe's.) Stopped on a 45% grade, the tilt gauge up beside the minimap, each dot
+// still shows in a wheel's colour (the gauge covered them all).
 void grip_dots()
 {
-    using games::rb::MINI_CX, games::rb::MINI_CY, games::rb::MINI_R;
+    using games::rb::GRIP_X, games::rb::GRIP_Y;
     auto g = games::make_ridgeback();
     g->reset(1, false);
     welcomed(*g);
@@ -3668,7 +3669,7 @@ void grip_dots()
     }
     static uint16_t fb[games::W * games::H];
     auto lit = [&](int k, bool middle) {  // (wheel k's dot: its pixels lit, or those of its middle four)
-        const int gx = MINI_CX + MINI_R + 6 + (k & 1) * 6, gy = MINI_CY - MINI_R + 4 + (k >> 1) * 8;
+        const int gx = GRIP_X + (k & 1) * 6, gy = GRIP_Y + (k >> 1) * 8;
         int n = 0;
         for (int q = middle; q < 4 - middle; ++q) {
             for (int e = middle; e < 4 - middle; ++e) {
@@ -3678,8 +3679,22 @@ void grip_dots()
         }
         return n;
     };
+    auto hued = [&](int k) {  // (wheel k's dot: its pixels in a wheel's colour, grey, green, amber or red)
+        auto c565 = [](int r, int gr, int b) {
+            return uint16_t(((r & 0xF8) << 8) | ((gr & 0xFC) << 3) | (b >> 3));
+        };
+        const int gx = GRIP_X + (k & 1) * 6, gy = GRIP_Y + (k >> 1) * 8;
+        int n = 0;
+        for (int q = 0; q < 4; ++q) {
+            for (int e = 0; e < 4; ++e) {
+                const uint16_t c = fb[(gy + q) * games::W + gx + e];
+                n += c == c565(90, 90, 90) || c == c565(90, 210, 90) || c == c565(240, 190, 60) || c == c565(240, 70, 50);
+            }
+        }
+        return n;
+    };
     g->render(fb);
-    int filled = 0, specks = 0;
+    int filled = 0, specks = 0, leaning = 0;
     for (int k = 0; k < 4; ++k) {
         filled += lit(k, false) == 16;
     }
@@ -3692,8 +3707,19 @@ void grip_dots()
     for (int k = 0; k < 4; ++k) {
         specks += lit(k, false) == 4 && lit(k, true) == 4;
     }
-    printf("    standing: %d of 4 dots filled; in the air: %d of 4 a speck\n", filled, specks);
+    const bool grade = g->debug(21, 45);
+    for (int i = 0; i < 30; ++i) {
+        g->step(DT, {});
+        g->take_events();
+    }
+    g->render(fb);
+    for (int k = 0; k < 4; ++k) {
+        leaning += hued(k) >= 4;
+    }
+    printf("    standing: %d of 4 dots filled; in the air: %d of 4 a speck; on a 45%% grade (found %d), the tilt gauge up: %d of 4 shown\n", filled, specks,
+           grade, leaning);
     check(filled == 4 && specks == 4, "the grip dots say it by their shape: filled holding, a speck in the air");
+    check(grade && leaning == 4, "the grip dots clear of the tilt gauge: on a steep grade, every wheel's dot still shows");
 }
 
 // Forests go on past the land's reach as trees in outline on the far land, 64 a frame at most, and only while the
