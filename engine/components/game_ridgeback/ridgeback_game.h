@@ -996,11 +996,12 @@ private:
     const char *moment_name(int s) const;
     void moment_said(int s, char *out, int n) const;  // its moment as it is now: in a storm, the storm by its name
     // whether its postcard is taken from at (a falls from before its face, where its water runs, not from behind its
-    // lip; any other place from all round), and how that is said
+    // lip; any other place from all round), and how that is said (before: from where it is taken; a falls seen from
+    // behind, the way round to its foot, which faces its river: half the falls' trails end behind them)
     bool card_here(int s, V3 at) const;
-    const char *card_how(int s) const
+    const char *card_how(int s, bool before = true) const
     {
-        return world_.site(s).kind == FALLS ? "stop at its foot" : "stop facing it";
+        return world_.site(s).kind != FALLS ? "stop facing it" : before ? "stop at its foot" : "go round to the river side";
     }
     int card_in_view(float far) const;  // a place found, its postcard not taken, in the middle of the view and at its moment
     bool postcard();

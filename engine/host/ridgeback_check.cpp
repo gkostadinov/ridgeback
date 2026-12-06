@@ -4911,8 +4911,8 @@ void expedition_complete()
 // Postcards: every place found in the first land, the truck stopped 30 m off facing it at its moment (each kind's: dusk,
 // dawn, night, the region's weather, fresh snow), is said ("stop facing it and tap up top": the action as the thumbs
 // have it; a falls "stop at its foot") and a tap takes its postcard, once; at noon in clear weather none (the tap is the
-// usual tap); a falls from behind its lip none, said all the same (its white water seen only from before it). In a
-// storm a place's weather is the storm, by its name. The album's row counts them, the postcards card (its words whole) has
+// usual tap); a falls from behind its lip none, the way round to its foot said (its white water seen only from before
+// it). In a storm a place's weather is the storm, by its name. The album's row counts them, the postcards card (its words whole) has
 // each found place's moment and the taken ones; saved and loaded, kept; a new land's places none taken yet, the album's
 // count kept; a save without the record (an older build's): none.
 void postcards_taken()
@@ -4994,7 +4994,7 @@ void postcards_taken()
         const bool fall = s.g->debug(67, i + 128);  // (a falls, from behind its lip: said, but no postcard; then before it)
         if (fall) {
             ++falls;
-            const bool said = told(*s.g, ": stop at its foot and tap up top for a postcard", 600);
+            const bool said = told(*s.g, ": go round to the river side and tap up top for a postcard", 600);
             tapped(nullptr);
             behind += said && count(*s.g) == had;
             s.g->debug(67, i);
@@ -5083,6 +5083,129 @@ void postcards_taken()
           "land, in the album; kept, a new land's afresh");
 }
 
+// A falls' postcard from where its trail ends, in the family's next three lands: about half the falls' trails end behind
+// them (a falls faces its river, its trail the way World::build lays it). Stopped there behind one, the way round to its
+// foot is said ("go round to the river side") and a tap takes none; stopped there before one, its foot is said and a tap
+// takes it; any not taken, from before it (op 67's spot) a tap does. Each message whole on the app's note.
+void falls_trail_ends()
+{
+    using namespace games::rb;
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    Input tap, pick;
+    tap.action = true;
+    pick.choice = 0;
+    auto closed = [&]() {
+        Input out;
+        out.choice = -2;
+        for (int k = 0; k < 8 && g->menu()->open; ++k) {
+            g->step(DT, out);
+        }
+        g->take_events();
+    };
+    auto quiet = [&]() {  // (the messages said meanwhile all shown: none new for four seconds)
+        Hud h;
+        g->hud(&h);
+        uint32_t seq = h.toast_seq;
+        for (int t = 0, still = 0; t < 1800 && still < 120; ++t, ++still) {
+            g->step(DT, {});
+            g->take_events();
+            g->hud(&h);
+            still = h.toast_seq != seq ? 0 : still;
+            seq = h.toast_seq;
+        }
+    };
+    // (this falls' postcard message said in the next steps, any other passed over: its words; who, its name and moment
+    // as said before, or any falls' when empty)
+    auto told = [&](char *out, const char *who) {
+        Hud h;
+        g->hud(&h);
+        uint32_t seq = h.toast_seq;
+        for (int t = 0; t < 600; ++t) {
+            g->step(DT, {});
+            g->take_events();
+            g->hud(&h);
+            if (h.toast_seq != seq) {
+                seq = h.toast_seq;
+                const char *colon = strchr(h.toast, ':');
+                if (colon && strstr(h.toast, " for a postcard") &&
+                        (strstr(h.toast, ": stop at its foot and") || strstr(h.toast, ": go round to the river side and")) &&
+                        (!*who || (colon - h.toast == (long)strlen(who) && strncmp(h.toast, who, strlen(who)) == 0))) {
+                    snprintf(out, sizeof(Hud{}.toast), "%s", h.toast);
+                    return;
+                }
+            }
+        }
+    };
+    auto cards = [&]() {  // (the postcards taken in all, as the album's row counts them)
+        g->debug(7, M_ALBUM);
+        const int n = atoi(g->menu()->note[5]);
+        closed();
+        return n;
+    };
+    auto tapped = [&]() {  // (taps a second apart, as postcards_taken's: whether a postcard was taken)
+        const int had = cards();
+        for (int k = 0; k < 3; ++k) {
+            g->step(DT, tap);
+            closed();
+            for (int t = 0; t < 30; ++t) {
+                g->step(DT, {});
+                g->take_events();
+            }
+            if (cards() > had) {
+                return true;
+            }
+        }
+        return false;
+    };
+    int falls = 0, behind = 0, none = 0, before = 0, there = 0, taken = 0, fits = 1;
+    for (int land = 1; land <= 3; ++land) {
+        g->debug(7, M_CONFIRM);  // (the family's next land: two taps)
+        g->step(DT, pick);
+        g->step(DT, pick);
+        g->take_events();
+        closed();
+        for (int s = 0; s < 64; ++s) {
+            if (!g->debug(67, s + 128)) {  // (a falls, found, its moment come: none other has a behind)
+                continue;
+            }
+            ++falls;
+            char who[sizeof(Hud{}.toast)] = "", end[sizeof(Hud{}.toast)] = "";
+            told(who, "");  // (from behind its lip, said: its name and moment)
+            if (char *colon = strchr(who, ':')) {
+                *colon = 0;
+            }
+            quiet();
+            g->debug(68, s);  // (where its trail ends, facing it)
+            told(end, who);
+            bool took = false;
+            if (strstr(end, ": go round to the river side and")) {
+                ++behind;
+                took = tapped();
+                none += !took;
+            } else if (strstr(end, ": stop at its foot and")) {
+                ++before;
+                took = tapped();
+                there += took;
+            }
+#ifdef APP_FONT
+            fits = fits && note_fits(end);
+#endif
+            if (!took) {
+                g->debug(67, s);
+                took = tapped();
+            }
+            taken += took;
+        }
+    }
+    printf("    the family's lands 1-3: %d falls; at the trail's end behind %d (the way round said, a tap took none %d), before %d (its foot said, "
+           "a tap took it %d); taken in the end %d\n",
+           falls, behind, none, before, there, taken);
+    check(falls > 0 && behind > 0 && before > 0 && none == behind && before + behind == falls && there == before && taken == falls && fits,
+          "a falls' postcard where its trail ends: behind it the way round to its foot said, a tap none; before it, a tap takes it");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -5168,6 +5291,7 @@ int main()
     land_card_back();
     outlines_go_first();
     settings_note();
+    falls_trail_ends();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -2247,7 +2247,7 @@ void Ridgeback::postcards(float dt)
             card_told_ |= bit, still = false;
             char said[32];
             moment_said(s, said, sizeof(said));
-            toast("%s %s: %s and %s for a postcard", site_name(site.name), said, card_how(s), act(false));
+            toast("%s %s: %s and %s for a postcard", site_name(site.name), said, card_how(s, card_here(s, cam_.pos)), act(false));
         }
     }
 }

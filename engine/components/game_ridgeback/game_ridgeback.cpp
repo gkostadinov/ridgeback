@@ -1770,10 +1770,27 @@ bool Ridgeback::debug(int op, int arg)
             truck_.v = truck_.w = V3{0, 0, 0};
             eye_set_ = false, vista_cam_ = 0, rest_t_ = 0, summit_view_ = 0, view_off_ = false;
             region_ = last_region_ = region_at(z);
-            card_told_ = 0, card_wait_ = 0;
+            card_told_ = 0, card_wait_ = 0.2f;  // (said once the camera has come round behind the truck here)
             return true;
         }
         return false;
+    }
+    if (op == 68 && arg >= 0 && arg < world_.site_count() && world_.site(arg).kind != CAMP) {  // set down at rest where place
+        // arg's trail ends (13 m out from it, as World::build lays it: where a truck parks), facing it
+        const float yaw = site_yaw(arg);
+        const V3 p = world_.site(arg).p + V3{sinf(yaw), 0, cosf(yaw)} * 13;
+        menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
+        truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, yaw + PI);
+        for (int i = 0; i < 60; ++i) {
+            truck_.ctl = VehicleControls{};
+            truck_.ctl.brake = 1;
+            truck_.step(STEP, world_);
+        }
+        truck_.v = truck_.w = V3{0, 0, 0};
+        eye_set_ = false, vista_cam_ = 0, rest_t_ = 0, summit_view_ = 0, view_off_ = false;
+        region_ = last_region_ = region_at(p.z);
+        card_told_ = 0, card_wait_ = 0.2f;
+        return true;
     }
     if (op != 1 || world_.landform_count() == 0) {
         return false;

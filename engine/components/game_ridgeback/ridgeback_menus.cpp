@@ -892,7 +892,8 @@ void Ridgeback::open_menu(MenuKind k)
         }
         row(0, false, "", "Its postcard: %s", moment_name(found_site_));  // (the place again at its moment, for the album)
         char sub[48];
-        snprintf(sub, sizeof(sub), moment_now(found_site_) ? "Now: %s and %s" : "Come back then, %s, %s", card_how(found_site_), act(false));
+        const bool due = moment_now(found_site_);  // (its moment now: the way from here)
+        snprintf(sub, sizeof(sub), due ? "Now: %s and %s" : "Come back then, %s, %s", card_how(found_site_, !due || card_here(found_site_, cam_.pos)), act(false));
         deco(0, ICON_CAMERA, sub);
         menu_.plain[0] = true;
         snprintf(menu_.close, sizeof(menu_.close), "Drive on");
