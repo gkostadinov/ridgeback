@@ -6053,6 +6053,138 @@ void passer_by_on_wheels()
     check(helped == 5 && stood == 5, "a passer-by's help leaves the truck on its wheels, where it is set down");
 }
 
+// An animal behind a pine is neither seen (no pay) nor photographed by a tap, though nothing of the land or the truck
+// stands between; one beside the pine in plain view is both. (A pine on the first land's level pinewood ground with
+// nothing else near: the truck set down a few metres before it by the save's spot, facing it, and a deer straight ahead
+// past it, the frame the same with the deer as without; then the same with the truck turned 34 degrees, the deer clear
+// of the pine.)
+void behind_a_pine()
+{
+    using namespace games::rb;
+    using games::V3;
+    constexpr int AT_SPOT_X = 522, AT_SPOT_Z = 526, AT_SPOT_YAW = 530;  // (SAVE_VERSION 15's)
+    std::unique_ptr<World> w(new World);
+    w->build(FIRST_LAND, 0);
+    auto clear = [&](V3 from, V3 to, const Tree * pine) {  // (no water at its ends, the ground within a metre of level,
+        // no other tree's crown, rock or place near it)
+        const float y = w->ground(from.x, from.z), len = games::length(to - from);
+        for (float t = 0; t <= len; t += 1) {
+            const V3 p = from + (to - from) * (t / len);
+            float level;
+            if (((t < 1 || t > len - 2) && w->water(p.x, p.z, &level)) || fabsf(w->ground(p.x, p.z) - y) > 1) {
+                return false;
+            }
+            for (int j = int(floorf((p.z - 3) / CELL)); j <= int(floorf((p.z + 3) / CELL)); ++j) {
+                for (int i = int(floorf((p.x - 3) / CELL)); i <= int(floorf((p.x + 3) / CELL)); ++i) {
+                    const CellInfo &c = w->cell(i, j);
+                    const float dx = c.rk.c.x - p.x, dz = c.rk.c.z - p.z, r = c.rk.r + (t > len - 5 ? 1.5f : 0.6f);  // (more about the deer)
+                    if (c.rock && dx * dx + dz * dz < r * r) {
+                        return false;
+                    }
+                }
+            }
+            for (int bj = int(floorf((p.z - 6) / (CELL * 3))); bj <= int(floorf((p.z + 6) / (CELL * 3))); ++bj) {
+                for (int bi = int(floorf((p.x - 6) / (CELL * 3))); bi <= int(floorf((p.x + 6) / (CELL * 3))); ++bi) {
+                    const Tree *o = w->tree(bi, bj);
+                    if (!o || o == pine) {
+                        continue;
+                    }
+                    const float dx = o->base.x - p.x, dz = o->base.z - p.z, r = 0.3f * o->h + 0.6f;  // (its crown's reach)
+                    if (dx * dx + dz * dz < r * r) {
+                        return false;
+                    }
+                }
+            }
+            for (int k = 0; k < w->site_count(); ++k) {
+                const float dx = w->site(k).p.x - p.x, dz = w->site(k).p.z - p.z;
+                if (dx * dx + dz * dz < 30 * 30) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    Scene s;
+    Input tap, shut;
+    tap.action = true, shut.choice = -2;
+    static uint16_t a[games::W * games::H], b[games::W * games::H];
+    struct Met {
+        int px;  // (the frame's pixels the deer changes)
+        bool seen, photo;
+    };
+    auto seen = [&] {  // (the album's row for deer: "-" not seen)
+        s.g->debug(7, M_ALBUM);
+        const bool r = strncmp(s.g->menu()->note[DEER / 2], "- ", 2) != 0;
+        s.step(shut), s.step(shut);
+        return r;
+    };
+    auto photos = [&] {  // (this land's kinds photographed, as the records card says)
+        s.g->debug(7, M_RECORDS);
+        const int n = atoi(s.g->menu()->sub[1]);
+        s.step(shut), s.step(shut);
+        return n;
+    };
+    auto meet = [&](V3 at, float yaw, int metres) {  // (the truck at rest there by noon, a deer straight ahead)
+        Met m{0, false, false};
+        for (int with = 0; with < 2; ++with) {  // (the frame without it, then with it: each after the same steps)
+            poke<float>(s.blob, AT_SPOT_X, at.x), poke<float>(s.blob, AT_SPOT_Z, at.z), poke<float>(s.blob, AT_SPOT_YAW, yaw);
+            s.load();
+            s.g->debug(3, 50);
+            for (int t = 0; t < 60; ++t) {
+                s.step();
+            }
+            s.g->debug(65, 1);  // (none about)
+            if (with) {
+                s.g->debug(66, DEER + 16 * metres);
+            }
+            s.g->render(with ? b : a);
+        }
+        for (int y = COMPASS_Y + 14; y < games::H - 80; ++y) {  // (ahead, under the compass's needle and over the truck,
+            // whose look changes with a deer there: the needle with what a tap would photograph, the driver turned to it)
+            for (int x = games::W / 2 - 40; x <= games::W / 2 + 40; ++x) {
+                m.px += a[y * games::W + x] != b[y * games::W + x];
+            }
+        }
+        for (int t = 0; t < 30; ++t) {
+            s.step();
+        }
+        m.seen = seen();
+        const int had = photos();
+        s.step(tap);
+        for (int t = 0; t < 30; ++t) {
+            s.step();
+        }
+        m.photo = photos() > had;
+        return m;
+    };
+    Met hidden{-1, true, true}, plain{-1, false, false};
+    int tried = 0, metres = 0;  // (till one is hidden whole and the other drawn: a dozen spots at most)
+    for (int bj = int(40 / (CELL * 3)); bj < int((BAND - 40) / (CELL * 3)) && plain.px < 20 && tried < 12; ++bj) {
+        for (int bi = int(-(HALF_W - 80) / (CELL * 3)); bi < int((HALF_W - 80) / (CELL * 3)) && plain.px < 20 && tried < 12; ++bi) {
+            const Tree *t = w->tree(bi, bj);
+            for (int k = 0; k < 16 && t && t->kind == 0 && t->h >= 6 && plain.px < 20 && tried < 12; ++k) {  // (8 ways, each turned either way)
+                const float yaw = float(k / 2) * games::TAU / 8, turned = yaw + (k & 1 ? -0.6f : 0.6f);
+                const V3 fwd{sinf(yaw), 0, cosf(yaw)}, side{sinf(turned), 0, cosf(turned)}, at = t->base - fwd * 6;
+                if (w->terrain(at.x, at.z).n.y < 0.95f || !clear(at - fwd * 6, at + fwd * 25, t) || !clear(at - side * 6, at + side * 25, t)) {
+                    continue;
+                }
+                ++tried;
+                for (int m = 18; m <= 24 && plain.px < 20; m += 3) {
+                    hidden = meet(at, yaw, m), metres = m;
+                    if (hidden.px == 0) {
+                        plain = meet(at, turned, m);
+                    }
+                }
+            }
+        }
+    }
+    printf("    a deer %d m ahead, behind a pine 6 m ahead (spots tried: %d): drawn %d px, seen %d, photographed %d; beside it in plain view: drawn %d px, seen %d, "
+           "photographed %d\n",
+           metres, tried, hidden.px, hidden.seen, hidden.photo, plain.px, plain.seen, plain.photo);
+    check(hidden.px == 0 && !hidden.seen && !hidden.photo && plain.px >= 20 && plain.seen && plain.photo,
+          "an animal behind a pine is neither seen nor photographed; one beside it in plain view is both");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -6154,6 +6286,7 @@ int main()
     set_downs_short_of_passes();
     parked_on_slopes();
     passer_by_on_wheels();
+    behind_a_pine();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
