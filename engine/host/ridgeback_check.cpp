@@ -4410,9 +4410,11 @@ int64_t frame_clock()
 // drawing by the clock, just over the line while driving), the reach kept whole meanwhile; off then while the truck stays
 // where it got slow, even as frames are quick again (10 ms: no coming and going), the reach still whole; back once it
 // has moved on (a summit). Slow frames that go on without them (35 ms in the view): the reach steps back then, a second
-// after the last of them went. Frames far over the line (45 ms on another summit, more than the outlines could give
-// back): the reach steps back at once, as they go. And where the truck is set down while the reach waits on them (gone
-// where it was, 300 m off), it doesn't wait on: frames still slow there, the reach steps back at once.
+// after the last of them went. A view's frames far over the line (45 ms on another summit, more than the outlines could
+// give back): the reach steps back at once, as they go. Where the truck is set down while the reach waits on them (gone
+// where it was, 300 m off), it doesn't wait on: frames still slow there, the reach steps back at once. And driving at
+// 112 m, set down 300 m off, the first frame there slow as its land is made (200 ms) and the next 16 over the line (28
+// ms): the driving reach rides that out whole while the outlines go, and keeps it after.
 void outlines_go_first()
 {
     auto g = games::make_ridgeback();
@@ -4485,19 +4487,31 @@ void outlines_go_first()
     slow(30000, &gone4, nullptr);
     g->debug(44, 0);
     slow(30000, &gone5, &back5);
+    g = games::make_ridgeback();  // (begun again, driving at 112 m: set down 300 m off, its first frames slow)
+    g->reset(1, false);
+    welcomed(*g);
+    g->debug(31, 112);
+    const int moved4 = in(20000, 30);
+    g->debug(44, 0);
+    in(200000, 1);
+    in(28000, 16);
+    in(16000, 120);
+    const double rode = far();
     games::clock_us = nullptr;
     printf("    reach 112 m, quick frames: %d trees in outline; slow: none after %d frames, the reach %.0f m; quick again there: %d at most, "
            "the reach %.0f m; moved on: %d (the reach %.0f m); slow on: none after %d frames, the reach back after %d\n",
            quick, gone, held, again, kept, moved, grown, gone2, back);
     printf("    far over on another summit (%d trees, the reach %.0f m): the reach back after %d frames, none left after %d; begun again, slow (%d "
            "trees): none after %d, then set down 300 m off: the reach back after %d\n", moved2, grown2, back3, gone3, moved3, gone4, back5);
+    printf("    driving at 112 m (%d trees), set down 300 m off, its first frame 200 ms and 16 at 28 ms: the reach %.1f m after\n", moved4, rode);
     check(quick > 0 && gone > 0 && gone <= 30 && held == 112 && again == 0 && kept == 112 && moved > 0 && gone2 > 0 && back >= gone2 + 25 &&
           back <= gone2 + 40,
           "the far land's trees in outline go first while frames run slow, its reach whole meanwhile, and stay off there till the "
           "truck moves on");
     check(moved2 > 0 && back3 > 0 && back3 <= 15 && gone3 < 0 && moved3 > 0 && gone4 > 0 && back5 > 0 && back5 <= 5,
-          "frames far over the line: the far land's reach steps back at once, as its outlines go; and a place moved to doesn't wait on "
-          "the outlines gone where the truck was");
+          "a view's frames far over the line: the far land's reach steps back at once, as its outlines go; and a place moved to doesn't "
+          "wait on the outlines gone where the truck was");
+    check(moved4 > 0 && rode == 112, "a set-down's slow first frames don't cost the driving reach: it waits while the outlines go, as ever");
 }
 
 // The settings card's note (rb_play.cpp's draw_settings: whose the settings are, and the AI key) whole in its two lines

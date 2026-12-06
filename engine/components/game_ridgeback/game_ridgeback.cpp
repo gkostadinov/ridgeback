@@ -1158,10 +1158,11 @@ void Ridgeback::render(uint16_t *fb)
         const bool slow = render_avg_ > line || (!view && dt_avg_ > 1.f / 27.f);
         const bool quick = view ? render_avg_ < FAR_SLOW_MS + 4 : render_avg_ < FAR_SLOW_MS - 3 && dt_avg_ < 1.f / 29.f;
         // (the far land's trees in outline go before its reach does, and stay off here: no coming and going; the
-        // reach waits while they go and a second after, for the frames' average to show what that did. Unless the
+        // reach waits while they go and a second after, for the frames' average to show what that did. Unless a view's
         // frames run far over the line, by more than the outlines could give back: they are worth 1-1.5 ms of a
-        // board's 33 ms frame, so 3 ms past it the reach steps back at once, as they go)
-        const bool far_over = render_avg_ > line + 3;
+        // board's 33 ms frame, so 3 ms past it a view's reach steps back at once, as they go. Not the driving reach:
+        // a place set down in draws its first frames slowly, which the wait rides out)
+        const bool far_over = view && render_avg_ > line + 3;
         outline_off_ = outline_off_ || slow;
         outline_k_ = outline_off_ ? std::max(0.f, outline_k_ - 0.1f) : quick ? std::min(1.f, outline_k_ + 0.02f) : outline_k_;
         outline_wait_ = outline_off_ && outline_k_ > 0 ? 30 : std::max(0, outline_wait_ - 1);
