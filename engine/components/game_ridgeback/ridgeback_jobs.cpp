@@ -38,7 +38,8 @@ uint8_t Ridgeback::trail_stamp(int t) const
 }
 
 // Whether a kept run is of this land's trail as it lies: its ghost comes by every flag in turn, near enough to have
-// counted, the samples' spacing allowed for (the truck turns between them; the run ends between two, after its last
+// counted, and ends at the last, as a run does (one along a longer trail can come by all of a shorter one's flags and
+// go on); the samples' spacing allowed for (the truck turns between them; the run ends between two, after its last
 // sample; a run from before the ghost's spacing grew stops at its last sample, short of the flags after).
 bool Ridgeback::ghost_fits(const BoardEntry &b) const
 {
@@ -57,41 +58,62 @@ bool Ridgeback::ghost_fits(const BoardEntry &b) const
     };
     V3 p{c.flag[0].x + float(b.start[0]) * 0.5f, 0, c.flag[0].z + float(b.start[1]) * 0.5f};
     int k = 1;  // the next flag to come by
-    for (int i = 0; i < b.ghost_n && k < c.n; ++i) {
+    for (int i = 0; i < b.ghost_n; ++i) {
         const V3 q = p + V3{float(b.ghost[i][0]) * 0.5f, 0, float(b.ghost[i][1]) * 0.5f};
         while (k < c.n && off(c.flag[k], p, q) <= ring(k)) {
             ++k;
         }
         p = q;
     }
-    if (k + 1 == c.n) {  // (the last flag: reached after the last sample)
-        return flat_dist(c.flag[k], p) <= ring(k) + 17 * T;
+    if (k + 1 >= c.n && flat_dist(c.flag[c.n - 1], p) <= ring(c.n - 1) + 17 * T) {
+        return true;  // (over at the last flag, perhaps reached after the last sample)
     }
-    if (k < c.n && b.ghost_n >= GHOST_MAX && b.shift == 0 && k > 1) {  // (a run cut short: on its way to the next flag)
-        return flat_dist(c.flag[k], p) <= flat_dist(c.flag[k], c.flag[k - 1]) + ring(k);
-    }
-    return k >= c.n;
+    // (a run cut short: on its way to the next flag)
+    return k < c.n && b.ghost_n >= GHOST_MAX && b.shift == 0 && k > 1 && flat_dist(c.flag[k], p) <= flat_dist(c.flag[k], c.flag[k - 1]) + ring(k);
 }
 
 // This land's runs on the board checked against its trails (the land made, the board given): a run kept before its
 // trail was laid out anew (an older build's, or stamped for another shape of the trail) goes, its times with it, unless
 // its ghost still runs the trail as it lies: then it is stamped as the trail's. So no time is ever shown or raced on a
-// trail it wasn't run on.
+// trail it wasn't run on. A run on a trail that has one kept already (run again on an older build, which couldn't find
+// the stamped one) joins it: each driver's best of the two, and the ghost of the best of all.
 void Ridgeback::board_land()
 {
     if (!world_.built()) {
         return;
     }
+    auto lead = [](const BoardEntry & e) {
+        int t = 65536;
+        for (const uint16_t best : e.best) {
+            t = best ? std::min(t, int(best)) : t;
+        }
+        return t;
+    };
     for (BoardEntry &b : board_) {
         if (!b.used || b.seed != world_.seed() || (b.trail < world_.challenge_count() && b.stamp == trail_stamp(b.trail))) {
             continue;
         }
-        if (ghost_fits(b)) {
-            b.stamp = trail_stamp(b.trail);
-        } else {
-            b = BoardEntry{};
-        }
         ++board_seq_;  // (changed: the app keeps it so)
+        if (!ghost_fits(b)) {
+            b = BoardEntry{};
+            continue;
+        }
+        b.stamp = trail_stamp(b.trail);
+        for (BoardEntry &o : board_) {
+            if (&o == &b || !o.used || o.seed != b.seed || o.trail != b.trail || o.stamp != b.stamp) {
+                continue;
+            }
+            if (lead(b) < lead(o)) {
+                o.leader = b.leader, o.ghost_n = b.ghost_n, o.shift = b.shift;
+                memcpy(o.start, b.start, sizeof(o.start)), memcpy(o.ghost, b.ghost, sizeof(o.ghost));
+            }
+            for (int d = 0; d < BOARD_DRIVERS; ++d) {
+                o.best[d] = o.best[d] && b.best[d] ? std::min(o.best[d], b.best[d]) : std::max(o.best[d], b.best[d]);
+            }
+            o.used = std::max(o.used, b.used);
+            b = BoardEntry{};
+            break;
+        }
     }
 }
 

@@ -374,8 +374,8 @@ void trails_by_name()
 
 // A trail board as an older build keeps it ("RBT1", then each run: land, used, trail, leader, ghost's samples, the four
 // best times, its start and its ghost), a run along a trail's flags at 7 m/s with a sample a second (0.5 m steps),
-// moved east by `east` m.
-int board_run(uint8_t *out, uint32_t land, uint32_t used, int trail, const games::rb::Challenge &c, float east)
+// moved east by `east` m: the driver's time (600 + the trail's number, unless given), the ghost theirs.
+int board_run(uint8_t *out, uint32_t land, uint32_t used, int trail, const games::rb::Challenge &c, float east, int driver = 0, int tenths = 0)
 {
     int8_t ghost[240][2];
     int n = 0;
@@ -399,16 +399,18 @@ int board_run(uint8_t *out, uint32_t land, uint32_t used, int trail, const games
         memcpy(out + at, v, size_t(len));
         at += len;
     };
-    const uint8_t head[3] = {uint8_t(trail), 0, uint8_t(n)};  // (trail, leader: the first driver, ghost's samples)
-    const uint16_t best[4] = {uint16_t(600 + trail), 0, 0, 0};
+    const uint8_t head[3] = {uint8_t(trail), uint8_t(driver), uint8_t(n)};  // (trail, leader, ghost's samples)
+    uint16_t best[4] = {0, 0, 0, 0};
+    best[driver] = uint16_t(tenths ? tenths : 600 + trail);
     const int8_t start[2] = {int8_t(lroundf(east * 2)), 0};
     put(&land, 4), put(&used, 4), put(head, 3), put(best, 8), put(start, 2), put(ghost, 2 * n);
     return at;
 }
 
 // The trail board on a land laid out anew: a run kept before trails were stamped (an older build's) stays while its
-// ghost still runs the trail by every flag (stamped as the trail's from then), goes with its times when it doesn't;
-// another land's runs wait for their own land.
+// ghost still runs the trail by every flag and ends at the last (stamped as the trail's from then), goes with its times
+// when it doesn't; another land's runs wait for their own land. A trail run again on the older build (which couldn't
+// find its stamped run) is one run on the board again, with each driver's best.
 void board_stamps()
 {
     std::unique_ptr<games::rb::World> w(new games::rb::World);
@@ -420,27 +422,43 @@ void board_stamps()
     n += board_run(blob + n, games::rb::FIRST_LAND, 1, 12, w->challenge(12), 0);  // (a ridge crawl as it lies)
     n += board_run(blob + n, games::rb::FIRST_LAND, 2, 3, w->challenge(3), 40);   // (a trail laid out 40 m to the west of this run)
     n += board_run(blob + n, other, 3, 3, w->challenge(3), 40);                   // (another land's)
+    n += board_run(blob + n, games::rb::FIRST_LAND, 4, 12, w->challenge(12), 0, 1, 590);  // (the crawl again, the second driver faster)
+    games::rb::Challenge longer = w->challenge(0);  // (a run by all of a trail's flags that went on 75 m: a longer trail's)
+    for (int k = 0; k < 3 && longer.n < games::rb::MAX_FLAGS; ++k, ++longer.n) {
+        const games::V3 a = longer.flag[longer.n - 2], b = longer.flag[longer.n - 1];
+        const float l = std::max(0.1f, sqrtf((b.x - a.x) * (b.x - a.x) + (b.z - a.z) * (b.z - a.z)));
+        longer.flag[longer.n] = {b.x + (b.x - a.x) * 25 / l, b.y, b.z + (b.z - a.z) * 25 / l};
+    }
+    n += board_run(blob + n, games::rb::FIRST_LAND, 5, 0, longer, 0);
     auto g = games::make_ridgeback();
     g->reset(1, false);
     static const char *const names[4] = {"A", "B", "C", "D"};
     games::ridgeback_board_set(*g, blob, n, 0, names);
     uint32_t seq = 0;
     const int m = games::ridgeback_board_get(*g, out, sizeof(out), &seq);
-    int kept = 0, stamped = 0, dropped = 1, waits = 0;
+    int kept = 0, stamped = 0, dropped = 1, waits = 0, longer_kept = 0;
+    uint16_t crawl_best[4] = {};
+    int crawl_leader = -1;
     for (int at = 4; at + 21 <= m;) {
         uint32_t land = 0;
         memcpy(&land, out + at, 4);
         const int trail = out[at + 8], ghost_n = out[at + 10];
         if (land == games::rb::FIRST_LAND && (trail & 15) == 12) {
             ++kept, stamped += trail >> 4 ? 1 : 0;
+            memcpy(crawl_best, out + at + 11, sizeof(crawl_best));
+            crawl_leader = out[at + 9] & 15;
         }
         dropped -= land == games::rb::FIRST_LAND && (trail & 15) == 3 ? 1 : 0;
+        longer_kept += land == games::rb::FIRST_LAND && (trail & 15) == 0 ? 1 : 0;
         waits += land == other && trail == 3 ? 1 : 0;
         at += 21 + 2 * ghost_n;
     }
-    printf("    board of %d bytes given, %d kept: the crawl's run %s, the moved trail's %s, another land's %s\n", n, m, stamped ? "stamped" : kept ? "kept" : "gone",
-           dropped ? "gone" : "kept", waits ? "kept" : "gone");
-    check(m > 4 && kept == 1 && stamped == 1 && dropped == 1 && waits == 1, "the trail board: an old run raced only on a trail it was run on");
+    printf("    board of %d bytes given, %d kept: the crawl's run %s (%d of them; bests %d and %d, the ghost the second driver's: %s), the moved trail's %s, the "
+           "longer trail's %s, another land's %s\n",
+           n, m, stamped ? "stamped" : kept ? "kept" : "gone", kept, crawl_best[0], crawl_best[1], crawl_leader == 1 ? "yes" : "no", dropped ? "gone" : "kept",
+           longer_kept ? "kept" : "gone", waits ? "kept" : "gone");
+    check(m > 4 && kept == 1 && stamped == 1 && crawl_best[0] == 612 && crawl_best[1] == 590 && crawl_leader == 1 && dropped == 1 && longer_kept == 0 && waits == 1,
+          "the trail board: an old run raced only on a trail it was run on");
 }
 
 // "Back to the last flag" at every flag of the first land's trails (a save's regions all opened), as debug op 8 has it:
