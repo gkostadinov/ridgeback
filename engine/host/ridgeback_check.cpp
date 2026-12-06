@@ -5819,6 +5819,54 @@ void knock_reports()
           "a load's knocks are told from its own: the first report at 95% of the pay at the most, the last load's untold knocks not added");
 }
 
+// Owing 590 on Normal (its slate's limit 600), broke, near empty and battered at a camp, the level turned to Hard (its
+// limit half): "Refuel and repair" helps out on the slate as far as it has room, and never cuts the debt back to Hard's
+// limit; back on Normal, still no less owed. Staying on Normal, the same help adds to it up to the limit.
+void slate_kept()
+{
+    auto serviced = [](int level, int *owed_after, int *owed_back) {
+        Scene s;
+        poke<int32_t>(s.blob, AT_OWED, 590);
+        s.load(1);
+        s.g->debug(26, 10);  // (10 Marks, 4 L in the tank, the truck at 10%)
+        s.g->debug(23, 4);
+        s.g->debug(93, 10);
+        Input in;
+        in.level = uint8_t(level);
+        s.step(in);  // (the driver's level, from this step on)
+        in.action = true;
+        s.step(in);
+        in.action = false;
+        const games::Menu *m = s.g->menu();
+        bool done = false;
+        for (int r = 0; r < games::MENU_ROWS && m && m->open && !done; ++r) {
+            if (strstr(m->row[r], "Refuel and repair") && m->enabled[r]) {
+                in.choice = r;
+                s.step(in);
+                done = true;
+            }
+        }
+        in.choice = -2;
+        s.step(in);
+        uint8_t b[2048];
+        s.save(b);
+        *owed_after = peek<int32_t>(b, AT_OWED);
+        in.level = 1, in.choice = -1;  // (back on Normal)
+        for (int i = 0; i < 30; ++i) {
+            s.step(in);
+        }
+        s.save(b);
+        *owed_back = peek<int32_t>(b, AT_OWED);
+        return done;
+    };
+    int hard = 0, hard_back = 0, normal = 0, normal_back = 0;
+    const bool on_hard = serviced(2, &hard, &hard_back), on_normal = serviced(1, &normal, &normal_back);
+    printf("    owing 590 on Normal, broke at a camp: refuelled and repaired on Hard, owing %d (back on Normal %d); on Normal, owing %d\n", hard,
+           hard_back, normal);
+    check(on_hard && on_normal && hard >= 590 && hard_back >= hard && normal > 590 && normal <= 600,
+          "a camp's help on the slate never cuts a debt back to a lower level's limit, and adds up to the limit");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -5914,6 +5962,7 @@ int main()
     no_time_steps();
     two_lines();
     knock_reports();
+    slate_kept();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -1168,14 +1168,6 @@ private:
     void service();
 
     void earn(int m);
-    // What a camp does for a broke driver it adds to the slate.
-    // What is paid now, the rest on the slate (help when broke), never more than slate_max() owed.
-    void spend(int cost)
-    {
-        const int paid = std::min(marks_, cost);
-        marks_ -= paid;
-        owed_ = std::min(slate_max(), owed_ + cost - paid);
-    }
 
     void region_complete(int reg);
 
