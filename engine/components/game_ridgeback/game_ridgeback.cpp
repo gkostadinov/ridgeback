@@ -290,7 +290,9 @@ bool Ridgeback::load(const uint8_t *d, int size)
     condition_ = clampf(cond, 0, 1), tod_ = fmodf(std::max(0.f, tod), 1);
     spawn_at_camp(camp_);
     jacks_ = std::min<int>(jacks, 2);
-    summits_ = uint16_t(summits & ((1u << world_.landform_count()) - 1));  // (an older build's later land: none past this one's)
+    // (an older build's later land: none past this one's, those kept for it as they came)
+    const uint16_t ours = uint16_t((1u << world_.landform_count()) - 1);
+    summits_ = uint16_t(summits & ours), summits_past_ = uint16_t(summits & ~ours);
     for (int t = 0; t < NTRUCKS; ++t) {
         for (int i = 0; i < NPARTS; ++i) {
             stash_[t][i] = std::min<uint8_t>(stash[t][i], 3);
@@ -580,7 +582,7 @@ int Ridgeback::save(uint8_t *out, int cap) const
     w.bytes(supplies_, MAX_SITES);
     w.put(uint8_t(jacks_));
     w.put(uint8_t(rolled_ || truck_.by.y < 0.25f));  // (a steep moment is not a roll)
-    w.put(summits_);
+    w.put(uint16_t(summits_ | summits_past_));
     for (int t = 0; t < NTRUCKS; ++t) {
         w.bytes(t == vehicle_ ? tiers_ : stash_[t], NPARTS);
     }
@@ -1942,7 +1944,7 @@ void Ridgeback::new_expedition(uint32_t land, float rough, bool mixed)
     salvaged_ = 0, tow_ = -1, tow_free_ = false;
     job_ = Job{}, cargo_lost_ = cargo_wait_ = 0;  // (nor a load's knocks not yet told: the next load's report starts from its own)
     pin_on_ = false;
-    ch_found_ = ch_done_ = crates_ = summits_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
+    ch_found_ = ch_done_ = crates_ = summits_ = summits_past_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
     album_later_[2] = album_later_[3] = 0;  // (a later build's kinds seen in the last land)
     beaten_ = clean_paid_ = 0, best_day_ = 0;
     restored_ = 0;
@@ -2005,7 +2007,7 @@ void Ridgeback::new_land(bool own)
     job_ = Job{};
     pin_on_ = false;
     salvaged_ = 0, tow_ = -1, tow_free_ = false;
-    ch_found_ = ch_done_ = crates_ = summits_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, opened_ = 1, rep_ = 0;
+    ch_found_ = ch_done_ = crates_ = summits_ = summits_past_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, opened_ = 1, rep_ = 0;
     album_later_[2] = album_later_[3] = 0;  // (a later build's kinds seen in the last land)
     beaten_ = clean_paid_ = 0;  // (this land's trails; a best's day goes on)
     restored_ = 0;

@@ -5869,24 +5869,35 @@ void slate_kept()
 
 // Summits reached are kept a bit each, by the land's order of them. A save with bits past the land's summits (an older
 // build's later land, made with other summits: up to 16 of them) loads with those cleared: the Logbook never says more
-// reached than the land has, and the save written next keeps none past them.
+// reached than the land has, nor after the save written next is loaded again. That save keeps those bits as they came,
+// for the older build: going back to it, the summits reached there are all still marked (written cleared, the last of
+// them were lost to it).
 void summits_in_the_land()
 {
     constexpr int AT_SUMMITS = AT_ROLLED + 1;  // (a bit each, 16 of them)
     Scene s;
     poke<uint16_t>(s.blob, AT_SUMMITS, 0xFFFF);
-    s.load();
-    s.g->debug(7, games::rb::M_LOG);
-    int trails = 0, all_trails = 0, reached = -1, summits = -1;
-    const games::Menu *m = s.g->menu();
-    if (m && m->open) {
-        sscanf(m->body, "%d of %d trails  \xC2\xB7  %d of %d summits", &trails, &all_trails, &reached, &summits);
-    }
+    int reached[2] = {-1, -1}, summits[2] = {-1, -1};
     uint8_t b[2048];
-    s.save(b);
-    const uint16_t kept = peek<uint16_t>(b, AT_SUMMITS);
-    printf("    all 16 bits set: the Logbook says %d of %d summits; the save written next keeps 0x%04x\n", reached, summits, unsigned(kept));
-    check(summits > 0 && reached == summits && kept == (1u << summits) - 1, "summits reached past the land's own are cleared as a save loads: never more than the land has");
+    uint16_t kept = 0;
+    for (int k = 0; k < 2; ++k) {  // (the save as it came, then the one written next)
+        if (k == 1) {
+            memcpy(s.blob, b, sizeof(b));
+        }
+        s.load();
+        s.g->debug(7, games::rb::M_LOG);
+        int trails = 0, all_trails = 0;
+        const games::Menu *m = s.g->menu();
+        if (m && m->open) {
+            sscanf(m->body, "%d of %d trails  \xC2\xB7  %d of %d summits", &trails, &all_trails, &reached[k], &summits[k]);
+        }
+        s.n = s.save(b);
+        kept = k == 0 ? peek<uint16_t>(b, AT_SUMMITS) : kept;
+    }
+    printf("    all 16 bits set: the Logbook says %d of %d summits, %d of %d from the save written next, which keeps 0x%04x\n", reached[0], summits[0], reached[1], summits[1],
+           unsigned(kept));
+    check(summits[0] > 0 && reached[0] == summits[0] && reached[1] == summits[1], "summits reached past the land's own are cleared as a save loads: never more than the land has");
+    check(kept == 0xFFFF, "the save written next keeps the bits past the land's summits as they came, for the older build");
 }
 
 // Debug 68 (set down where a place's trail ends) at every place of a new driver's first land, most of them past the
