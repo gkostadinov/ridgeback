@@ -55,6 +55,7 @@ void Ridgeback::start(bool demo, bool keep_land)
     demo_ = demo, over_ = false, events_ = 0;
     reveal_t_ = 0;  // (a part's reveal ends with its run: not on into the title or the next driver's)
     welcome_ = !demo;
+    way_n_ = way_n_open_ = 0;  // (Easy's way along the trails: the last driver's no more)
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
     days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
@@ -745,6 +746,7 @@ void Ridgeback::step(float dt, const Input &input_in)
     if (!demo_) {
         progress(dt);
     }
+    way_step(dt);
     chase(dt, input);
     winch_aim_wait_ -= dt;
     if (winch_aim_wait_ <= 0) {  // where the winch would go now (shown while slow)

@@ -378,6 +378,31 @@ private:
     // a new driver's first steps: the camp's card once, as the run starts, saying where to start (a save gone on with:
     // none)
     bool welcome_ = false;
+    // Easy's compass along the trails: the way to what it points at by the trail points (A*, WAY_STEPS points a
+    // frame, afresh every 2.5 s or at once for another target), and the point on it 25 m on that the arrow shows
+    static constexpr int WAY_OPEN = 256, WAY_KEEP = 40, WAY_STEPS = 100;
+    struct WayItem {
+        float f, g;  // (the way so far and on to the target as the crow flies; the way so far)
+        int16_t i;
+    };
+    static bool way_later(const WayItem &a, const WayItem &b)  // (the open points as a heap: the shortest on top)
+    {
+        return a.f > b.f;
+    }
+    float way_g_[MAX_TRAIL];
+    int16_t way_from_[MAX_TRAIL];
+    uint16_t way_seen_[MAX_TRAIL] = {};  // (a point's way_g_ and way_from_ are this search's when it is way_gen_)
+    uint16_t way_gen_ = 0;
+    WayItem way_open_[WAY_OPEN];
+    int way_n_open_ = 0, way_dst_ = -1;  // the search's open points (0: none under way), the point it looks for
+    uint32_t way_land_ = 0;              // the land (seed) and the target the way is for
+    float way_rough_ = -1;
+    V3 way_for_{};
+    int16_t way_[WAY_KEEP];  // the way found, from the truck's end (its first WAY_KEEP points)
+    int way_n_ = 0, way_at_ = 0;
+    bool way_whole_ = false;  // it reaches the target's trail point
+    float way_wait_ = 0;
+    V3 way_aim_{};
     // a call on the radio now and then: another driver stuck near by, a recovery job (paid what a tow would cost them)
     float call_wait_ = 360;
     Job call_;
@@ -960,6 +985,12 @@ private:
 
     bool target(V3 *t) const;
     bool guide(V3 *t) const;  // with no target: what the compass suggests (dimmed)
+    void way_step(float dt);  // Easy's compass along the trails
+    void way_begin(V3 t);
+    void way_push(int i, float g, int from);
+    void way_expand();
+    void way_found();
+    int trail_point_near(V3 p) const;
 
     void draw_tilt(uint16_t *fb) const;
 

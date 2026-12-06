@@ -338,6 +338,14 @@ public:
     {
         return trail_link_[i];
     }
+    int trail_joints(int i, const int16_t **to) const  // the points of other trails joined to point i (*to), how many
+    {
+        if (i < 0 || size_t(i + 1) >= joint_a_.size()) {
+            return 0;
+        }
+        *to = joint_b_.data() + joint_a_[size_t(i)];
+        return joint_a_[size_t(i + 1)] - joint_a_[size_t(i)];
+    }
     // set by the game: where mud lands, what the gates let through
     Splats *splats = nullptr;
     Ripples *ripples = nullptr;

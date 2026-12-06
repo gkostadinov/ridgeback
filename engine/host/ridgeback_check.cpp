@@ -365,6 +365,23 @@ void compass_pixels(games::Game &g, int *bright, int *dim)
     }
 }
 
+// The compass's arrow: where its pixels of the bright colour are, as a bit set over the box round it.
+void compass_shape(games::Game &g, uint64_t shape[16])
+{
+    static uint16_t fb[games::W * games::H];
+    g.render(fb);
+    memset(shape, 0, 16 * sizeof(uint64_t));
+    const uint16_t bright = uint16_t(((255 & 0xF8) << 8) | ((170 & 0xFC) << 3) | (70 >> 3));
+    for (int y = 0; y < 29; ++y) {
+        for (int x = 0; x < 29; ++x) {
+            if (fb[(78 - 14 + y) * games::W + games::W / 2 - 14 + x] == bright) {
+                const int b = y * 29 + x;
+                shape[b >> 6] |= uint64_t(1) << (b & 63);
+            }
+        }
+    }
+}
+
 // With nothing to follow, the compass suggests (dimmer): the trail of the day's sign, or below a quarter tank the
 // nearest camp, which the fuel's warning names; with a job, it points at the job.
 void compass_hints()
@@ -410,6 +427,39 @@ void compass_hints()
     check(bright[2] > 10 && !dim[2], "a job: the compass points at it");
 }
 
+// On Easy the compass leads along the trails (its way found over a few frames): for a job taken at the first camp, the
+// arrow turns from the straight one Normal shows, for one of the three jobs at least, and is drawn for all of them.
+void easy_way()
+{
+    int drawn = 0, turned = 0;
+    for (int j = 0; j < 3; ++j) {
+        auto g = games::make_ridgeback();
+        g->reset(1, false);
+        Input easy, normal, pick;
+        easy.level = 0, normal.level = 1;
+        g->step(DT, easy);  // (the first card)
+        pick.choice = 0, pick.level = 0;
+        g->step(DT, pick);  // its job board
+        pick.choice = j;
+        g->step(DT, pick);
+        for (int i = 0; i < 20; ++i) {
+            g->step(DT, easy);
+        }
+        uint64_t a[16], b[16];
+        compass_shape(*g, a);
+        g->step(DT, normal);
+        compass_shape(*g, b);
+        int na = 0;
+        for (const uint64_t w : a) {
+            na += __builtin_popcountll(w);
+        }
+        drawn += na > 10;
+        turned += memcmp(a, b, sizeof(a)) != 0;
+    }
+    printf("    Easy's compass for the first camp's three jobs: drawn for %d, turned from the straight arrow for %d\n", drawn, turned);
+    check(drawn == 3 && turned > 0, "on Easy the compass leads along the trails");
+}
+
 // The pause card's goal (the game's words): the achievement nearest done, as the title's notes have it.
 void goal_line()
 {
@@ -446,6 +496,7 @@ int main()
     first_steps();
     compass_hints();
     goal_line();
+    easy_way();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

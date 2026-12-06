@@ -2,6 +2,8 @@
 // Ridgeback's truck as it looks this frame, the pilot, the minimap, compass and map (the class: ridgeback_game.h).
 #include "ridgeback_game.h"
 
+#include <algorithm>
+
 namespace games {
 namespace rb {
 
@@ -323,6 +325,144 @@ bool Ridgeback::guide(V3 *t) const
     return true;
 }
 
+// Easy's compass, each frame: the way to what it points at along the trails (so never across a cliff or a river),
+// found WAY_STEPS trail points a frame and afresh every 2.5 s, and the point on it 25 m on, for the arrow (way_aim_).
+// Straight at it near it, on a trail's flags, or with no way there.
+void Ridgeback::way_step(float dt)
+{
+    V3 t{};
+    const bool on = level_ == 0 && !demo_ && ch_ < 0 && (target(&t) || guide(&t)) && flat_dist(t, truck_.p) > 30;
+    if (!on || way_land_ != world_.seed() || way_rough_ != world_.rough() || flat_dist(t, way_for_) > 20) {
+        way_n_ = way_n_open_ = 0, way_wait_ = 0;  // (another target, another land: its way at once; meanwhile straight)
+        way_land_ = world_.seed(), way_rough_ = world_.rough(), way_for_ = t;
+        if (!on) {
+            return;
+        }
+    }
+    if ((way_wait_ -= dt) <= 0 && way_n_open_ == 0) {
+        way_wait_ = 2.5f;
+        way_begin(t);
+    }
+    for (int k = 0; k < WAY_STEPS && way_n_open_ > 0; ++k) {
+        way_expand();
+    }
+    if (way_n_ == 0) {
+        return;
+    }
+    // the truck's place on the way (on along it, never back), and the point 25 m on along the way from there (so a
+    // way that doubles back past the truck still takes it round, and off the way the arrow leads back onto it ahead)
+    const V3 *pts = world_.trail_points();
+    auto off = [&](int k) {
+        return flat_dist(pts[way_[k]], truck_.p);
+    };
+    while (way_at_ + 1 < way_n_ && off(way_at_ + 1) <= off(way_at_)) {
+        ++way_at_;
+    }
+    int k = way_at_;
+    for (float along = 0; k + 1 < way_n_ && along < 25; ++k) {
+        along += flat_dist(pts[way_[k]], pts[way_[k + 1]]);
+    }
+    way_aim_ = way_whole_ && k == way_n_ - 1 && off(k) < 25 ? t : pts[way_[k]];  // (its end near: the target itself)
+}
+
+void Ridgeback::way_begin(V3 t)
+{
+    way_for_ = t, way_n_open_ = 0;
+    const int from = trail_point_near(truck_.p), to = trail_point_near(t);
+    if (from < 0 || to < 0) {
+        way_n_ = 0;
+        return;
+    }
+    if (++way_gen_ == 0) {  // (the marks come round again: all of them old)
+        memset(way_seen_, 0, sizeof(way_seen_));
+        way_gen_ = 1;
+    }
+    way_dst_ = to;
+    way_push(from, 0, -1);
+}
+
+void Ridgeback::way_push(int i, float g, int from)
+{
+    if (way_seen_[i] == way_gen_ && g >= way_g_[i]) {
+        return;
+    }
+    way_seen_[i] = way_gen_, way_g_[i] = g, way_from_[i] = int16_t(from);
+    if (way_n_open_ < WAY_OPEN) {
+        const V3 a = world_.trail_points()[i], b = world_.trail_points()[way_dst_];
+        way_open_[way_n_open_++] = {g + sqrtf(sq(a.x - b.x) + sq(a.z - b.z)), g, int16_t(i)};
+        std::push_heap(way_open_, way_open_ + way_n_open_, way_later);
+    }
+}
+
+// The search's next point: the open one whose way, on as the crow flies, is shortest.
+void Ridgeback::way_expand()
+{
+    std::pop_heap(way_open_, way_open_ + way_n_open_, way_later);
+    const WayItem it = way_open_[--way_n_open_];
+    const int i = it.i;
+    if (it.g > way_g_[i]) {
+        return;  // (reached since by a shorter way)
+    }
+    if (i == way_dst_) {
+        way_found();
+        way_n_open_ = 0;
+        return;
+    }
+    const V3 *pts = world_.trail_points();
+    auto go = [&](int q) {
+        way_push(q, it.g + sqrtf(sq(pts[q].x - pts[i].x) + sq(pts[q].z - pts[i].z)), i);
+    };
+    if (world_.trail_next(i) >= 0) {
+        go(world_.trail_next(i));
+    }
+    if (i > 0 && world_.trail_next(i - 1) == i) {
+        go(i - 1);
+    }
+    const int16_t *to = nullptr;
+    for (int k = 0, n = world_.trail_joints(i, &to); k < n; ++k) {
+        go(to[k]);
+    }
+    if (way_n_open_ == 0) {
+        way_n_ = 0;  // (no way there: straight at it)
+    }
+}
+
+// Found: the way from the truck's end, its first WAY_KEEP points (the last of the walk back from the target).
+void Ridgeback::way_found()
+{
+    int16_t ring[WAY_KEEP];
+    int n = 0;
+    for (int i = way_dst_; i >= 0 && n <= MAX_TRAIL; i = way_from_[i]) {
+        ring[n % WAY_KEEP] = int16_t(i), ++n;
+    }
+    const int keep = std::min(n, int(WAY_KEEP));
+    for (int k = 0; k < keep; ++k) {
+        way_[k] = ring[(n - 1 - k) % WAY_KEEP];
+    }
+    way_n_ = keep, way_at_ = 0, way_whole_ = n <= WAY_KEEP;
+}
+
+// The trail point nearest p: of the pieces in its 32 m cell, else of them all.
+int Ridgeback::trail_point_near(V3 p) const
+{
+    const V3 *pts = world_.trail_points();
+    int seg = -1;
+    world_.trail_distance(p.x, p.z, nullptr, nullptr, &seg);
+    if (seg >= 0) {
+        const int j = world_.trail_next(seg);
+        return j >= 0 && flat_dist(pts[j], p) < flat_dist(pts[seg], p) ? j : seg;
+    }
+    int best = -1;
+    float bd = 1e18f;
+    for (int i = 0; i < world_.trail_count(); ++i) {
+        const float d = sq(pts[i].x - p.x) + sq(pts[i].z - p.z);
+        if (d < bd) {
+            bd = d, best = i;
+        }
+    }
+    return best;
+}
+
 // The tilt gauge, beside the minimap when the truck leans: the truck from behind (roll) and from the
 // side (pitch), amber past 30 degrees, red (blinking) past 38: a rollover warned before it comes.
 void Ridgeback::draw_tilt(uint16_t *fb) const
@@ -430,6 +570,9 @@ void Ridgeback::draw_compass(uint16_t *fb) const
     const bool sure = target(&t);
     if (!sure && !guide(&t)) {
         return;
+    }
+    if (way_n_ > 0 && way_land_ == world_.seed() && flat_dist(t, way_for_) < 20) {
+        t = way_aim_;  // (Easy: the way there along the trails)
     }
     const float want = atan2f(t.x - truck_.p.x, t.z - truck_.p.z), have = atan2f(cam_.fwd.x, cam_.fwd.z);
     const float a = angle_diff(have, want);
