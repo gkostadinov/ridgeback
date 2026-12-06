@@ -1043,7 +1043,7 @@ void Ridgeback::describe(const Job &j, char *out, int cap, char *note, int ncap)
         if (world_.site(j.to).kind == CABIN && !(restored_ >> j.to & 1)) {
             snprintf(out, size_t(cap), "Supplies %d/%d: %s", supplies_[j.to] + 1, CABIN_LOADS, to);  // (short: a row shows ~30 letters)
         } else {
-            snprintf(out, size_t(cap), "%s%d crate%s: %s", j.fragile ? "Fragile " : "", j.crates, j.crates > 1 ? "s" : "", to);
+            snprintf(out, size_t(cap), "%d %scrate%s: %s", j.crates, j.fragile ? "fragile " : "", j.crates > 1 ? "s" : "", to);  // (as the board's row)
         }
         break;
     case J_SCOUT:

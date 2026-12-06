@@ -5652,6 +5652,105 @@ void no_time_steps()
     check(b.to(a) == 0 && finite && c.to(b) > 5 && loads, "a step of no time (none, less, NaN): the world waits and goes on as before");
 }
 
+// Stuck with the boards' tip due (a fallen trunk ahead, low range and the lockers in), in each way to drive: the tip
+// begins its sentence with a capital ("Stuck? Tap ..."). Every fragile load the job boards offer, taken: its message,
+// the board's "In hand" and the field card name it as the board's row does ("1 fragile crate"). Each whole, as the app
+// draws it.
+void two_lines()
+{
+    constexpr const char *WAYS[3] = {"touch", "tilt", "a controller"};
+    int seen = 0, caps = 0, whole = 0;
+    for (int way = 0; way < 3; ++way) {
+        auto g = games::make_ridgeback();
+        g->reset(1, false);
+        welcomed(*g);
+        g->debug(20, 8);  // (the first truck, its parts at their first tier: lockers to put in)
+        g->debug(42, 0);  // (a gale's trunk down across a trail near the camp, and the truck 4 m before it)
+        g->debug(43, 4);
+        Input go;
+        go.y = 1, go.absolute = way == 1, go.pad = way == 2;
+        for (int b = 0; b < 2; ++b) {  // (low range, the lockers in)
+            Input in = go;
+            in.button = b;
+            g->step(DT, in);
+        }
+        char said[96] = "";
+        uint32_t seq = 0;
+        for (int i = 0; i < 30 * 10 && !said[0]; ++i) {
+            g->step(DT, go);
+            g->take_events();
+            Hud h;
+            g->hud(&h);
+            if (h.toast_seq != seq && !strncmp(h.toast, "Stuck? ", 7)) {
+                snprintf(said, sizeof(said), "%s", h.toast);
+            }
+            seq = h.toast_seq;
+        }
+        seen += said[0] != 0, caps += said[0] && isupper(uint8_t(said[7]));
+#ifdef APP_FONT
+        whole += said[0] && note_fits(said);
+#else
+        whole += said[0] != 0;
+#endif
+        printf("    %s: \"%s\"\n", WAYS[way], said);
+    }
+    int loads = 0, worded = 0, fit = 0, most = 0;
+    char first[3][160] = {};
+    for (uint32_t jobs = 0; jobs < 20; ++jobs) {
+        for (int r = 0; r < 3; ++r) {
+            Scene s;
+            poke<uint64_t>(s.blob, AT_FOUND, ~uint64_t(0));
+            poke<int32_t>(s.blob, AT_REP, 1500);  // (well known: fragile loads offered oftener)
+            s.blob[AT_OPENED] = 4;
+            s.blob[AT_TIERS + games::rb::P_RACK] = uint8_t(jobs % 4);  // (and loads of one crate to four)
+            poke<uint32_t>(s.blob, AT_JOBS, jobs);
+            s.load();
+            Input tap, pick, take;
+            tap.action = true, pick.choice = 0, take.choice = r;
+            s.step(tap);
+            s.step(pick);
+            const games::Menu *m = s.g->menu();
+            if (!m || !m->open || !strstr(m->sub[r], " fragile crate")) {
+                continue;
+            }
+            s.step(take);
+            char said[8][96];
+            const int n = messages(s, said, 8, 3);
+            const char *took = "";
+            for (int k = 0; k < n; ++k) {
+                took = strstr(said[k], ": follow the compass") ? said[k] : took;
+            }
+            char got[3][160];
+            snprintf(got[0], sizeof(got[0]), "%s", took);
+            s.g->debug(7, games::rb::M_JOBS);
+            snprintf(got[1], sizeof(got[1]), "%s", s.g->menu()->body + (strncmp(s.g->menu()->body, "In hand: ", 9) ? 0 : 9));
+            bool cards_whole = true;
+#ifdef APP_FONT
+            cards_whole = card_cut(*s.g->menu()) == nullptr;
+#endif
+            s.g->debug(7, games::rb::M_FIELD);
+            snprintf(got[2], sizeof(got[2]), "%s", s.g->menu()->body);
+#ifdef APP_FONT
+            cards_whole = cards_whole && card_cut(*s.g->menu()) == nullptr && note_fits(got[0]);
+#endif
+            int ok = 0;
+            for (int k = 0; k < 3; ++k) {
+                int crates = 0, at = 0;
+                ok += sscanf(got[k], "%d fragile crate%n", &crates, &at) == 1 && at > 0 && crates > 0;
+                most = std::max(most, crates);
+            }
+            ++loads, worded += ok == 3, fit += cards_whole;
+            if (loads == 1) {
+                memcpy(first, got, sizeof(first));
+            }
+        }
+    }
+    printf("    a fragile load taken: \"%s\"; the board: \"In hand: %s\"; the field card: \"%.40s...\"\n", first[0], first[1], first[2]);
+    printf("    the boards' tip seen %d of 3, with a capital %d, whole %d; fragile loads taken %d (up to %d crates): worded as the row %d, whole %d\n",
+           seen, caps, whole, loads, most, worded, fit);
+    check(seen == 3 && caps == 3 && whole == 3 && loads > 0 && worded == loads && fit == loads, "\"Stuck? Tap ...\" begins with a capital, and a fragile load taken is named as the board's row has it, each whole");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -5745,6 +5844,7 @@ int main()
     test_mode();
     marks_past_nought();
     no_time_steps();
+    two_lines();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

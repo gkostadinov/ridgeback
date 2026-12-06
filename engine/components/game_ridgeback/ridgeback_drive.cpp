@@ -1394,7 +1394,7 @@ void Ridgeback::progress(float dt)
             toast("A wheel spins on its own (open axles): winch up, or fit lockers at a camp's garage");
             spin_tip_t_ = 60, ++spin_tips_;
         } else if (boards_ > 0 && boards_t_ <= 0 && spin_tip_t_ <= 0) {
-            toast("Stuck? %s to lay traction boards (%d left)", act(false), boards_);
+            toast("Stuck? %s to lay traction boards (%d left)", act(true), boards_);
             spin_tip_t_ = 60;
         }
     }
