@@ -4422,15 +4422,16 @@ void outlines_go_first()
 // of the app's 13 px, 352 pixels wide, with each driver's name (Hawk's lost the note's last word).
 void settings_note()
 {
-#if defined(APP_FONT) && defined(RB_SETTINGS_NOTE)
-    static const char *const names[4] = {"Fox", "Hawk", "Bear", "Elk"};  // (the app's)
+#if defined(APP_FONT) && defined(RB_SETTINGS_NOTE) && defined(RB_DRIVER_NAMES)
+    static const char *const names[] = RB_DRIVER_NAMES;  // (the app's)
+    constexpr int N = int(sizeof(names) / sizeof(names[0]));
     int whole = 0;
     for (const char *name : names) {
         char note[112];  // (the app's buffer)
         whole += snprintf(note, sizeof(note), RB_SETTINGS_NOTE, name) < int(sizeof(note)) && fits(0, 400 - 48, 2, note);
     }
-    printf("    the settings card's note: whole for %d of the 4 drivers\n", whole);
-    check(whole == 4, "the settings card's note is whole in its two lines with every driver's name");
+    printf("    the settings card's note: whole for %d of the %d drivers\n", whole, N);
+    check(N == 4 && whole == N, "the settings card's note is whole in its two lines with every driver's name");
 #else
     printf("    (the app's font or its settings note is not beside the engine: the note not measured)\n");
 #endif

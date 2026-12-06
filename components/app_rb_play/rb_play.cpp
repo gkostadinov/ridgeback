@@ -140,7 +140,7 @@ constexpr float BAT_OFFSET_C = 20, BAT_ALARM_C = 55;
 constexpr int64_t HEAT_LOOK_US = 2000000;
 constexpr int64_t HEAT_FRAME_US[3] = {0, 50000, 66667};  // a frame's shortest time: cool, warm, hot
 // the drivers: each a name and a colour, and an expedition of their own
-const char *const DRIVER_NAMES[RB_DRIVERS] = {"Fox", "Hawk", "Bear", "Elk"};
+const char *const DRIVER_NAMES[RB_DRIVERS] = RB_DRIVER_NAMES;  // (rb_settings_note.h: the host check measures the note with them)
 constexpr uint32_t DRIVER_COLOURS[RB_DRIVERS] = {RUST, 0x4F7FA8, MOSS, BRASS_D};
 static_assert(RB_BOARD_CAP >= games::RIDGEBACK_BOARD_CAP, "the trail board's room");
 static_assert(int(RB_SAVE_NEWER) == games::RIDGEBACK_SAVE_NEWER && int(RB_SAVE_DAMAGED) == games::RIDGEBACK_SAVE_DAMAGED, "a save's states");
