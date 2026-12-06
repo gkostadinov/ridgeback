@@ -84,9 +84,8 @@ static struct {
     bool has_photo[RB_DRIVERS];
     uint16_t *photo_new[RB_DRIVERS];
     uint8_t photo_want, photo_gone;  // (a bit each: one waiting; removed)
-    // a driver's photo refused for room: the entries available then, plus one (0: none), tried again only once more
-    // are; and room_for's warning for the copy and the photo: the entries available it was said with, plus one
-    size_t photo_room[RB_DRIVERS], copy_said, photo_said;
+    // the warnings said as say has them: room_for's for the copy and the photo, and the photo's that doesn't go through
+    size_t copy_said, photo_said, photo_write_said;
     uint8_t *board, *board_new, *board_out;  // the trail board read at start, the one to write next and its copy (PSRAM)
     int board_len, board_new_len;
     bool board_locked;  // one there this build can't keep whole (a later build's): kept as it is, never written over
@@ -401,9 +400,23 @@ static void want_last(int driver, const uint8_t *data, int len)
     xTaskNotify(M.main_task, ASK_LAST, eSetBits);
 }
 
+// Whether a warning is said, with this many NVS entries available: each time without said; with it, the first time,
+// then only with more available than it was said with (said: those, plus one; its caller's 0 once one goes through).
+static bool say(size_t available, size_t *said)
+{
+    if (said && available < *said) {
+        return false;
+    }
+    if (said) {
+        *said = available + 1;
+    }
+    return true;
+}
+
 // A blob written and committed (data NULL: its key erased). One that doesn't go through is logged with how full NVS
-// is, and its error returned (ESP_ERR_NVS_NOT_ENOUGH_SPACE: the storage is full): the pause card says so.
-static esp_err_t write_blob(const char *key, const void *data, size_t len, const char *what)
+// is (said: as say's), and its error returned (ESP_ERR_NVS_NOT_ENOUGH_SPACE: the storage is full): the pause card
+// says so.
+static esp_err_t write_blob(const char *key, const void *data, size_t len, const char *what, size_t *said)
 {
     nvs_handle_t h;
     esp_err_t err = nvs_open(GAMES_NS, NVS_READWRITE, &h);
@@ -414,9 +427,15 @@ static esp_err_t write_blob(const char *key, const void *data, size_t len, const
         }
         nvs_close(h);
     }
-    if (err != ESP_OK) {
-        nvs_stats_t stats = {0};
-        nvs_get_stats(NULL, &stats);
+    if (err == ESP_OK) {
+        if (said) {
+            *said = 0;
+        }
+        return err;
+    }
+    nvs_stats_t stats = {0};
+    nvs_get_stats(NULL, &stats);
+    if (say(stats.available_entries, said)) {
         ESP_LOGW(TAG, "%s wasn't written (%s): NVS %u of %u entries used, %u available", what, esp_err_to_name(err), (unsigned)stats.used_entries,
                  (unsigned)stats.total_entries, (unsigned)stats.available_entries);
     }
@@ -435,17 +454,17 @@ static size_t blob_entries(size_t len)
 // erased), so it never takes the room the saves, last expeditions and the board need. (A copy kept with less, sized to
 // the board's length then and one driver's writes after it, cost the board's writes and saves on a nearly full NVS:
 // the board grows, and the other drivers' first saves and last expeditions in this build follow.) Without:
-// ESP_ERR_NVS_NOT_ENOUGH_SPACE, logged once for each change in the entries available (said: the kind's, as they were
-// when it last was, plus one).
+// ESP_ERR_NVS_NOT_ENOUGH_SPACE, logged as say has it (said: the kind's; the entries available move by a few with most
+// saves, either way).
 static esp_err_t room_for(size_t len, const char *what, size_t *said)
 {
     nvs_stats_t stats = {0};
     const size_t need = blob_entries(len) + blob_entries(RB_BOARD_CAP) + blob_entries(RB_SAVE_CAP) + 8;
     if (nvs_get_stats(NULL, &stats) == ESP_OK && stats.available_entries >= need) {
+        *said = 0;
         return ESP_OK;
     }
-    if (*said != stats.available_entries + 1) {
-        *said = stats.available_entries + 1;
+    if (say(stats.available_entries, said)) {
         ESP_LOGW(TAG, "%s wasn't written: NVS %u entries available, %u wanted (the saves' room kept)", what, (unsigned)stats.available_entries,
                  (unsigned)need);
     }
@@ -473,7 +492,7 @@ static esp_err_t write_board(void)
         ESP_LOGW(TAG, "the trail board there is another build's: not written over");
         return ESP_ERR_INVALID_STATE;
     }
-    return len > 0 ? write_blob(BOARD_KEY, M.board_out, (size_t)len, "the trail board") : ESP_OK;
+    return len > 0 ? write_blob(BOARD_KEY, M.board_out, (size_t)len, "the trail board", NULL) : ESP_OK;
 }
 static void want_back(void)
 {
@@ -504,7 +523,7 @@ static esp_err_t write_save(void)
         if (len > 0 && M.locked[driver]) {  // (one this build can't read: kept as it is until it is copied aside)
             ESP_LOGW(TAG, "driver %d's save can't be read here: not written over", driver + 1);
             err = ESP_ERR_INVALID_STATE;
-        } else if (len > 0 && (err = write_blob(SAVE_KEYS[driver], M.save_out, (size_t)len, "the save")) != ESP_OK) {
+        } else if (len > 0 && (err = write_blob(SAVE_KEYS[driver], M.save_out, (size_t)len, "the save", NULL)) != ESP_OK) {
             taskENTER_CRITICAL(&M.lock);  // (still as the game left it, unless it asked again meanwhile: that one then)
             if (M.save_len[driver] == 0) {
                 M.save_len[driver] = len;
@@ -532,7 +551,7 @@ static esp_err_t copy_aside(int d)
         nvs_close(h);
     }
     if (err == ESP_OK && blob) {
-        err = write_blob(ASIDE_KEYS[d], blob, len, "the save set aside");
+        err = write_blob(ASIDE_KEYS[d], blob, len, "the save set aside", NULL);
     }
     heap_caps_free(blob);
     if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
@@ -604,7 +623,7 @@ static esp_err_t keep_copies(int *tried)
         } else if (!keep) {
             ESP_LOGI(TAG, "driver %d's save from another build: the copy aside there kept (%u bytes)", d + 1, (unsigned)there);
         } else if ((err = room_for((size_t)len, "the save from another build", &M.copy_said)) == ESP_OK &&
-                   (err = write_blob(ASIDE_KEYS[d], blob, (size_t)len, "the save from another build")) == ESP_OK) {
+                   (err = write_blob(ASIDE_KEYS[d], blob, (size_t)len, "the save from another build", NULL)) == ESP_OK) {
             ESP_LOGI(TAG, "driver %d's save from another build (%d bytes) kept aside before this one writes over it", d + 1, len);
         }
         if (err != ESP_OK) {
@@ -637,7 +656,7 @@ static esp_err_t write_last(int *tried)
             continue;
         }
         ++*tried;
-        const esp_err_t err = write_blob(LAST_KEYS[driver], len > 0 ? M.last_out : NULL, (size_t)len, "the last expedition");
+        const esp_err_t err = write_blob(LAST_KEYS[driver], len > 0 ? M.last_out : NULL, (size_t)len, "the last expedition", NULL);
         if (err != ESP_OK) {
             taskENTER_CRITICAL(&M.lock);  // (still as the game left it, unless it asked again meanwhile: that one then)
             if (M.last_new_len[driver] < 0) {
@@ -651,8 +670,9 @@ static esp_err_t write_last(int *tried)
 }
 // Each driver's photo waiting, written (or removed: its key erased); a driver's first only with room to spare
 // (room_for). What each came to is the game's, for its driver (rb_play_photo_written). One that doesn't go through
-// waits to be tried again after the next save; one refused for room only once more entries are available (something
-// erased, or a blob written shorter): until then it is neither tried nor said again.
+// waits to be tried again after the next save (logged as say has it), even with no more room than before: a write
+// that doesn't go through still moves NVS on (for each page it fills, the one with the most erased entries is copied
+// and erased), and the saves after it find room more often than without.
 static void write_photo(void)
 {
     static uint8_t blob[RB_PHOTO_BYTES];  // (app_main's: a copy taken out of the lock)
@@ -667,18 +687,11 @@ static void write_photo(void)
         if (!want) {
             continue;
         }
-        nvs_stats_t stats = {0};
-        esp_err_t err = ESP_OK;
-        if (!gone && M.photo_room[driver] > 0 && nvs_get_stats(NULL, &stats) == ESP_OK && stats.available_entries < M.photo_room[driver]) {
-            err = ESP_ERR_NVS_NOT_ENOUGH_SPACE;  // (no more room than when it was refused: it waits, untried)
-        } else {
-            err = gone || kept_there(PHOTO_KEYS[driver]) ? ESP_OK : room_for(RB_PHOTO_BYTES, "the photo", &M.photo_said);
-            if (err == ESP_OK) {
-                err = write_blob(PHOTO_KEYS[driver], gone ? NULL : blob, RB_PHOTO_BYTES, "the photo");
-            }
-            M.photo_room[driver] = err == ESP_ERR_NVS_NOT_ENOUGH_SPACE && nvs_get_stats(NULL, &stats) == ESP_OK ? stats.available_entries + 1 : 0;
-            rb_play_photo_written(driver, err);
+        esp_err_t err = gone || kept_there(PHOTO_KEYS[driver]) ? ESP_OK : room_for(RB_PHOTO_BYTES, "the photo", &M.photo_said);
+        if (err == ESP_OK) {
+            err = write_blob(PHOTO_KEYS[driver], gone ? NULL : blob, RB_PHOTO_BYTES, "the photo", &M.photo_write_said);
         }
+        rb_play_photo_written(driver, err);
         if (err != ESP_OK) {
             taskENTER_CRITICAL(&M.lock);  // (in its place still, or a newer one the game asked for meanwhile)
             M.photo_want |= (uint8_t)(1 << driver);

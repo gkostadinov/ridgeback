@@ -71,7 +71,7 @@ typedef struct {
     // they are)
     void (*want_prefs)(const rb_prefs_t *prefs);
     // a new badge photo (RB_PHOTO_BYTES), or NULL: removed. Answered by rb_play_photo_written; one not kept is tried
-    // again after each save until it is (one refused for room, once more room is free).
+    // again after each save until it is.
     void (*want_photo)(int driver, const uint16_t *photo);
     void (*want_back)(void);  // the player asked to leave (to Vibe Mode)
     void (*want_board)(const uint8_t *data, int len);  // the trail board changed (at most RB_BOARD_CAP)
