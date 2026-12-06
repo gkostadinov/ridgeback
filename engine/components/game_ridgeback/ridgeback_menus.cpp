@@ -1080,7 +1080,7 @@ void Ridgeback::choose(int c)
             if (p >= 0 && p != pennant_ && (pennants_ >> p & 1)) {
                 pennant_ = uint8_t(p);
                 toast("%s pennant on the aerial", PENNANT_NAMES[p]);
-                events_ |= EV_SAVE;
+                events_ |= EV_POWER | EV_SAVE;
             }
             open_menu(M_PAINT3);
         }
