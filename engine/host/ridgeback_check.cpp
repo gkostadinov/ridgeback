@@ -564,7 +564,7 @@ void standing()
             s.step(tap);
             s.step(pick);
             const games::Menu *m = s.g->menu();
-            b.says = b.says || (m && strstr(m->body, "Known as you are, fragile loads pay +70%"));
+            b.says = b.says || (m && strstr(m->body, "Known as you are, fragile loads pay +70%, not the usual +30%."));
             for (int r = 0; r < 3 && m && m->open; ++r) {
                 b.frag[jobs][r] = strstr(m->sub[r], " fragile crate") != nullptr;  // (the row is the place; the load under it)
                 b.pay[jobs][r] = atoi(m->note[r] + 1);
@@ -752,7 +752,7 @@ void newer_save()
           "one that isn't a save, or is cut short: refused the same");
 }
 
-// The new expedition card's rows (the family's next land, start over, a land of your own) end an expedition only on
+// The new expedition card's rows (the family's next land, a land of your own, start over) end an expedition only on
 // a second tap within 5 s: the first says so and has it saved as it stands (the app sets that save aside as the last
 // expedition when ridgeback_ended() says, once); a tap after 5 s, or after the card was closed, is a first tap again.
 void ending()
@@ -773,7 +773,7 @@ void ending()
     };
     const uint32_t first = land();
     Input over, closed, none;
-    over.choice = 1, closed.choice = -2;  // start over from scratch; the card's way out
+    over.choice = 2, closed.choice = -2;  // start over from scratch; the card's way out
     auto tap = [&](const Input & in) {
         g->step(DT, in);
         return g->take_events();
@@ -781,11 +781,11 @@ void ending()
     g->debug(7, 8);  // the new expedition card (M_CONFIRM)
     const uint32_t ev = tap(over);
     const games::Menu *m = g->menu();
-    const bool asked = m && m->open && !strcmp(m->note[1], "Tap again") && (ev & games::EV_SAVE) && land() == first && !games::ridgeback_ended(*g);
+    const bool asked = m && m->open && !strcmp(m->note[2], "Tap again") && (ev & games::EV_SAVE) && land() == first && !games::ridgeback_ended(*g);
     for (int i = 0; i < 6 * 30; ++i) {  // (6 s, the card up: the tap waited for goes)
         tap(none);
     }
-    const bool lapsed = !m->note[1][0];
+    const bool lapsed = !m->note[2][0];
     tap(over);
     tap(closed);
     g->debug(7, 8);
@@ -803,7 +803,7 @@ void ending()
         const uint32_t twice = tap(pick);
         return waits && land() != was && (twice & games::EV_SAVE) && games::ridgeback_ended(*g) && !games::ridgeback_ended(*g);
     };
-    const bool next = ends(0), own = ends(2);
+    const bool next = ends(0), own = ends(1);
     printf("    asked %d, lapsed %d, kept %d, ended %d; the family's next land %d, a land of your own %d\n", asked, lapsed, kept, ended, next, own);
     check(asked && lapsed && kept && ended && next && own, "every row that ends the expedition does so only on a second tap within 5 s");
 }
@@ -1279,7 +1279,7 @@ void family_lands()
         }
         g->debug(7, 8);  // the new expedition card (M_CONFIRM)
         Input pick;
-        pick.choice = k == 2 ? 2 : 0;  // a new land, same trucks; a land of your own
+        pick.choice = k == 2 ? 1 : 0;  // a new land, same trucks; a land of your own
         g->step(DT, pick);
         g->step(DT, pick);  // (tapped again: it ends this expedition)
         for (int i = 0; i < 10; ++i) {
@@ -1654,7 +1654,7 @@ void words()
         Input drop;
         drop.choice = 4;  // (abandoned)
         step(drop);
-        for (int row = 1; row <= 2; ++row) {  // (start over, a land of your own: waiting for the second tap, then closed)
+        for (int row = 1; row <= 2; ++row) {  // (a land of your own, start over: waiting for the second tap, then closed)
             Input once;
             once.choice = row;
             g->debug(7, 8);
@@ -2280,7 +2280,7 @@ void trucks()
     Input pick;
     pick.choice = 1;
     g->step(DT, pick);  // its card
-    const bool told = strstr(m->body, "Comes with Tyres: Mud 33") != nullptr;
+    const bool told = strstr(m->body, "Comes with tyres: Mud 33.") != nullptr;
     for (int i = 0; i < 3; ++i) {
         g->step(DT, pick);  // bought; its card again; driven
         g->take_events();
@@ -3053,14 +3053,14 @@ void land_weather_and_places()
     gr->load(blob, n);
     gr->debug(7, 8);  // the new expedition card (M_CONFIRM)
     const bool rougher =
-        !strcmp(gr->menu()->sub[0], "Rougher; the family's next, their times shared") && !strcmp(gr->menu()->sub[2], "Same trucks, rougher; no one else drives it");
+        !strcmp(gr->menu()->sub[0], "Rougher; the family's next, their times shared") && !strcmp(gr->menu()->sub[1], "Same trucks, rougher; no one else drives it");
     blob[SAVE_GEN + 2] = 3;  // (three: the next is the fourth new land)
     auto card = [&](const Temper * named[3]) {
         auto gw = games::make_ridgeback();
         gw->reset(2, false);
         gw->load(blob, n);
         gw->debug(7, 8);
-        named[0] = named[2] = nullptr;
+        named[0] = named[1] = nullptr;
         for (const Temper *t : kinds) {
             if (!t) {
                 continue;
@@ -3069,15 +3069,15 @@ void land_weather_and_places()
             snprintf(line[0], sizeof(line[0]), "%c%s weather; the family's, times shared", toupper(t->name[0]), t->name + 1);
             snprintf(line[1], sizeof(line[1]), "Same trucks, %s weather; no one else's", t->name);
             named[0] = !strcmp(gw->menu()->sub[0], line[0]) ? t : named[0];
-            named[2] = !strcmp(gw->menu()->sub[2], line[1]) ? t : named[2];
+            named[1] = !strcmp(gw->menu()->sub[1], line[1]) ? t : named[1];
         }
     };
     const Temper *named[3] = {};
     float dist = 1000;
-    for (card(named); named[0] == named[2] && dist < 1400; card(named)) {
+    for (card(named); named[0] == named[1] && dist < 1400; card(named)) {
         poke<float>(blob, AT_DISTANCE, dist += 37);
     }
-    bool reached = named[0] && named[2] && named[0] != named[2], mixed_all = true;
+    bool reached = named[0] && named[1] && named[0] != named[1], mixed_all = true;
     int reach_n[3] = {};
     uint32_t land[3] = {};
     Hud h[3];
@@ -3087,7 +3087,7 @@ void land_weather_and_places()
         gw->load(blob, n);
         gw->debug(7, 8);
         Input pick;
-        pick.choice = row;  // a new land, same trucks; start over; a land of your own
+        pick.choice = row;  // a new land, same trucks; a land of your own; start over
         gw->step(DT, pick);
         gw->step(DT, pick);  // (tapped again: it ends this expedition)
         gw->hud(&h[row]);
@@ -3096,14 +3096,14 @@ void land_weather_and_places()
         int at = 0;
         const uint8_t *made = save_record(reach[row], reach_n[row], games::rb::TAG_LAND, &at);
         mixed_all = mixed_all && made && made[0] == 1 && land[row] != FIRST_LAND;
-        if (row != 1) {
+        if (row != 2) {
             reached = reached && reach[row][SAVE_GEN + 2] == 4 && land_temper(land[row], 4) == named[row] && strstr(h[row].toast, named[row]->name);
         }
     }
-    reached = reached && reach[1][SAVE_GEN + 2] == 0 && land[0] != land[2];
+    reached = reached && reach[2][SAVE_GEN + 2] == 0 && land[0] != land[1];
     printf("    4 weathers over 400 later lands (%d to %d of them each), none before the fourth new land; the card, at %.0f m: \"%s\" and \"%s\", then\n"
            "    \"%s\" and \"%s\"\n",
-           least, most, double(dist), named[0] ? named[0]->name : "", named[2] ? named[2]->name : "", h[0].toast, h[2].toast);
+           least, most, double(dist), named[0] ? named[0]->name : "", named[1] ? named[1]->name : "", h[0].toast, h[1].toast);
     check(early == 0 && odd == 0 && kinds[3] && least >= 60 && most <= 160 && shaped && rougher && reached,
           "a later land's weather: from the fourth new land, by its seed, named on the new-land card for each row's land and on arrival");
     // that land's places mixed (the family's next, one of your own, Start over), kept so through a save, and a save from
@@ -3118,11 +3118,11 @@ void land_weather_and_places()
     bool mixed_again = kept && made2 && made2[0] == 1;
     // (a save from before the record: one of your own land's. The family's are made one way only: one of theirs
     // without it went through an older build, and comes back as it was, older_build()'s)
-    const uint8_t *own_made = save_record(reach[2], reach_n[2], games::rb::TAG_LAND, &at);
-    memmove(reach[2] + at, reach[2] + at + 4, size_t(reach_n[2] - at - 4));  // (the record taken out: a save from before it)
+    const uint8_t *own_made = save_record(reach[1], reach_n[1], games::rb::TAG_LAND, &at);
+    memmove(reach[1] + at, reach[1] + at + 4, size_t(reach_n[1] - at - 4));  // (the record taken out: a save from before it)
     auto g3 = games::make_ridgeback();
     g3->reset(2, false);
-    const bool older = own_made && g3->load(reach[2], reach_n[2] - 4);
+    const bool older = own_made && g3->load(reach[1], reach_n[1] - 4);
     const int n3 = g3->save(again, sizeof(again));
     const uint8_t *made3 = save_record(again, n3, games::rb::TAG_LAND, &at);
     const bool as_then = older && made3 && made3[0] == 0;
@@ -3612,7 +3612,7 @@ void counted_one()
     s.g->debug(7, 8);
     const games::Menu &end = *s.g->menu();
     const bool offers = strstr(log.sub[5], "next land") && strstr(log.sub[5], "yours") && strstr(log.sub[5], "start over") && strstr(end.row[0], "new land") &&
-                        strstr(end.row[1], "Start over") && strstr(end.row[2], "of your own");
+                        strstr(end.row[1], "of your own") && strstr(end.row[2], "Start over");
     Input shut;
     shut.choice = -2;
     s.step(shut);
@@ -4217,7 +4217,7 @@ void trunk_stays_behind()
         Input tap;
         if (way < 2) {
             g->debug(7, M_CONFIRM);
-            tap.choice = way == 0 ? 0 : 2;
+            tap.choice = way == 0 ? 0 : 1;
         } else {
             g->debug(60, 0);  // (the land crossed at Frost Pass's top: its card)
             for (int t = 0; t < 600 && !(g->menu()->open && !strcmp(g->menu()->title, "Expedition complete")); ++t) {
@@ -5476,6 +5476,123 @@ void needle_over_subject()
           "the compass needle see-through over an animal a tap would photograph or a place it would take the postcard of; solid otherwise");
 }
 
+// The job board speaks of standing once it pays: to 768 reputation a fragile load pays +30%, as it does every driver,
+// and nothing is said; from 769 it pays more, and the board says how much over the usual.
+void standing_said()
+{
+    constexpr int REPS[] = {751, 768, 769, 1500};
+    static char said[4][160];
+    for (int k = 0; k < 4; ++k) {
+        Scene s;
+        poke<int32_t>(s.blob, AT_REP, REPS[k]);
+        s.blob[AT_OPENED] = 4;
+        s.load();
+        Input tap, pick;
+        tap.action = true, pick.choice = 0;
+        s.step(tap);
+        s.step(pick);
+        const games::Menu *m = s.g->menu();
+        snprintf(said[k], sizeof(said[k]), "%s", m && m->open && !strcmp(m->title, "Job board") ? m->body : "");
+        printf("    %d: \"%s\"\n", REPS[k], said[k]);
+    }
+    check(said[0][0] && said[1][0] && !strstr(said[0], "Known") && !strstr(said[1], "Known") &&
+          strstr(said[2], " Known as you are, fragile loads pay +31%, not the usual +30%.") &&
+          strstr(said[3], " Known as you are, fragile loads pay +70%, not the usual +30%."),
+          "the job board names what standing adds to fragile pay, and says nothing while it adds none");
+}
+
+// Test mode (the app's debug 50, until 51): the board's tests run on the game as it was kept, nothing written; at the
+// end the app makes the game anew and loads the kept save and trail board into it as Play does. Whatever the tests
+// changed (the debug ops of each kind, a trail run, a new land) is gone: it comes back as a game that loaded the same
+// save before them, driven on the same; its board as kept and not given back as changed, no expedition ended (the app
+// would keep the test's last save as the driver's last expedition) and no card up.
+void test_mode()
+{
+    using namespace games::rb;
+    constexpr const char *NAMES[4] = {"Fox", "Hawk", "Bear", "Elk"};  // (the app's)
+    // every debug op the game has in 1-10, 20-27, 30-32, 40-44, 60-67 and 92-94 (there is no 62), mixed
+    constexpr int OPS[][2] = {{3, 80}, {5, 6}, {63, 1}, {41, 30}, {20, 19}, {21, 10}, {26, 5000}, {23, 2}, {92, 30}, {93, 40}, {94, 15}, {31, 150},
+        {24, 30}, {25, 0}, {42, 3}, {43, 10}, {64, 2}, {65, 0}, {66, 129}, {61, 0}, {1, 0}, {67, 5}, {10, 500 * 16 + 1}, {27, 12}, {40, 20}, {44, 1},
+        {32, 10}, {60, 0}, {8, 16}, {22, 0}, {30, 0}, {2, 0}, {9, 0}, {4, 1}, {6, 0}, {7, M_RECORDS}
+    };
+    Input go;
+    go.y = 1, go.x = 0.3f;
+    auto drive = [&](games::Game & g, int frames) {  // (a card that comes up: closed)
+        for (int i = 0; i < frames; ++i) {
+            Input shut;
+            shut.choice = -2;
+            g.step(DT, g.menu() && g.menu()->open ? shut : go);
+            g.take_events();
+        }
+    };
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    drive(*g, 30 * 8);
+    g->debug(10, 600 * 16);  // (a run of the first trail: a time on the board)
+    g->take_events();
+    static uint8_t kept[2048], board[games::RIDGEBACK_BOARD_CAP], now[2048], board_now[games::RIDGEBACK_BOARD_CAP], other[2048];
+    const int n = g->save(kept, sizeof(kept));  // (debug 50: the game kept as it is)
+    uint32_t seq = ~0u, given = 0;
+    const int bn = games::ridgeback_board_get(*g, board, sizeof(board), &seq);
+    auto load = [&]() {  // (as the app's Play: the driver's level, their save, the board)
+        auto f = games::make_ridgeback();
+        games::ridgeback_level(*f, 1);
+        const bool ok = f->resume(77, kept, n);
+        given = games::ridgeback_board_set(*f, board, bn, 0, NAMES);
+        f->take_events();
+        if (!ok) {
+            f.reset();
+        }
+        return f;
+    };
+    auto before = load();
+    int done = 0;
+    for (const auto &op : OPS) {
+        done += g->debug(op[0], op[1]);
+        drive(*g, 10);
+    }
+    g->debug(7, M_CONFIRM);  // (a new land, the family's next: two taps)
+    Input pick;
+    pick.choice = 0;
+    g->step(DT, pick);
+    g->step(DT, pick);
+    g->take_events();
+    drive(*g, 30 * 3);
+    const int tn = g->save(now, sizeof(now));
+    seq = ~0u;
+    const int tbn = games::ridgeback_board_get(*g, board_now, sizeof(board_now), &seq);
+    const bool tested = (tn != n || memcmp(now, kept, size_t(n))) && (tbn != bn || memcmp(board_now, board, size_t(bn))) && games::ridgeback_ended(*g);
+    auto after = load();  // (debug 51)
+    bool same = false, driven = false, as_kept = false, quiet = false, clean = false;
+    int left = -1;
+    if (before && after) {
+        const int na = after->save(now, sizeof(now)), nb = before->save(other, sizeof(other));
+        same = na == nb && !memcmp(now, other, size_t(na));
+        seq = given;
+        quiet = games::ridgeback_board_get(*after, board_now, sizeof(board_now), &seq) == 0;
+        seq = ~0u;
+        as_kept = games::ridgeback_board_get(*after, board_now, sizeof(board_now), &seq) == bn && !memcmp(board_now, board, size_t(bn));
+        clean = !games::ridgeback_ended(*after) && !(after->menu() && after->menu()->open) && !games::ridgeback_other_build(*after);
+        games::ridgeback_level(*g, 1);  // (the tested game itself loaded again instead, for the log)
+        const int ng = g->resume(77, kept, n) ? g->save(now, sizeof(now)) : 0;
+        left = ng != nb;
+        for (int i = 0; i < std::min(ng, nb); ++i) {
+            left += now[i] != other[i];
+        }
+        drive(*after, 30 * 5);
+        drive(*before, 30 * 5);
+        const int na2 = after->save(now, sizeof(now)), nb2 = before->save(other, sizeof(other));
+        driven = na2 == nb2 && !memcmp(now, other, size_t(na2));
+    }
+    printf("    the tests: %d of %d debug ops done, then a new land; the save, the board and the expedition changed %d\n", done, int(sizeof(OPS) / sizeof(OPS[0])),
+           tested);
+    printf("    made anew: as a game that loaded the kept save before them %d, driven 5 s on %d; the board as kept %d, not given back %d; nothing "
+           "ended or up %d (the tested game loaded again instead: %d bytes of its save differ)\n", same, driven, as_kept, quiet, clean, left);
+    check(tested && same && driven && as_kept && quiet && clean,
+          "test mode: the game made anew from the kept save and trail board comes back as it was kept, whatever the tests changed");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -5565,6 +5682,8 @@ int main()
     wreck_hauled_card();
     animals_as_drawn();
     needle_over_subject();
+    standing_said();
+    test_mode();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

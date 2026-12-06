@@ -181,6 +181,7 @@ const char *const TIPS[] = {
     "Tip: summits put the land below on the map",
 };
 constexpr int64_t NOTE_US = 6000000;  // a line's time on the ribbon
+const char *const TEST_LINE = "Test mode: nothing is saved";  // (debug 50: the title's ribbon and the pause card say so)
 
 enum class Mode { Title, Ready, Play, Paused };
 
@@ -312,11 +313,33 @@ struct {
     uint32_t cam_seq = 0;
     bool scanning = false;
     uint32_t scan_rgb = 0;
+    // test mode (debug 50): how many tests so far; its end asked for (debug 51), what is kept being read again
+    uint32_t tests = 0;
+    bool test_leaving = false;
 } S;
 
 // app_main's writes as rb_play_written tells them (from its task): each kind's last result, and how many so far
 std::atomic<int> written_err[RB_WRITES];
 std::atomic<uint32_t> written_n[RB_WRITES];
+
+// Test mode (debug 50; debug 51 or a restart ends it): the board tested without touching anyone's save. Nothing is
+// written meanwhile (main.c's want_ functions drop what is asked for: rb_play_testing); at its end app_main reads
+// what is kept again (rb_play_reload) and the game goes on from it, made anew, whatever the tests changed. The test's
+// number (each its own), 0: off.
+std::atomic<uint32_t> testing{0};
+// What app_main read again as test mode ends, copied for the game task to take (PSRAM); or that it couldn't be.
+struct Reload {
+    uint8_t save[RB_DRIVERS][RB_SAVE_READ_CAP], last[RB_DRIVERS][RB_SAVE_READ_CAP];
+    int save_len[RB_DRIVERS], last_len[RB_DRIVERS];
+    bool save_big[RB_DRIVERS], has_photo[RB_DRIVERS];
+    uint16_t photo[RB_DRIVERS][RB_PHOTO_SIDE * RB_PHOTO_SIDE];
+    uint8_t board[RB_BOARD_CAP];
+    int board_len;
+    bool board_locked;
+    rb_prefs_t prefs;
+};
+std::atomic<Reload *> reload_in{nullptr};
+std::atomic<bool> reload_failed{false};
 
 // ---- the Interaction module's lights -------------------------------------------------------------
 // Its four spare LEDs, a strip up its side (bottom first). The engine's revs as a bar (green, green, amber, red at
@@ -987,6 +1010,9 @@ const char *ribbon_line()
         return S.write_err[RB_WRITE_PHOTO] == ESP_ERR_NVS_NOT_ENOUGH_SPACE ? "Couldn't keep the photo: the board's storage is full."
                : "Couldn't keep the photo: the board's storage gave an error.";
     }
+    if (testing.load(std::memory_order_relaxed)) {  // (test mode: every line but those)
+        return TEST_LINE;
+    }
     if (S.state[d] >= RB_SAVE_NEWER) {
         return unread_line(d);
     }
@@ -1347,7 +1373,7 @@ void draw_title_card(rb_overlay_t *o)
             return;
         }
         rb_text(o, RB_TEXT_13, TC_X + 30, TC_ROW0 + RB_DRIVERS * (TC_DRV_H + 6) + 10, TC_W - 60, RB_ALIGN_CENTER, INK2, 255, 1, 3,
-                "Tap a driver to drive, their level to change it. Easy: cheap tows, no damage. Hard: dear fuel, a short slate.");
+                "Tap a driver to drive, their level to change it. Easy: cheap tows, no damage. Hard: dear fuel, half the slate.");
         return;
     }
     draw_settings(o);
@@ -1380,7 +1406,8 @@ void draw_paused(rb_overlay_t *o)
     card(o, 40, 108, 400, 342, "Paused", games::ICON_NONE, 380);
     rb_text(o, RB_TEXT_13, 280, 115 + (HEAD_H - rb_text_height(RB_TEXT_13)) / 2, 140, RB_ALIGN_RIGHT, battery_under(BAT_LOW) ? HI : CREAM2, 255, 0, 1,
             battery_words());  // (the battery, at the band's end)
-    rb_text(o, RB_TEXT_13, 60, 168, PW - 120, RB_ALIGN_CENTER, INK2, 255, 1, 1, S.goal);  // (what is next: under the band)
+    const bool test = testing.load(std::memory_order_relaxed) != 0;  // (test mode: said in the goal's place, and as it leaves)
+    rb_text(o, RB_TEXT_13, 60, 168, PW - 120, RB_ALIGN_CENTER, INK2, 255, 1, 1, test ? TEST_LINE : S.goal);  // (what is next: under the band)
     raised(o, 140, 196, 200, 58, 27, RUST, RUST_D, 255, false);
     rb_text(o, RB_TEXT_20, 140, 196 + (54 - rb_text_height(RB_TEXT_20)) / 2, 200, RB_ALIGN_CENTER, CREAM, 255, 0, 1, "Resume");
     const bool leaving = S.busy == BUSY_TITLE;  // (tapped: pressed in while the title's land is made)
@@ -1389,7 +1416,7 @@ void draw_paused(rb_overlay_t *o)
     draw_volume(o, VOL_PAUSE_Y, true);
     const char *unsaved = unsaved_note();  // (a save that didn't go through: said first, until one does)
     char going[128];
-    snprintf(going, sizeof(going), "%s. Going to the title screen...", unsaved ? unsaved : "Saved");
+    snprintf(going, sizeof(going), "%s. Going to the title screen...", test ? TEST_LINE : unsaved ? unsaved : "Saved");
     rb_text(o, RB_TEXT_13, 60, 404, PW - 120, RB_ALIGN_CENTER, INK2, 255, 1, 2,
             leaving ? going
             : unsaved ? unsaved
@@ -1507,11 +1534,12 @@ bool update_hud(int64_t now)
         snprintf(key + n, sizeof(key) - n, "|%u", unsigned(saves));
     }
     {
-        // (the board set down: the pause card says so, and a Resume waiting for it lifted; the settings' page and its
-        // new ones, Vibe Mode tapped once; the battery)
+        // (the board set down: the pause card says so, and a Resume waiting for it lifted; test mode; the settings' page
+        // and its new ones, Vibe Mode tapped once; the battery)
         const size_t n = strlen(key);
         const bool vibe = S.vibe_at && now - S.vibe_at < CONFIRM_US;
-        snprintf(key + n, sizeof(key) - n, "|%d|%d|%d|%d|%d", int(S.set_down) + 2 * int(S.lift_wait) + 4 * S.set_page + 8 * int(vibe) + 16 * int(S.low_paused),
+        snprintf(key + n, sizeof(key) - n, "|%d|%d|%d|%d|%d", int(S.set_down) + 2 * int(S.lift_wait) + 4 * S.set_page + 8 * int(vibe) + 16 * int(S.low_paused) +
+                 32 * int(testing.load(std::memory_order_relaxed) != 0),
                  S.prefs.right_thumb + 2 * S.prefs.music + 4 * S.prefs.haptics + 16 * S.prefs.bright, S.bat_soc, S.bat_ma > 0,
                  S.stick.fitted ? S.stick.stage : S.stick.clash ? -2 : -1);  // (and the Joystick module's calibration)
     }
@@ -2086,6 +2114,70 @@ void take_writes(int64_t now)
     }
 }
 
+// Test mode's end (debug 51): what app_main read again (rb_play_reload) taken in place of all the tests changed, as at
+// start (the saves, the last expeditions, the photos, the trail board, the settings), and the game made anew. Test
+// mode is off before it is played: an expedition up (or Play pressed) goes on from the driver's save as Play has it,
+// else the title. True: taken (the frame is the new screen's).
+bool take_reload()
+{
+    if (reload_failed.exchange(false)) {
+        S.test_leaving = false;
+        ESP_LOGW(TAG, "test mode %u: what is kept wasn't read again: still on (debug 51 tries again)", unsigned(testing.load()));
+    }
+    Reload *const k = reload_in.exchange(nullptr, std::memory_order_acquire);
+    if (!k) {
+        return false;
+    }
+    const int64_t t0 = esp_timer_get_time();
+    const bool play = S.busy == BUSY_PLAY || (S.busy != BUSY_TITLE && S.mode != Mode::Title);  // (where it was going)
+    S.prefs = k->prefs;
+    S.prefs.driver = std::min<uint8_t>(S.prefs.driver, RB_DRIVERS - 1);
+    rb_input_haptic_level(S.prefs.haptics);
+    rb_audio_music(S.prefs.music);
+    rb_audio_volume(S.prefs.volume);
+    S.ctl_driver = -1;  // (the driver's own controls in use again: use_controls)
+    for (int d = 0; d < RB_DRIVERS; ++d) {
+        S.store_len[d] = S.store[d] ? k->save_len[d] : 0;
+        if (S.store_len[d] > 0) {
+            memcpy(S.store[d], k->save[d], size_t(S.store_len[d]));
+        }
+        S.unread[d] = k->save_big[d] ? RB_SAVE_NEWER : RB_SAVE_NONE;
+        S.last_len[d] = S.last[d] ? k->last_len[d] : 0;
+        if (S.last_len[d] > 0) {
+            memcpy(S.last[d], k->last[d], size_t(S.last_len[d]));
+        }
+        S.has_photo[d] = S.photo[d] && k->has_photo[d];
+        if (S.has_photo[d]) {
+            memcpy(S.photo[d], k->photo[d], RB_PHOTO_BYTES);
+        }
+        S.aside_fail[d] = false;
+        learn(d);
+    }
+    S.board_locked = k->board_locked;
+    S.board_len = S.board ? k->board_len : 0;
+    if (S.board_len > 0) {
+        memcpy(S.board, k->board, size_t(S.board_len));
+    }
+    heap_caps_free(k);
+    S.aside_d = -1, S.back_at = S.vibe_at = 0, S.news_for = -1;
+    S.busy = BUSY_NONE, S.busy_shown = false, S.title_card = TC_NONE, S.set_down = S.lift_wait = false;
+    S.game.reset();  // (the tested one gone: a new one, as at start)
+    S.game = games::make_ridgeback();
+    S.board_seq = 0;
+    const uint32_t test = testing.exchange(0);
+    S.test_leaving = false;
+    rb_pad_keep_bonds(true);
+    const int d = S.prefs.driver;
+    if (play && S.state[d] == RB_SAVE_READABLE && S.store_len[d] > 0) {
+        start_play(true);  // (one that won't load: the title, as Play has it)
+    } else {
+        start_title();
+    }
+    ESP_LOGI(TAG, "test mode %u off: what is kept read again, the game made anew and %s in %d ms; writes go on", unsigned(test),
+             S.mode == Mode::Title ? "the title" : "the expedition loaded", int((esp_timer_get_time() - t0) / 1000));
+    return true;
+}
+
 // A tap on the settings card, under its band: a row's setting changed (and kept), the volume, the second page, or
 // Vibe Mode (tapped twice).
 void settings_tap(int tx, int ty)
@@ -2576,6 +2668,10 @@ void game_task(void *)
         }
         const float asked = in.y;  // (the pedal the game is given, before a card takes the input)
         take_writes(now);  // (app_main's: a save that didn't go through, one kept aside)
+        if (take_reload()) {  // (test mode's end: what is kept, the game made anew; seconds, as a slow change)
+            S.swallow = true;
+            continue;
+        }
         const bool tapped = in.tap_x >= 0 || title_tap >= 0;
         if (S.busy && S.busy_shown) {  // the button pressed and the card's word are out: the slow part now
             const int64_t t0 = esp_timer_get_time();
@@ -2680,6 +2776,17 @@ void game_task(void *)
                 } else if (op == 91) {  // (the speaker's low end: a sweep, 60 Hz to 2 kHz over 16 s; again stops it)
                     rb_audio_sweep();
                     ESP_LOGI(TAG, "debug 91: the speaker's sweep");
+                } else if (op == 50 && !testing.load()) {  // (test mode: the game kept as it is, then nothing written until 51)
+                    keep_save();
+                    testing.store(++S.tests);
+                    rb_pad_keep_bonds(false);  // (a controller paired meanwhile: not remembered)
+                    ESP_LOGI(TAG, "debug 50: test mode %u on: the game kept as it is, then nothing written until debug 51 or a restart", unsigned(S.tests));
+                } else if (op == 51 && testing.load() && !S.test_leaving && S.cfg.want_reload) {  // (its end: what is kept, read again)
+                    S.test_leaving = true;
+                    S.cfg.want_reload();
+                    ESP_LOGI(TAG, "debug 51: test mode %u ending: what is kept read again", unsigned(testing.load()));
+                } else if (op == 50 || op == 51) {
+                    ESP_LOGI(TAG, "debug %d: test mode %s", op, !testing.load() ? "isn't on" : op == 50 ? "is on already" : "is ending already");
                 } else {
                     ESP_LOGI(TAG, "debug %d %d: %s", op, arg, S.game->debug(op, arg) ? "done" : "not known");
                 }
@@ -2941,6 +3048,42 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
+}
+
+uint32_t rb_play_testing(void)
+{
+    return testing.load(std::memory_order_relaxed);
+}
+
+void rb_play_reload(const rb_play_config_t *c)
+{
+    Reload *const k = c ? static_cast<Reload *>(heap_caps_calloc(1, sizeof(Reload), MALLOC_CAP_SPIRAM)) : nullptr;
+    if (!k) {
+        reload_failed.store(true, std::memory_order_release);
+        return;
+    }
+    for (int d = 0; d < RB_DRIVERS; ++d) {  // (as rb_play_start takes them)
+        k->save_len[d] = c->save[d] ? std::clamp(c->save_len[d], 0, int(RB_SAVE_READ_CAP)) : 0;
+        if (k->save_len[d] > 0) {
+            memcpy(k->save[d], c->save[d], size_t(k->save_len[d]));
+        }
+        k->save_big[d] = c->save_big[d];
+        k->last_len[d] = c->last[d] ? std::clamp(c->last_len[d], 0, int(RB_SAVE_READ_CAP)) : 0;
+        if (k->last_len[d] > 0) {
+            memcpy(k->last[d], c->last[d], size_t(k->last_len[d]));
+        }
+        k->has_photo[d] = c->photo[d] != nullptr;
+        if (k->has_photo[d]) {
+            memcpy(k->photo[d], c->photo[d], RB_PHOTO_BYTES);
+        }
+    }
+    k->board_locked = c->board_locked || games::ridgeback_board_state(c->board, c->board_len) >= RB_SAVE_NEWER;
+    k->board_len = c->board && !k->board_locked ? std::clamp(c->board_len, 0, int(RB_BOARD_CAP)) : 0;
+    if (k->board_len > 0) {
+        memcpy(k->board, c->board, size_t(k->board_len));
+    }
+    k->prefs = c->prefs;
+    heap_caps_free(reload_in.exchange(k, std::memory_order_acq_rel));  // (one not taken yet: this one in its place)
 }
 
 void rb_play_written(rb_write_t what, esp_err_t err)

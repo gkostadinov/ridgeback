@@ -50,7 +50,7 @@ static const char *const LAST_KEYS[RB_DRIVERS] = {"rb_last1", "rb_last2", "rb_la
 static const char *const ASIDE_KEYS[RB_DRIVERS] = {"rb_aside1", "rb_aside2", "rb_aside3", "rb_aside4"};
 enum { SAVE_CAP = RB_SAVE_READ_CAP };  // (a save read or written: this build's own stay under RB_SAVE_CAP)
 enum { ASK_HEALTHY = 1 << 0, ASK_BACK = 1 << 1, ASK_SAVE = 1 << 2, ASK_PREFS = 1 << 3, ASK_PHOTO = 1 << 4, ASK_BOARD = 1 << 5, ASK_ASIDE = 1 << 6, ASK_LAST = 1 << 7,
-       ASK_COPY = 1 << 8
+       ASK_COPY = 1 << 8, ASK_RELOAD = 1 << 9
      };
 
 // What the game asks to have written waits in a place of each driver's own (PSRAM), so one driver's never takes the
@@ -61,7 +61,7 @@ static struct {
     portMUX_TYPE lock;
     uint8_t *save[RB_DRIVERS], *save_out;  // each driver's save to write next, its length (0: none waiting)
     int save_len[RB_DRIVERS];
-    uint8_t *loaded[RB_DRIVERS];  // the blobs read at start
+    uint8_t *loaded[RB_DRIVERS];  // the blobs read at start (and again as test mode ends: reload)
     int loaded_len[RB_DRIVERS];
     // a save that wouldn't read (too long: a later build's); and one this build can't read at all, never written over
     // until it is copied aside (app_main's own: only its task reads or changes it)
@@ -80,6 +80,10 @@ static struct {
     uint8_t *board, *board_new, *board_out;  // the trail board read at start, the one to write next and its copy (PSRAM)
     int board_len, board_new_len;
     bool board_locked;  // one there this build can't keep whole (a later build's): kept as it is, never written over
+    int volume;  // the volume the speaker started at (the settings read again as test mode ends begin with it, as at start)
+    // test mode (rb_play_testing): the test whose dropped writes were said, and which kinds (ASK_*: each said once a
+    // test; the game task's, where the want_ functions run)
+    uint32_t drop_test, drop_said;
 } M = {.lock = portMUX_INITIALIZER_UNLOCKED};
 
 static void load_saved(rb_prefs_t *prefs)
@@ -203,9 +207,28 @@ static void load_board(void)
 }
 
 // ---- the game's requests (game task): copied, then written on app_main ---------------------------
+// Test mode (rb_play_testing: the game's debug 50, until debug 51 or a restart): what the game asks to have written is
+// dropped, never queued (so never written later with another driver's, nor tried again); each kind said once a test.
+// What was asked for before it began is written as ever.
+static bool dropped(uint32_t ask, const char *what)
+{
+    const uint32_t test = rb_play_testing();
+    if (!test) {
+        return false;
+    }
+    if (M.drop_test != test) {
+        M.drop_test = test, M.drop_said = 0;
+    }
+    if (!(M.drop_said & ask)) {
+        M.drop_said |= ask;
+        ESP_LOGI(TAG, "test mode: %s dropped (and any more till it ends)", what);
+    }
+    return true;
+}
+
 static void want_save(int driver, const uint8_t *data, int len)
 {
-    if (len <= 0 || len > SAVE_CAP || driver < 0 || driver >= RB_DRIVERS || !M.save[driver] || !M.save_out) {
+    if (len <= 0 || len > SAVE_CAP || driver < 0 || driver >= RB_DRIVERS || !M.save[driver] || !M.save_out || dropped(ASK_SAVE, "a save")) {
         return;
     }
     taskENTER_CRITICAL(&M.lock);
@@ -216,6 +239,9 @@ static void want_save(int driver, const uint8_t *data, int len)
 }
 static void want_prefs(const rb_prefs_t *prefs)
 {
+    if (dropped(ASK_PREFS, "the settings")) {
+        return;
+    }
     taskENTER_CRITICAL(&M.lock);
     M.prefs = *prefs;
     taskEXIT_CRITICAL(&M.lock);
@@ -223,7 +249,7 @@ static void want_prefs(const rb_prefs_t *prefs)
 }
 static void want_photo(int driver, const uint16_t *photo)
 {
-    if (driver < 0 || driver >= RB_DRIVERS || !M.photo_new[driver]) {
+    if (driver < 0 || driver >= RB_DRIVERS || !M.photo_new[driver] || dropped(ASK_PHOTO, "a badge photo")) {
         return;
     }
     taskENTER_CRITICAL(&M.lock);
@@ -237,7 +263,7 @@ static void want_photo(int driver, const uint16_t *photo)
 }
 static void want_board(const uint8_t *data, int len)
 {
-    if (len <= 0 || len > RB_BOARD_CAP || !M.board_new) {
+    if (len <= 0 || len > RB_BOARD_CAP || !M.board_new || dropped(ASK_BOARD, "the trail board")) {
         return;
     }
     taskENTER_CRITICAL(&M.lock);
@@ -248,7 +274,7 @@ static void want_board(const uint8_t *data, int len)
 }
 static void want_aside(int driver)
 {
-    if (driver < 0 || driver >= RB_DRIVERS) {
+    if (driver < 0 || driver >= RB_DRIVERS || dropped(ASK_ASIDE, "a save to set aside")) {
         return;
     }
     taskENTER_CRITICAL(&M.lock);
@@ -258,7 +284,7 @@ static void want_aside(int driver)
 }
 static void want_copy(int driver, const uint8_t *data, int len)
 {
-    if (len <= 0 || len > SAVE_CAP || !data || driver < 0 || driver >= RB_DRIVERS || !M.copy[driver]) {
+    if (len <= 0 || len > SAVE_CAP || !data || driver < 0 || driver >= RB_DRIVERS || !M.copy[driver] || dropped(ASK_COPY, "a copy of another build's save")) {
         return;
     }
     taskENTER_CRITICAL(&M.lock);
@@ -269,7 +295,8 @@ static void want_copy(int driver, const uint8_t *data, int len)
 }
 static void want_last(int driver, const uint8_t *data, int len)
 {
-    if (len < 0 || len > SAVE_CAP || (len > 0 && !data) || driver < 0 || driver >= RB_DRIVERS || !M.last_new[driver] || !M.last_out) {
+    if (len < 0 || len > SAVE_CAP || (len > 0 && !data) || driver < 0 || driver >= RB_DRIVERS || !M.last_new[driver] || !M.last_out ||
+            dropped(ASK_LAST, "a last expedition")) {
         return;
     }
     taskENTER_CRITICAL(&M.lock);
@@ -350,7 +377,14 @@ static esp_err_t write_board(void)
 }
 static void want_back(void)
 {
+    if (dropped(ASK_BACK, "leaving for Vibe Mode (it writes the board's boot intent)")) {
+        return;
+    }
     xTaskNotify(M.main_task, ASK_BACK, eSetBits);
+}
+static void want_reload(void)
+{
+    xTaskNotify(M.main_task, ASK_RELOAD, eSetBits);
 }
 
 // Each driver's save waiting, written (what the first that didn't go through came to; else ESP_OK). One that doesn't go
@@ -576,6 +610,62 @@ static void write_prefs(void)
     }
 }
 
+// What was read (load_saved, load_board), as the game is given it: at start, and again as test mode ends.
+static void give_kept(rb_play_config_t *c)
+{
+    for (int d = 0; d < RB_DRIVERS; ++d) {
+        c->save[d] = M.loaded_len[d] > 0 ? M.loaded[d] : NULL;
+        c->save_len[d] = M.loaded_len[d];
+        c->save_big[d] = M.big[d];
+        c->last[d] = M.last_len[d] > 0 ? M.last[d] : NULL;
+        c->last_len[d] = M.last_len[d];
+        c->photo[d] = M.has_photo[d] ? M.photo[d] : NULL;
+    }
+    c->board = M.board_len > 0 ? M.board : NULL;
+    c->board_len = M.board_len;
+    c->board_locked = M.board_locked;
+}
+
+// Test mode's end (the game's debug 51): the saves, the last expeditions, the photos, the trail board and the
+// settings read again as at start, and given to the game in place of all the tests changed. Last in app_main's round:
+// what was asked for before the test began is in flash first. Not read (no memory, or NVS not open): the game stays
+// in test mode, and debug 51 tries again.
+static void reload(void)
+{
+    nvs_handle_t h;
+    const esp_err_t opened = nvs_open(GAMES_NS, NVS_READONLY, &h);
+    if (opened == ESP_OK) {
+        nvs_close(h);
+    }
+    esp_err_t err = opened == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : opened;  // (nothing there: nothing kept yet)
+    for (int d = 0; d < RB_DRIVERS; ++d) {
+        M.loaded[d] = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
+        M.last[d] = heap_caps_malloc(SAVE_CAP, MALLOC_CAP_SPIRAM);
+        err = err == ESP_OK && !(M.loaded[d] && M.last[d]) ? ESP_ERR_NO_MEM : err;
+    }
+    rb_play_config_t kept = {0};
+    if (err == ESP_OK) {
+        for (int d = 0; d < RB_DRIVERS; ++d) {  // (what is there now, as load_saved finds it)
+            M.loaded_len[d] = M.last_len[d] = 0;
+            M.big[d] = M.locked[d] = M.has_photo[d] = false;
+        }
+        kept.prefs.volume = (uint8_t)M.volume;
+        load_saved(&kept.prefs);
+        load_board();
+        give_kept(&kept);
+        ESP_LOGI(TAG, "test mode's end: saved games read again: %d, %d, %d, %d bytes; driver %d", M.loaded_len[0], M.loaded_len[1], M.loaded_len[2],
+                 M.loaded_len[3], kept.prefs.driver + 1);
+    } else {
+        ESP_LOGW(TAG, "test mode's end: the saved games weren't read again (%s)", esp_err_to_name(err));
+    }
+    rb_play_reload(err == ESP_OK ? &kept : NULL);
+    for (int d = 0; d < RB_DRIVERS; ++d) {  // (copied by the game)
+        heap_caps_free(M.loaded[d]);
+        heap_caps_free(M.last[d]);
+        M.loaded[d] = M.last[d] = NULL;
+    }
+}
+
 void app_main(void)
 {
     M.main_task = xTaskGetCurrentTaskHandle();
@@ -640,15 +730,9 @@ void app_main(void)
     rb_play_config_t play = {0};
     play.prefs.volume = (uint8_t)volume;
     load_saved(&play.prefs);
-    play.volume = volume;
-    for (int d = 0; d < RB_DRIVERS; ++d) {
-        play.save[d] = M.loaded_len[d] > 0 ? M.loaded[d] : NULL;
-        play.save_len[d] = M.loaded_len[d];
-        play.save_big[d] = M.big[d];
-        play.last[d] = M.last_len[d] > 0 ? M.last[d] : NULL;
-        play.last_len[d] = M.last_len[d];
-        play.photo[d] = M.has_photo[d] ? M.photo[d] : NULL;
-    }
+    play.volume = M.volume = volume;
+    load_board();
+    give_kept(&play);
     play.want_save = want_save;
     play.want_aside = want_aside;
     play.want_copy = want_copy;
@@ -657,10 +741,7 @@ void app_main(void)
     play.want_back = want_back;
     play.want_photo = want_photo;
     play.want_board = want_board;
-    load_board();
-    play.board = M.board_len > 0 ? M.board : NULL;
-    play.board_len = M.board_len;
-    play.board_locked = M.board_locked;
+    play.want_reload = want_reload;
     nvs_stats_t stats = {0};
     nvs_get_stats(NULL, &stats);
     ESP_LOGI(TAG, "saved games: %d, %d, %d, %d bytes; photos %d%d%d%d; driver %d; NVS %u of %u entries used", M.loaded_len[0], M.loaded_len[1],
@@ -725,6 +806,9 @@ void app_main(void)
         if (asks & ASK_BACK) {
             ESP_LOGI(TAG, "back: to Vibe Mode");
             iris_ota_support_enter_recovery();
+        }
+        if (asks & ASK_RELOAD) {  // (test mode's end: after the writes asked for before it began)
+            reload();
         }
     }
 }

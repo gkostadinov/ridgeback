@@ -35,6 +35,9 @@ typedef struct {
 // connects to the nearest. Call once, after nvs_flash_init().
 esp_err_t rb_pad_start(void);
 void rb_pad_read(rb_pad_t *out);
+// Bonds kept as controllers pair (NimBLE writes them to NVS), as at start; or not (false: the app's test mode, when
+// nothing is written): a controller paired meanwhile works while it stays connected, then pairs again. Any task.
+void rb_pad_keep_bonds(bool keep);
 
 #ifdef __cplusplus
 }

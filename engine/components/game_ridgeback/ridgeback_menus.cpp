@@ -575,9 +575,9 @@ void Ridgeback::open_menu(MenuKind k)
         } else {
             snprintf(menu_.body, sizeof(menu_.body), "Pay grows with the distance and the region. The rack carries %d crate%s.", crates_max(),
                      crates_max() > 1 ? "s" : "");
-            if (standing() > 0) {  // (well known: fragile loads trusted to you more, and for more)
-                snprintf(menu_.body, sizeof(menu_.body), "Pay grows with the distance and the region. The rack carries %d crate%s. Known as you are, fragile loads pay +%d%%.",
-                         crates_max(), crates_max() > 1 ? "s" : "", fragile_pay());
+            if (fragile_pay() > FRAGILE_PAY) {  // (well known: fragile loads trusted to you more, and for more; said once it pays)
+                snprintf(menu_.body, sizeof(menu_.body), "Pay grows with the distance and the region. The rack carries %d crate%s. Known as you are, fragile loads pay +%d%%, not the usual +%d%%.",
+                         crates_max(), crates_max() > 1 ? "s" : "", fragile_pay(), FRAGILE_PAY);
             }
         }
         for (int i = 0; i < 3; ++i) {
@@ -1001,6 +1001,7 @@ void Ridgeback::open_menu(MenuKind k)
             if (!(vehicles_ >> truck_peek_ & 1) && own >= 0 && len > 0) {  // (not yours yet: its own part, which it comes with)
                 char with[48];
                 const int n = snprintf(with, sizeof(with), " Comes with %s: %s.", PARTS[own].name, PARTS[own].what[2]);
+                with[12] = char(tolower(with[12]));  // (the part's name mid-sentence: "Comes with tyres")
                 if (n > 0 && len + n < int(sizeof(menu_.body))) {
                     memcpy(menu_.body + len, with, size_t(n) + 1);
                     len += n;
@@ -1159,13 +1160,13 @@ void Ridgeback::open_menu(MenuKind k)
             snprintf(sub, sizeof(sub), "%c%s weather; your own from here on", toupper(fam->name[0]), fam->name + 1);
         }
         deco(0, fam ? ICON_WATER : ICON_PEAK, fam ? sub : "Rougher; the family's next, their times shared");
-        row(1, true, "", "Start over from scratch");
-        deco(1, ICON_CLOSE, "The trucks and Marks go too");
-        row(2, true, "", "A land of your own");
+        row(1, true, "", "A land of your own");
         if (own) {
             snprintf(sub, sizeof(sub), "Same trucks, %s weather; no one else's", own->name);
         }
-        deco(2, ICON_PIN, own ? sub : "Same trucks, rougher; no one else drives it");
+        deco(1, ICON_PIN, own ? sub : "Same trucks, rougher; no one else drives it");
+        row(2, true, "", "Start over from scratch");
+        deco(2, ICON_CLOSE, "The trucks and Marks go too");
         snprintf(menu_.close, sizeof(menu_.close), "Not now");  // (short: the band's button holds ~10 letters)
         break;
     }
@@ -1607,10 +1608,10 @@ void Ridgeback::choose(int c)
             return;
         }
         confirm_menu_ = -1;
-        if (c == 0 || c == 2) {  // (the family's next land; a land of your own)
+        if (c == 0 || c == 1) {  // (the family's next land; a land of your own)
             ended_ = true;
-            new_land(c == 2);
-        } else if (c == 1) {
+            new_land(c == 1);
+        } else if (c == 2) {  // (all from scratch)
             ended_ = true;
             new_expedition(FIRST_LAND ^ (uint32_t(jobs_done_ + 1) * 2654435761u) ^ uint32_t(lifetime_), 0, true);
             toast("A new expedition: a new land awaits");

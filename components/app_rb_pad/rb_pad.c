@@ -44,6 +44,10 @@ enum { F_X, F_Y, F_RX, F_RY, F_Z, F_RZ, F_ACCEL, F_BRAKE, F_HAT, F_KINDS };
 
 static struct {
     atomic_bool synced;
+    // the bonds held (rb_pad_keep_bonds; said once a hold), and NimBLE's own store's writes, which keep them in NVS
+    atomic_bool hold, held_said;
+    ble_store_write_fn *store_write;
+    ble_store_delete_fn *store_delete;
     portMUX_TYPE lock;
     rb_pad_t state;
     esp_hidh_dev_t *dev;
@@ -331,6 +335,24 @@ static void on_sync(void)
     atomic_store(&P.synced, true);
 }
 
+// NimBLE's bonds written and removed by its own store (NVS), unless held: then neither, and a pairing made
+// meanwhile lasts only as long as its connection.
+static int held(void)
+{
+    if (!atomic_exchange(&P.held_said, true)) {
+        ESP_LOGI(TAG, "bonds held: a controller's bond not written or removed (nor any more till the hold ends)");
+    }
+    return 0;
+}
+static int store_write(int type, const union ble_store_value *value)
+{
+    return atomic_load(&P.hold) ? held() : P.store_write(type, value);
+}
+static int store_delete(int type, const union ble_store_key *key)
+{
+    return atomic_load(&P.hold) ? held() : P.store_delete(type, key);
+}
+
 static void host_task(void *arg)
 {
     (void)arg;
@@ -352,6 +374,10 @@ esp_err_t rb_pad_start(void)
     ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     ble_store_config_init();
+    P.store_write = ble_hs_cfg.store_write_cb, P.store_delete = ble_hs_cfg.store_delete_cb;
+    if (P.store_write && P.store_delete) {  // (through rb_pad_keep_bonds' hold)
+        ble_hs_cfg.store_write_cb = store_write, ble_hs_cfg.store_delete_cb = store_delete;
+    }
     const esp_hidh_config_t config = {.callback = hidh_event, .event_stack_size = 4096, .callback_arg = NULL};
     err = esp_hidh_init(&config);
     if (err != ESP_OK) {
@@ -365,6 +391,12 @@ esp_err_t rb_pad_start(void)
     }
     ESP_LOGI(TAG, "Bluetooth LE up: looking for a game controller");
     return ESP_OK;
+}
+
+void rb_pad_keep_bonds(bool keep)
+{
+    atomic_store(&P.held_said, false);
+    atomic_store(&P.hold, !keep);
 }
 
 void rb_pad_read(rb_pad_t *out)
