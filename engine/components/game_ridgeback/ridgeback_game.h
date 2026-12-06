@@ -729,15 +729,6 @@ private:
 
     void new_land(bool own = false);
     uint32_t next_land(bool own = false) const;  // the seed new_land(own) makes the next land from (the card names its weather)
-
-    // The family's lands: the first, then one for each land number (every driver's second land the same land, its
-    // trail board and ghosts shared by them all); never the first again.
-    static uint32_t family_land(int n)
-    {
-        uint32_t h = FIRST_LAND ^ uint32_t(n) * 0x9E3779B9u;
-        h ^= h >> 16, h *= 0x7feb352du, h ^= h >> 15, h *= 0x846ca68bu, h ^= h >> 16;
-        return n <= 0 ? FIRST_LAND : h == FIRST_LAND ? h ^ 1 : h;
-    }
     float storms() const  // how often storms come in this land (its temperament's)
     {
         const Temper *t = land_temper(world_.seed(), lands_);

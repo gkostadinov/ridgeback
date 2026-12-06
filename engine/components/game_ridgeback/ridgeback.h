@@ -40,6 +40,14 @@ struct Site {
 };
 constexpr int MAX_SITES = 48, MAX_TRAIL = 2400;
 constexpr uint32_t FIRST_LAND = 0x2B1D9E5u;  // the first expedition's land (the title screen's too): its ground, places and names never change
+// The family's lands: the first, then one for each land number (every driver's second land the same land, its trail
+// board and ghosts shared by them all); never the first again.
+constexpr uint32_t family_land(int n)
+{
+    uint32_t h = FIRST_LAND ^ uint32_t(n) * 0x9E3779B9u;
+    h ^= h >> 16, h *= 0x7feb352du, h ^= h >> 15, h *= 0x846ca68bu, h ^= h >> 16;
+    return n <= 0 ? FIRST_LAND : h == FIRST_LAND ? h ^ 1 : h;
+}
 // Challenge trails: routes through hard ground marked by flag posts, from a
 // trailhead (flag 0) to a finish (the last flag); three a region.
 constexpr int MAX_CHALLENGES = 16, MAX_FLAGS = 32;  // (three a region, then each region's ridge crawl: 12..15)
