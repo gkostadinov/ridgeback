@@ -313,6 +313,9 @@ bool Ridgeback::load(const uint8_t *d, int size)
     for (int i = 0; i < n_records; ++i) {
         load_record(records[i].tag, records[i].d, records[i].len);
     }
+    if (!trails_named_) {  // (a save from before the trails' names were kept)
+        trails_unnamed(gen);
+    }
     score_ = marks_;
     refresh_hud_line();
     return true;
@@ -526,6 +529,12 @@ int Ridgeback::save(uint8_t *out, int cap) const
 void Ridgeback::save_records(Writer &w) const
 {
     // the land and its trails
+    put_record(w, TAG_TRAILS, [this](Writer & o) {
+        o.put(uint8_t(world_.challenge_count()));
+        for (int t = 0; t < world_.challenge_count(); ++t) {
+            o.put(world_.challenge(t).name);
+        }
+    });
     // driving
     // jobs, tows and rewards
     // the save itself
@@ -542,9 +551,17 @@ void Ridgeback::save_records(Writer &w) const
 void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
 {
     Reader r{d, len};  // (a record shorter than this build writes: what it lacks keeps reset_records()'s)
-    (void)r;
     switch (tag) {
     // the land and its trails
+    case TAG_TRAILS: {
+        uint8_t names[MAX_CHALLENGES];
+        const int n = std::min<int>(r.get<uint8_t>(), MAX_CHALLENGES);
+        r.bytes(names, n);
+        if (r.ok) {
+            trails_by_name(names, n);
+        }
+        break;
+    }
     // driving
     // jobs, tows and rewards
     // the save itself
@@ -563,6 +580,7 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
 void Ridgeback::reset_records()
 {
     // the land and its trails
+    trails_named_ = false;
     // driving
     // jobs, tows and rewards
     // the save itself
@@ -1209,6 +1227,74 @@ void Ridgeback::index_lines()
             ++line;
         }
     }
+}
+
+int Ridgeback::trail_by_name(int name) const
+{
+    for (int t = 0; t < world_.challenge_count(); ++t) {
+        if (world_.challenge(t).name == name) {
+            return t;
+        }
+    }
+    return -1;
+}
+
+// The save's trail bits by its trails' names, in its order: each put on the trail of that name here (one this land
+// lacks gone with it). A trail run was found.
+void Ridgeback::trails_by_name(const uint8_t *names, int n)
+{
+    trails_named_ = true;
+    uint16_t found = 0, done = 0;
+    for (int i = 0; i < std::min(n, 16); ++i) {
+        const int t = trail_by_name(names[i]);
+        if (t >= 0) {
+            found = uint16_t(found | (ch_found_ >> i & 1) << t);
+            done = uint16_t(done | (ch_done_ >> i & 1) << t);
+        }
+    }
+    ch_found_ = uint16_t(found | done), ch_done_ = done;
+}
+
+// A save from before the trails' names were kept has its trail bits by place in the land's list of trails. Laid out
+// by these rules (WORLD_GEN), the list is the save's own. By older ones, the first land's list has every trail at the
+// same place (the trails reshaped since: one run stays run), but a later land's has about one trail in five at another
+// place, which nothing kept can tell: the bits stay where they are, except one on a trail past a pass never opened (or
+// on none), which was never reached: it goes to the nearest trail with none this side of the passes (a later first).
+void Ridgeback::trails_unnamed(int gen)
+{
+    ch_found_ |= ch_done_;
+    if (gen == WORLD_GEN || world_.seed() == FIRST_LAND) {
+        return;
+    }
+    const int n = world_.challenge_count();
+    auto open = [&](int t) {
+        return t >= 0 && t < n && world_.challenge(t).region < opened_;
+    };
+    for (uint16_t *bits : {
+                &ch_done_, &ch_found_
+            }) {
+        uint16_t kept = 0, moved = 0;
+        for (int t = 0; t < 16; ++t) {
+            if (*bits >> t & 1) {
+                (open(t) ? kept : moved) |= uint16_t(1 << t);
+            }
+        }
+        for (int t = 0; t < 16; ++t) {
+            for (int d = 1; d < 16 && (moved >> t & 1); ++d) {
+                for (const int to : {
+                            t + d, t - d
+                        }) {
+                    if (open(to) && !(kept >> to & 1)) {
+                        kept = uint16_t(kept | 1 << to);
+                        moved = uint16_t(moved & ~(1 << t));
+                        break;
+                    }
+                }
+            }
+        }
+        *bits = kept;
+    }
+    ch_found_ |= ch_done_;
 }
 
 void Ridgeback::apply_parts()

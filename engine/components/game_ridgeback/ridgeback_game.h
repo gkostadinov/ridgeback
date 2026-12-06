@@ -232,6 +232,7 @@ struct Reader {
 enum SaveTag : uint8_t {
     TAG_END = 0,
     // the land and its trails (10-19)
+    TAG_TRAILS = 10,  // the land's trails' names, in their order (the trail bits by name: a later build may order them otherwise)
     // driving (20-29)
     // jobs, tows and rewards (30-39)
     // the save itself (40-49)
@@ -467,6 +468,12 @@ private:
     uint16_t ch_found_ = 0, ch_done_ = 0, crates_ = 0;
     int ch_ = -1, ch_next_ = 0;
     bool ch_clean_ = true;  // no righting, no going back to a flag, no tow on this run
+    // the trail bits kept by name (TAG_TRAILS): each put on its trail here by the save's own names; a save from before
+    // them by the rules its land was laid out by
+    bool trails_named_ = false;
+    int trail_by_name(int name) const;  // the trail of that name here, or -1
+    void trails_by_name(const uint8_t *names, int n);
+    void trails_unnamed(int gen);
     // ---- the trail board: every driver's best time on each trail of a land, and the leader's ghost (the run that set
     // the best of all, a sample a second). The app keeps it (one for all the drivers) and gives it back at the start.
     static constexpr int BOARD_ENTRIES = 16, GHOST_MAX = 240, BOARD_DRIVERS = 4;

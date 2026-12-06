@@ -14,6 +14,7 @@
 
 #include "game_ridgeback.h"
 #include "ridgeback.h"
+#include "ridgeback_game.h"
 
 namespace {
 
@@ -280,6 +281,97 @@ void summit_names()
     check(first && names == 24 && most <= LANDS * 3 / 4, "summit names: the first land's as they were, every name in later lands");
 }
 
+// Where a save keeps its trail bits (found, then run: after SAVE_VERSION 15's fixed fields up to the job), the rules
+// its land was laid out by (WORLD_GEN) and its records (after the last of those fields).
+constexpr int TRAIL_BITS = 81 + games::rb::NPARTS + games::rb::EXPLORED_BYTES;
+constexpr int SAVE_GEN = TRAIL_BITS + 54 + games::rb::MAX_SITES + games::rb::NTRUCKS * games::rb::NPARTS;
+constexpr int RECORDS = SAVE_GEN + 39 + 5 * games::rb::NTRUCKS;
+
+uint16_t get16(const uint8_t *b, int at)
+{
+    uint16_t v = 0;
+    memcpy(&v, b + at, 2);
+    return v;
+}
+
+void set16(uint8_t *b, int at, uint16_t v)
+{
+    memcpy(b + at, &v, 2);
+}
+
+// Loaded into a new run and kept again: its trail bits, found (high half) and run (low half).
+uint32_t trail_bits_after(const uint8_t *save, int n)
+{
+    static uint8_t out[2048];
+    auto g = games::make_ridgeback();
+    g->reset(2, false);
+    if (!g->load(save, n) || g->save(out, sizeof(out)) <= TRAIL_BITS + 4) {
+        return 0xFFFFFFFF;
+    }
+    return uint32_t(get16(out, TRAIL_BITS)) << 16 | get16(out, TRAIL_BITS + 2);
+}
+
+// A save as one from before the trails' names were kept: the record taken out (the first), and laid out by these
+// rules (gen 21) or older ones; its new length.
+int unnamed(uint8_t *b, int n, uint16_t gen)
+{
+    const int rec = 3 + get16(b, RECORDS + 1);
+    memmove(b + RECORDS, b + RECORDS + rec, size_t(n - RECORDS - rec));
+    set16(b, SAVE_GEN, gen);
+    return n - rec;
+}
+
+// Trail progress by name: a save keeps its trails' names (TAG_TRAILS), and its bits go to the trails of those names
+// (a land laid out otherwise lists them in another order, or lacks one); a save from before the names keeps its bits
+// in place on the first land and on a land laid out by these rules, and on a later land laid out by older ones moves
+// one off a trail past a pass never opened to the nearest this side of it.
+void trails_by_name()
+{
+    using games::rb::TAG_TRAILS;
+    static uint8_t blob[2048], kept[2048];
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    int n = g->save(blob, sizeof(blob));
+    const bool shaped = n > RECORDS + 20 && get16(blob, SAVE_GEN) == games::rb::WORLD_GEN && blob[RECORDS] == TAG_TRAILS && blob[RECORDS + 3] == 16 &&
+                        blob[RECORDS + 4 + 5] == 5;
+    set16(blob, TRAIL_BITS, 1 << 0 | 1 << 5 | 1 << 13), set16(blob, TRAIL_BITS + 2, 1 << 0 | 1 << 13);  // (found 0, 5, 13; run 0, 13)
+    memcpy(kept, blob, size_t(n));
+    blob[RECORDS + 4 + 0] = 1, blob[RECORDS + 4 + 1] = 0, blob[RECORDS + 4 + 5] = 99;  // (as kept: 0 and 1 the other way round, 5 a trail not here)
+    const uint32_t named = trail_bits_after(blob, n);
+    const uint32_t first = trail_bits_after(kept, unnamed(kept, n, 20));
+    // a later land's save, with a trail run past its first pass (never opened) and one this side of it
+    for (int i = 0; i < 30; ++i) {
+        g->step(DT, {});
+    }
+    g->debug(7, 8);  // (the new expedition card: a new land)
+    Input pick;
+    pick.choice = 0;
+    g->step(DT, pick);
+    g->take_events();
+    n = g->save(blob, sizeof(blob));
+    uint32_t land = 0;
+    memcpy(&land, blob + 8, 4);
+    std::unique_ptr<games::rb::World> w(new games::rb::World);
+    w->build(land, land_rough(1));
+    int here = -1, past = -1;
+    for (int t = w->challenge_count() - 1; t >= 0; --t) {
+        (w->challenge(t).region == 0 ? here : past) = t;  // (the first of each)
+    }
+    const uint16_t bits = uint16_t(1 << here | 1 << past);
+    set16(blob, TRAIL_BITS, bits), set16(blob, TRAIL_BITS + 2, bits);
+    memcpy(kept, blob, size_t(n));
+    const uint32_t same_rules = trail_bits_after(blob, unnamed(blob, n, games::rb::WORLD_GEN));
+    const uint32_t older = trail_bits_after(kept, unnamed(kept, n, 20));
+    bool moved = here >= 0 && past >= 0 && __builtin_popcount(older & 0xFFFF) == 2 && (older >> here & 1) && !(older >> past & 1) && older >> 16 == (older & 0xFFFF);
+    for (int t = 0; moved && t < w->challenge_count(); ++t) {
+        moved = !(older >> t & 1) || w->challenge(t).region == 0;
+    }
+    printf("    found/run bits: named %08x; unnamed, the first land %08x, a later land by these rules %08x, by older ones %08x\n", named, first, same_rules, older);
+    check(shaped && named == (uint32_t(1 << 1 | 1 << 13) << 16 | (1 << 1 | 1 << 13)) && first == (uint32_t(1 << 0 | 1 << 5 | 1 << 13) << 16 | (1 << 0 | 1 << 13)) &&
+          same_rules == (uint32_t(bits) << 16 | bits) && moved,
+          "trail progress by name: kept by the trails' names, a save from before them by its land's rules");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -289,6 +381,7 @@ int main()
     lands();
     records();
     summit_names();
+    trails_by_name();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
