@@ -1900,7 +1900,9 @@ void start_title()
     S.mode = Mode::Title;
 }
 
-void start_play(bool fresh)
+// The driver's expedition on: fresh, from their save (its land made: seconds), else from the pause card; then the count.
+// Paused (made anew under the pause card, as test mode ends there): the pause card again, Resume going on as ever.
+void start_play(bool fresh, bool paused = false)
 {
     if (fresh) {
         const uint32_t seed = uint32_t(esp_timer_get_time()) ^ 0x5A5A1234u;
@@ -1931,6 +1933,13 @@ void start_play(bool fresh)
         S.title_card = TC_NONE;
         S.game->take_events();
     }
+    S.set_down = S.lift_wait = false;
+    if (paused) {  // (no starter: the engine catches as Resume counts in; the new scene drawn behind the card, its goal)
+        S.mode = Mode::Paused;
+        S.still_frames = 0;
+        games::ridgeback_goal(*S.game, S.goal, sizeof(S.goal));
+        return;
+    }
     // (a fresh start: the starter once the land is made, the engine catching as the countdown starts; seconds earlier,
     // while it was made, the catch would come with no engine to hear)
     if (S.prefs.sound) {
@@ -1939,7 +1948,6 @@ void start_play(bool fresh)
     S.mode = Mode::Ready;
     S.ready_left = COUNTDOWN;
     S.level_now = true;
-    S.set_down = S.lift_wait = false;
 }
 
 // Resume (a tap, the AI key): at once, unless tilt steers and the board lies still (the count would level the tilt to
@@ -2166,6 +2174,7 @@ bool take_reload()
     }
     const int64_t t0 = esp_timer_get_time();
     const bool play = S.busy == BUSY_PLAY || (S.busy != BUSY_TITLE && S.mode != Mode::Title);  // (where it was going)
+    const bool paused = play && S.mode == Mode::Paused;  // (the pause card up: it stays, the expedition behind it anew)
     S.prefs = k->prefs;
     S.prefs.driver = std::min<uint8_t>(S.prefs.driver, RB_DRIVERS - 1);
     rb_input_haptic_level(S.prefs.haptics);
@@ -2205,12 +2214,13 @@ bool take_reload()
     rb_pad_keep_bonds(true);
     const int d = S.prefs.driver;
     if (play && S.state[d] == RB_SAVE_READABLE && S.store_len[d] > 0) {
-        start_play(true);  // (one that won't load: the title, as Play has it)
+        start_play(true, paused);  // (one that won't load: the title, as Play has it)
     } else {
         start_title();
     }
     ESP_LOGI(TAG, "test mode %u off: what is kept read again, the game made anew and %s in %d ms; writes go on", unsigned(test),
-             S.mode == Mode::Title ? "the title" : "the expedition loaded", int((esp_timer_get_time() - t0) / 1000));
+             S.mode == Mode::Title ? "the title" : S.mode == Mode::Paused ? "the expedition loaded, paused" : "the expedition loaded",
+             int((esp_timer_get_time() - t0) / 1000));
     return true;
 }
 
@@ -2608,8 +2618,9 @@ void take_dev()
         S.test_leaving = true;
         S.cfg.want_reload();
         ESP_LOGI(TAG, "debug 51: test mode %u ending: what is kept read again", unsigned(testing.load()));
-    } else if (op == 50 || op == 51) {
-        ESP_LOGI(TAG, "debug %d: test mode %s", op, !testing.load() ? "isn't on" : op == 50 ? "is on already" : "is ending already");
+    } else if (op == 50 || op == 51) {  // (a 50 while one ends: not taken, as the reload turns test mode off)
+        ESP_LOGI(TAG, "debug %d: test mode %s", op, !testing.load() ? "isn't on" : op == 51 ? "is ending already"
+                 : S.test_leaving ? "is ending: not taken (send it again once it is off)" : "is on already");
     } else if (S.mode != Mode::Play || S.scanning) {
         ESP_LOGI(TAG, "debug %d %d: not taken: drive first", op, arg);
     } else {
@@ -2753,7 +2764,9 @@ void game_task(void *)
             continue;
         }
         const bool tapped = in.tap_x >= 0 || title_tap >= 0;
-        if (S.busy && S.busy_shown) {  // the button pressed and the card's word are out: the slow part now
+        // the button pressed and the card's word are out: the slow part now (as test mode ends, the reload's: it makes
+        // what was asked for, once)
+        if (S.busy && S.busy_shown && !S.test_leaving) {
             const int64_t t0 = esp_timer_get_time();
             const bool title = S.busy == BUSY_TITLE;
             if (title) {

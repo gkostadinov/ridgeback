@@ -50,6 +50,9 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   error, and each taken is answered by its log line (`debug N ...`). The app's
   own (50, 51, 90, 91) act in any mode; the game's (`Game::debug`, 92 to 94
   and the rest) only while driving, else `debug N A: not taken: drive first`.
+  After `debug 51`, wait for `test mode N off` before the next `debug 50`: one
+  sent while a test ends is answered `not taken` (the reload turns test mode
+  off, so the ops after it would be the driver's).
 - **The log:** the game's lines (and the speaker's) wait in main.c and go out
   from app_main's task, so none holds a frame on the console (UART0 at
   115,200 baud: the line every ten seconds, about 450 bytes, takes 40 ms to
@@ -126,7 +129,8 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   that didn't go through is given as it waits, and still tried again with the
   next save) and the game takes them in place of all the tests changed, made
   anew: an expedition up (or Play pressed) goes on from the driver's save as
-  Play has it (a land made: seconds), the title (or leaving for it) is the
+  Play has it (a land made: seconds; on the pause card, it comes back on the
+  pause card, and Resume goes on as ever), the title (or leaving for it) is the
   title; then writes go on. A restart ends it too. ESP-Iris's own
   writes (the install accepted at start, its crash-loop count, the
   installer's calls) aren't the game's and go on.
