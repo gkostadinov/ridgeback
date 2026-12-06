@@ -158,39 +158,50 @@ static void want_board(const uint8_t *data, int len)
     taskEXIT_CRITICAL(&M.lock);
     xTaskNotify(M.main_task, ASK_BOARD, eSetBits);
 }
-static void write_board(void)
+
+// A blob written and committed. One that doesn't go through is logged with how full NVS is, and its error returned
+// (ESP_ERR_NVS_NOT_ENOUGH_SPACE: the storage is full): the pause card says so.
+static esp_err_t write_blob(const char *key, const void *data, size_t len, const char *what)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(GAMES_NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(h, key, data, len);
+        if (err == ESP_OK) {
+            err = nvs_commit(h);
+        }
+        nvs_close(h);
+    }
+    if (err != ESP_OK) {
+        nvs_stats_t stats = {0};
+        nvs_get_stats(NULL, &stats);
+        ESP_LOGW(TAG, "%s wasn't written (%s): NVS %u of %u entries used, %u available", what, esp_err_to_name(err), (unsigned)stats.used_entries,
+                 (unsigned)stats.total_entries, (unsigned)stats.available_entries);
+    }
+    return err;
+}
+
+static esp_err_t write_board(void)
 {
     taskENTER_CRITICAL(&M.lock);
     const int len = M.board_new_len;
     memcpy(M.board_out, M.board_new, (size_t)len);
     taskEXIT_CRITICAL(&M.lock);
-    nvs_handle_t h;
-    if (len > 0 && nvs_open(GAMES_NS, NVS_READWRITE, &h) == ESP_OK) {
-        if (nvs_set_blob(h, BOARD_KEY, M.board_out, (size_t)len) != ESP_OK || nvs_commit(h) != ESP_OK) {
-            ESP_LOGW(TAG, "the trail board wasn't written");
-        }
-        nvs_close(h);
-    }
+    return len > 0 ? write_blob(BOARD_KEY, M.board_out, (size_t)len, "the trail board") : ESP_OK;
 }
 static void want_back(void)
 {
     xTaskNotify(M.main_task, ASK_BACK, eSetBits);
 }
 
-static void write_save(void)
+static esp_err_t write_save(void)
 {
     static uint8_t blob[SAVE_CAP];  // (app_main's: a copy taken out of the lock)
     taskENTER_CRITICAL(&M.lock);
     const int len = M.save_len, driver = M.save_driver;
     memcpy(blob, M.save, (size_t)len);
     taskEXIT_CRITICAL(&M.lock);
-    nvs_handle_t h;
-    if (len > 0 && nvs_open(GAMES_NS, NVS_READWRITE, &h) == ESP_OK) {
-        if (nvs_set_blob(h, SAVE_KEYS[driver], blob, (size_t)len) != ESP_OK || nvs_commit(h) != ESP_OK) {
-            ESP_LOGW(TAG, "the save wasn't written");
-        }
-        nvs_close(h);
-    }
+    return len > 0 ? write_blob(SAVE_KEYS[driver], blob, (size_t)len, "the save") : ESP_OK;
 }
 static void write_photo(void)
 {
@@ -331,8 +342,9 @@ void app_main(void)
     for (;;) {  // app_main's internal stack: everything that writes flash
         uint32_t asks = 0;
         xTaskNotifyWait(0, UINT32_MAX, &asks, portMAX_DELAY);
+        // (what each write came to goes back to the game)
         if (asks & ASK_SAVE) {
-            write_save();
+            rb_play_written(RB_WRITE_SAVE, write_save());
         }
         if (asks & ASK_PREFS) {
             write_prefs();
@@ -341,7 +353,7 @@ void app_main(void)
             write_photo();
         }
         if (asks & ASK_BOARD) {
-            write_board();
+            rb_play_written(RB_WRITE_BOARD, write_board());
         }
         if (asks & ASK_BACK) {
             ESP_LOGI(TAG, "back: to Vibe Mode");

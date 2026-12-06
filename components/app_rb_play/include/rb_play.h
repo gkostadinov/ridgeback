@@ -33,6 +33,9 @@ typedef struct {
     uint8_t level[RB_DRIVERS];  // each driver's level: 0 Easy, 1 Normal, 2 Hard (games::Input::level)
 } rb_prefs_t;
 
+// What app_main's flash writes came to (rb_play_written): a save, the trail board.
+typedef enum { RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITES } rb_write_t;
+
 typedef struct {
     const uint8_t *save[RB_DRIVERS];  // each driver's saved expedition (the first's: NVS games/save9), or NULL
     int save_len[RB_DRIVERS];
@@ -50,6 +53,9 @@ typedef struct {
 } rb_play_config_t;
 
 esp_err_t rb_play_start(const rb_play_config_t *config);
+// After each of app_main's writes: what it came to (ESP_OK, or why not; ESP_ERR_NVS_NOT_ENOUGH_SPACE: the storage is
+// full). A save or the board not written is said on the pause card until one goes through.
+void rb_play_written(rb_write_t what, esp_err_t err);
 
 #ifdef __cplusplus
 }

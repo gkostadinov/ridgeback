@@ -9,6 +9,7 @@
 #include <time.h>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 
 #include "bsp/esp_mosaico.h"
@@ -200,6 +201,9 @@ struct {
     bool busy_shown = false;
     uint8_t *store[RB_DRIVERS] = {};        // each driver's saved expedition (PSRAM), its length, how far along (per mille; -1: not known)
     int store_len[RB_DRIVERS] = {}, done[RB_DRIVERS] = {};
+    // app_main's writes (rb_play_written): each kind's last result, and how many were seen
+    esp_err_t write_err[RB_WRITES] = {};
+    uint32_t write_seen[RB_WRITES] = {};
     char notes[RB_DRIVERS][3][64] = {};     // and what is next in it, for the ribbon (from the save's end)
     int notes_n[RB_DRIVERS] = {};
     int ribbon = 0;                         // the ribbon's line now (its turn: time on the title, in NOTE_US)
@@ -221,6 +225,10 @@ struct {
     bool scanning = false;
     uint32_t scan_rgb = 0;
 } S;
+
+// app_main's writes as rb_play_written tells them (from its task): each kind's last result, and how many so far
+std::atomic<int> written_err[RB_WRITES];
+std::atomic<uint32_t> written_n[RB_WRITES];
 
 // ---- the Interaction module's lights -------------------------------------------------------------
 // Its four spare LEDs, a strip up its side (bottom first). The engine's revs as a bar (green, green, amber, red at
@@ -1047,6 +1055,24 @@ void draw_title_card(rb_overlay_t *o)
     draw_volume(o, VOL_TITLE_Y, true);
 }
 
+// A write of app_main's that didn't go through (the last of its kind: a save, the trail board), in words for the pause
+// card; nullptr: none.
+const char *unsaved_note()
+{
+    static const char *const WORDS[2][2] = {
+        {"Couldn't save: the board's storage is full", "Couldn't save: the board's storage gave an error"},
+        {"Couldn't save the trail times: the board's storage is full", "Couldn't save the trail times: the board's storage gave an error"},
+    };
+    static const rb_write_t KINDS[2] = {RB_WRITE_SAVE, RB_WRITE_BOARD};
+    for (int i = 0; i < 2; ++i) {
+        const esp_err_t err = S.write_err[KINDS[i]];
+        if (err != ESP_OK) {
+            return WORDS[i][err != ESP_ERR_NVS_NOT_ENOUGH_SPACE];
+        }
+    }
+    return nullptr;
+}
+
 void draw_paused(rb_overlay_t *o)
 {
     rb_fill_fade(o, 0, PH, 150, 150);
@@ -1057,8 +1083,12 @@ void draw_paused(rb_overlay_t *o)
     raised(o, 140, 270, 200, 54, 25, PAPER_L, PAPER_E, 255, leaving);
     rb_text(o, RB_TEXT_16, 140, 270 + (leaving ? 3 : 0) + (50 - rb_text_height(RB_TEXT_16)) / 2, 200, RB_ALIGN_CENTER, INK, 255, 0, 1, "Title screen");
     draw_volume(o, VOL_PAUSE_Y, true);
+    const char *unsaved = unsaved_note();  // (a save that didn't go through: said first, until one does)
+    char going[128];
+    snprintf(going, sizeof(going), "%s. Going to the title screen...", unsaved ? unsaved : "Saved");
     rb_text(o, RB_TEXT_13, 60, 404, PW - 120, RB_ALIGN_CENTER, INK2, 255, 1, 2,
-            leaving ? "Saved. Going to the title screen..."
+            leaving ? going
+            : unsaved ? unsaved
             : S.hot_note[0] ? S.hot_note
             : S.heat ? "The board is warm: the game runs a little slower until it cools."
             : "Tilt levels to how you hold the board on resume.");
@@ -1141,6 +1171,15 @@ bool update_hud(int64_t now)
              int(h.cinematic * 10) + int(h.cargo * 50) * 10000000 + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000 + int(h.night * 4) * 100000 +
              int(h.quiet) * 1000000, h.title,
              h.subtitle, S.ribbon, cam, S.heat + (S.hot_note[0] ? 10 : 0) + 100 * (S.prefs.level[0] + 3 * S.prefs.level[1] + 9 * S.prefs.level[2] + 27 * S.prefs.level[3]));  // (a bare view: its fade in steps, its words; what is pressed in)
+    {
+        // (the writes that didn't go through, as one number)
+        uint32_t saves = 0;
+        for (int k = 0; k < RB_WRITES; ++k) {
+            saves = saves * 3 + (S.write_err[k] == ESP_OK ? 0 : S.write_err[k] == ESP_ERR_NVS_NOT_ENOUGH_SPACE ? 1 : 2);
+        }
+        const size_t n = strlen(key);
+        snprintf(key + n, sizeof(key) - n, "|%u", unsigned(saves));
+    }
     if (!strcmp(key, S.drawn)) {
         return false;
     }
@@ -1430,6 +1469,19 @@ void photo_tap(int tx, int ty)
     rb_camera_orient(cam_orient());
     if (S.cfg.want_prefs) {
         S.cfg.want_prefs(&S.prefs);
+    }
+}
+
+// What app_main's writes came to (rb_play_written): one that didn't go through is said on the pause card.
+void take_writes()
+{
+    for (int k = 0; k < RB_WRITES; ++k) {
+        const uint32_t n = written_n[k].load(std::memory_order_acquire);
+        if (n == S.write_seen[k]) {
+            continue;
+        }
+        S.write_seen[k] = n;
+        S.write_err[k] = written_err[k].load(std::memory_order_relaxed);
     }
 }
 
@@ -1796,6 +1848,7 @@ void game_task(void *)
                 in.y = 0;                                             // nothing, so the board can be set down without the truck rolling off)
             }
         }
+        take_writes();  // (app_main's: a save that didn't go through)
         const bool tapped = in.tap_x >= 0 || title_tap >= 0;
         if (S.busy && S.busy_shown) {  // the button pressed and the card's word are out: the slow part now
             const int64_t t0 = esp_timer_get_time();
@@ -2105,4 +2158,12 @@ esp_err_t rb_play_start(const rb_play_config_t *config)
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
+}
+
+void rb_play_written(rb_write_t what, esp_err_t err)
+{
+    if (unsigned(what) < RB_WRITES) {
+        written_err[what].store(err, std::memory_order_relaxed);
+        written_n[what].fetch_add(1, std::memory_order_release);
+    }
 }
