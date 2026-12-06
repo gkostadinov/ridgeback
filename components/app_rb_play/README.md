@@ -34,6 +34,9 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   and the log line every ten seconds gives the chip's temperature and the step.
   `debug 90 N` (the dev RPC) adds N degrees to the reading, to try it.
   `debug 91` plays the speaker's sweep (60 Hz to 2 kHz, app_rb_audio's).
+  The game's `debug 92 N` sets the fuel to N tenths of a litre (3: the engine
+  misses; 0: it stalls; more again: the starter) and `debug 93 N` the truck's
+  condition in percent (0: wrecked).
 - **The camera (app_rb_camera):** open only while one of its cards is up: the
   title's photo card, or the paint shop's scan (the game asks with
   `Hud::scan`; the card shows the camera's view with a ring in its middle, the

@@ -36,7 +36,7 @@ struct {
     QueueHandle_t queue = nullptr;
     int amp = 0;  // the effects' peak, from the volume
     std::atomic<uint32_t> engine{0}, ambient{0}, world{0}, music{0}, tyres{0};  // levels packed a byte each
-    std::atomic<uint8_t> engine_kind{0};
+    std::atomic<uint16_t> engine_kind{0};  // (its voice and tier, the low byte; its missed firings, the high one)
     std::atomic<int64_t> engine_until{0}, ambient_until{0}, world_until{0}, tyres_until{0};
     std::atomic<bool> live{false}, asked{false};
     // the worker's
@@ -102,7 +102,8 @@ games::AudioState state()
     };
     if (now < A.engine_until.load()) {
         const uint32_t q = A.engine.load();
-        s.engine = true, s.revs = f(q, 24), s.load = f(q, 16), s.whine = f(q, 8), s.slip = f(q, 0), s.engine_kind = A.engine_kind.load() & 7, s.engine_tier = A.engine_kind.load() >> 3 & 3;
+        const uint16_t k = A.engine_kind.load();
+        s.engine = true, s.revs = f(q, 24), s.load = f(q, 16), s.whine = f(q, 8), s.slip = f(q, 0), s.engine_kind = k & 7, s.engine_tier = k >> 3 & 3, s.miss = f(k, 8);
     }
     if (now < A.ambient_until.load()) {
         const uint32_t q = A.ambient.load();
@@ -242,9 +243,9 @@ void rb_audio_sweep(void)
     }
 }
 
-void rb_audio_engine(float revs, float load, float whine, float slip, int kind)
+void rb_audio_engine(float revs, float load, float whine, float slip, int kind, float miss)
 {
-    A.engine_kind.store(uint8_t(std::clamp(kind & 7, 0, 5) | (kind & 0x18)));  // (its voice, and the garage's engine tier << 3)
+    A.engine_kind.store(uint16_t(byte(miss) << 8 | uint32_t(std::clamp(kind & 7, 0, 5) | (kind & 0x18))));  // (its voice, the garage's engine tier << 3)
     if (!A.queue || !A.amp) {
         return;
     }

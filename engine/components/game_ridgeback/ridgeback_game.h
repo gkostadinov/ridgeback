@@ -552,6 +552,10 @@ private:
     V3 streak_from_{0, 1, 0}, streak_to_{0, 1, 0};
     int hooked_ = -1;  // the meteorite on the winch
     float revs_ = 0.14f, spin_prev_ = 0, base_mass_ = 1650;
+    // the engine running (as the world last stepped: it starts again, EV_CRANK, when it can), and stalling (s left of
+    // stall_len_: out of fuel it coughs and dies over a second, wrecked over half of one)
+    bool engine_on_ = true;
+    float stall_t_ = 0, stall_len_ = 1;
     V3 accel_mean_{0, 0, 0};  // the body's acceleration, its running mean (a jolt is off it), and the jolt, 0..1
     float jolt_ = 0;
     static constexpr float JOLT_FROM = 1.2f, JOLT_SPAN = 10;  // m/s/s off the mean: from nothing to a full shake

@@ -5,8 +5,8 @@
 // for paint; a save in a new land goes on from the title (resume) as reset() and load() have it, its land made once,
 // and the title keeps the land. Its sound, rendered as the board's audio task would: what a small speaker gives back of
 // the low sounds, the effects by weight, thunder near and far, a falling star's and a radio call's own sounds, sand,
-// rain and the tyres' air each its own, the winch's clicks and creak. 30 steps a second with fixed seeds; exits non-zero
-// when a check fails.
+// rain and the tyres' air each its own, the winch's clicks and creak, the engine's misses, stall and starter. 30 steps a
+// second with fixed seeds; exits non-zero when a check fails.
 //   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
 #include <math.h>
 #include <stdio.h>
@@ -244,13 +244,17 @@ double above(const int16_t *x, int n, double hz = 300)
     return all > 0 ? high / all : 0;
 }
 
-// The mixer held at a state (handed it every 256 samples, as the board's audio task does) for n samples, from its start.
+// The mixer held at a state (handed it every 256 samples, as the board's audio task does) for n samples, from its start
+// (an effect played as it starts, if one is given).
 games::Mixer mixer;
 int16_t sound[96000];
-void render(const games::AudioState &st, int n = 96000)
+void render(const games::AudioState &st, int n = 96000, int effect = -1)
 {
     mixer = games::Mixer{};
     mixer.init(18000);
+    if (effect >= 0) {
+        mixer.play(games::Sound(effect));
+    }
     for (int at = 0; at < n; at += 256) {
         mixer.set(st);
         mixer.mix(sound + at, std::min(256, n - at));
@@ -462,6 +466,76 @@ void winch()
           "the winch's clicks clack, a strained cable creaks over the whine");
 }
 
+// The engine: under half a litre its firings miss; out of fuel it coughs and stalls (under its idle, then quiet);
+// wrecked it dies with a clank (EV_WRECK); it starts again with the starter (EV_CRANK), the mixer holding it silent
+// while the starter turns, then catching.
+void engine()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    for (int i = 0; i < 30; ++i) {
+        g->step(DT, {});
+        g->take_events();
+    }
+    Hud h;
+    g->debug(92, 3);  // 0.3 L
+    g->step(DT, {});
+    g->take_events();
+    g->hud(&h);
+    const float miss = h.engine_miss;
+    g->debug(92, 0);  // empty
+    float lowest = 1;
+    bool quiet = false;
+    for (int i = 0; i < 45; ++i) {  // (1.5 s)
+        g->step(DT, {});
+        g->take_events();
+        h = Hud{};
+        g->hud(&h);
+        lowest = h.engine >= 0 ? std::min(lowest, h.engine) : lowest, quiet = h.engine < 0;
+    }
+    g->debug(92, 100);  // 10 L
+    g->step(DT, {});
+    const bool crank = g->take_events() & games::EV_CRANK;
+    g->debug(93, 0);  // wrecked
+    g->step(DT, {});
+    const bool wreck = g->take_events() & games::EV_WRECK;
+    // the mixer: missed firings leave gaps (spans of a firing's time under 40% of the median); the starter
+    games::AudioState idle;
+    idle.engine = true, idle.revs = 0.14f, idle.engine_kind = 1;  // (a four at 800 rpm: a firing every 37.5 ms)
+    auto gaps = [&](float m) {
+        idle.miss = m;
+        render(idle);
+        double level[40], sorted[40];
+        for (int w = 0; w < 40; ++w) {
+            level[w] = sorted[w] = rms(sound + 24000 + w * 1800, 1800);
+        }
+        std::sort(sorted, sorted + 40);
+        return int(std::count_if(level, level + 40, [&](double l) {
+            return l < 0.4 * sorted[20];
+        }));
+    };
+    const int steady = gaps(0), stumbling = gaps(0.65f);
+    idle.miss = 0;
+    static int16_t held[96000];
+    render(idle, 96000, games::SND_CRANK);
+    memcpy(held, sound, sizeof(held));
+    render(games::AudioState{}, 96000, games::SND_CRANK);
+    int same = 0;
+    while (same < 96000 && held[same] == sound[same]) {
+        ++same;
+    }
+    for (int i = 0; i < 96000; ++i) {
+        held[i] = int16_t(held[i] - sound[i]);  // (the engine alone, after the starter)
+    }
+    const double caught = rms(held + 40000, 24000);
+    printf("    0.3 L: %.0f%% of its firings missed; empty: down to %.2f (under its idle), quiet after %s; refuelled: %s; wrecked: %s\n",
+           miss * 100, lowest, quiet ? "1.5 s" : "-", crank ? "the starter" : "-", wreck ? "a clank" : "-");
+    printf("    gaps in its beat: %d of 40, missing two in three %d; the starter alone for %.0f ms, then the engine (%.0f)\n", steady,
+           stumbling, same / 48.0, caught);
+    check(miss > 0.2f && lowest < 0.05f && quiet && crank && wreck && steady == 0 && stumbling >= 6 && same > 48 * 600 && caught > 500,
+          "the engine stumbles near empty, coughs and stalls, dies wrecked, and starts again with the starter");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -476,6 +550,7 @@ int main()
     star_and_radio();
     hisses();
     winch();
+    engine();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

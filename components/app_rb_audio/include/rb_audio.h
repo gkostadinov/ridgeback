@@ -20,6 +20,8 @@ typedef enum {
     RB_SOUND_RUMBLE,  // thunder far off
     RB_SOUND_STAR,    // a falling star
     RB_SOUND_RADIO,   // a radio call
+    RB_SOUND_WRECK,   // the truck wrecked: a clank
+    RB_SOUND_CRANK,   // the starter (a running engine held till it ends, then it catches)
     RB_SOUND_COUNT
 } rb_sound_t;
 
@@ -29,9 +31,10 @@ esp_err_t rb_audio_start(int volume);
 void rb_audio_volume(int volume);
 // An effect: two at once; a weightier one cuts a lighter one short, a lighter one waits (games_audio.cpp's RANK).
 void rb_audio_effect(rb_sound_t sound);
-// The engine's revs, load, a winch's whine and the tyres' slip, 0..1: call about
-// every frame while it runs; the hum fades out ~0.3 s after the last call.
-void rb_audio_engine(float revs, float load, float whine, float slip, int kind);
+// The engine's revs, load, a winch's whine, the tyres' slip and its missed firings (miss: the
+// fuel all but gone, a cough as it stalls), 0..1: call about every frame while it runs (revs
+// under the idle's 0.14 as it stalls); the hum fades out ~0.3 s after the last call.
+void rb_audio_engine(float revs, float load, float whine, float slip, int kind, float miss);
 // The world's sound bed (wind, rain, birds, crickets, 0..1): about every frame
 // while it plays; it fades out soon after the last call.
 void rb_audio_ambient(float wind, float rain, float birds, float crickets);

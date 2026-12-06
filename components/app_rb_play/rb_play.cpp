@@ -1336,7 +1336,7 @@ void start_title()
 void start_play(bool fresh)
 {
     if (S.prefs.sound) {
-        rb_audio_effect(RB_SOUND_START);
+        rb_audio_effect(fresh ? RB_SOUND_CRANK : RB_SOUND_START);  // (a fresh start: the starter, then the engine catches)
     }
     if (fresh) {
         const uint32_t seed = uint32_t(esp_timer_get_time()) ^ 0x5A5A1234u;
@@ -1958,8 +1958,9 @@ void game_task(void *)
             static const struct {
                 uint32_t bit;
                 rb_sound_t sound;
-            } ORDER[] = {{games::EV_OVER, RB_SOUND_OVER}, {games::EV_HIT, RB_SOUND_HIT}, {games::EV_FANFARE, RB_SOUND_FANFARE},
-                {games::EV_THUD, RB_SOUND_THUD}, {games::EV_SHIMMER, RB_SOUND_SHIMMER}, {games::EV_SPLASH, RB_SOUND_SPLASH},
+            } ORDER[] = {{games::EV_OVER, RB_SOUND_OVER}, {games::EV_WRECK, RB_SOUND_WRECK}, {games::EV_HIT, RB_SOUND_HIT},
+                {games::EV_FANFARE, RB_SOUND_FANFARE}, {games::EV_THUD, RB_SOUND_THUD}, {games::EV_SHIMMER, RB_SOUND_SHIMMER},
+                {games::EV_CRANK, RB_SOUND_CRANK}, {games::EV_SPLASH, RB_SOUND_SPLASH},
                 {games::EV_CLUNK, RB_SOUND_CLUNK}, {games::EV_THUNDER, RB_SOUND_THUNDER}, {games::EV_DISCOVER, RB_SOUND_DISCOVER},
                 {games::EV_LEVEL, RB_SOUND_LEVEL}, {games::EV_WARN, RB_SOUND_WARN}, {games::EV_RADIO, RB_SOUND_RADIO},
                 {games::EV_RUMBLE, RB_SOUND_RUMBLE}, {games::EV_STAR, RB_SOUND_STAR}, {games::EV_POWER, RB_SOUND_POWER},
@@ -1971,6 +1972,7 @@ void game_task(void *)
                              : ev;
             heard &= ev & games::EV_RUMBLE ? ~uint32_t(games::EV_THUNDER) : ~0u;  // (thunder far off: its rumble, no crack)
             heard &= ev & (games::EV_STAR | games::EV_RADIO) ? ~uint32_t(games::EV_POWER) : ~0u;  // (their own, not the flare's)
+            heard &= ev & games::EV_WRECK ? ~uint32_t(games::EV_HIT) : ~0u;  // (the blow that wrecks it: its clank)
             for (const auto &o : ORDER) {
                 if ((heard & o.bit) && played < 2) {
                     rb_audio_effect(o.sound);
@@ -1991,7 +1993,7 @@ void game_task(void *)
                 S.engine_load += ((aside ? 0.f : S.hud.engine_load) - S.engine_load) * k;
                 S.engine_whine += ((aside ? 0.f : S.hud.engine_whine) - S.engine_whine) * k;
                 S.engine_slip += ((aside ? 0.f : S.hud.engine_slip) - S.engine_slip) * k;
-                rb_audio_engine(S.engine_revs, S.engine_load, S.engine_whine, S.engine_slip, S.hud.engine_kind);
+                rb_audio_engine(S.engine_revs, S.engine_load, S.engine_whine, S.engine_slip, S.hud.engine_kind, S.hud.engine_miss);
             }
             if (S.hud.ambient_wind + S.hud.ambient_rain + S.hud.ambient_birds + S.hud.ambient_crickets > 0) {  // the land goes on under a card, softer
                 const float k = aside ? 0.6f : 1.f;

@@ -15,7 +15,12 @@ mixer (`games_audio.h`, `games::Mixer`). The mixer does the following:
   dull. A falling star whistles down to a far thump; a radio call opens with
   a squelch and a two-tone beep.
 - **Engine:** a firing pulse at 70-220 Hz with grit when the tyres spin, and a
-  winch motor's whine.
+  winch motor's whine. Its firings miss as the fuel all but runs out (the
+  `miss` of `rb_audio_engine()`); stalling, its revs fall under the idle
+  (under 0.14) and it coughs. The starter (`RB_SOUND_CRANK`, played on a
+  fresh start and when the engine can run again) holds a running engine
+  silent while it turns; then the engine catches, its revs flaring a moment.
+  Wrecked, it dies with a clank (`RB_SOUND_WRECK`).
 - **Under the tyres:** a crunch for each surface (stones, dirt, mud with its
   sucks, snow, ice, grass; sand a soft shush that swells as the wheels spin)
   and a slosh in water. The tyres' air let out is a high hiss.

@@ -53,6 +53,7 @@ bool Ridgeback::resume(uint32_t seed, const uint8_t *d, int size)
 void Ridgeback::start(bool demo, bool keep_land)
 {
     demo_ = demo, over_ = false, events_ = 0;
+    engine_on_ = true, stall_t_ = 0;
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
     days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
@@ -314,6 +315,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
         load_record(records[i].tag, records[i].d, records[i].len);
     }
     score_ = marks_;
+    engine_on_ = fuel_ > 0 && condition_ > 0, stall_t_ = 0;  // (left empty or wrecked: it stays quiet till it can start)
     refresh_hud_line();
     return true;
 }
@@ -584,6 +586,7 @@ void Ridgeback::step(float dt, const Input &input_in)
     dt_avg_ += (std::min(dt, 0.2f) - dt_avg_) * 0.05f;  // the frames' pace (for the vistas)
     dt = std::min(dt, 0.1f);
     toasts(dt);
+    stall_t_ = std::max(0.f, stall_t_ - dt);  // (a stall dies away under a card or the map too)
     // a part just fitted: the card set aside, the view swung round to the truck's front to see it on, then the
     // garage again (a tap brings it back sooner); the controls rest meanwhile
     bool swallow = false;  // (the tap that ends it ends it, and does nothing else)
@@ -678,6 +681,15 @@ void Ridgeback::step(float dt, const Input &input_in)
         }
         const float want = std::max(std::min(1.02f, revs_in(gear_)), 0.14f + 0.35f * push);
         revs_ += (std::min(1.f, want) - revs_) * std::min(1.f, dt * (shift_t_ > 0 ? 12 : 6));
+        // out of fuel it coughs and stalls, wrecked it dies with a clank; it starts when it can again (fuel, a repair)
+        const bool can_run = fuel_ > 0 && condition_ > 0;
+        if (!demo_ && engine_on_ && !can_run) {
+            stall_t_ = stall_len_ = condition_ <= 0 ? 0.5f : 1.f;
+            events_ |= condition_ <= 0 ? uint32_t(EV_WRECK) : 0u;
+        } else if (!demo_ && !engine_on_ && can_run) {
+            events_ |= EV_CRANK;
+        }
+        engine_on_ = can_run;
     }
     prof_step_.mark(0);
     // the world round the truck
@@ -952,7 +964,10 @@ void Ridgeback::hud(Hud *out) const
     out->hiss = !waits && air_down_ && tyre_air_ < 0.98f ? 0.55f : 0;
     out->pump = !waits && !air_down_ && tyre_air_ > 0.02f ? 0.6f : 0;
     out->toast_seq = toast_seq_;
-    out->engine = demo_ || fuel_ <= 0 || condition_ <= 0 ? -1.f : map_open_ ? std::min(revs_, 0.12f) : revs_;  // (the map up: idling)
+    // (the map up: idling; stalling: under its idle to nothing, coughing; the fuel all but gone, it stumbles)
+    out->engine = demo_ || (!engine_on_ && stall_t_ <= 0) ? -1.f : !engine_on_ ? std::min(revs_, 0.14f) * stall_t_ / stall_len_
+                  : map_open_ ? std::min(revs_, 0.12f) : revs_;
+    out->engine_miss = out->engine < 0 ? 0.f : !engine_on_ ? 0.7f : fuel_ < 0.5f ? 0.65f - fuel_ : 0.f;  // (under half a litre: 15% to 65%)
     out->engine_load = map_open_ ? 0.f : fabsf(truck_.ctl.throttle) * (shift_t_ > 0 ? 0.3f : 1.f);  // (a gear change eases it off)
     // (as ENGINES reads: the Ridgeback and the Burro a four, from the 4.0 a V6; the Bison a V8, the Jackal a turbo
     // four, the Ox a diesel six; the garage's engine tier on top, << 3)
@@ -1038,6 +1053,14 @@ bool Ridgeback::debug(int op, int arg)
     if (op == 7 && arg > M_NONE && arg <= M_PAINT3) {  // a card by its kind (MenuKind), to look at
         menu_ = Menu{}, map_open_ = false;
         open_menu(MenuKind(arg));
+        return true;
+    }
+    if (op == 92) {  // the fuel, in tenths of a litre (3: its firings miss; 0: it coughs and stalls; more again: the starter)
+        fuel_ = std::min(tank(), float(std::max(arg, 0)) / 10);
+        return true;
+    }
+    if (op == 93) {  // the truck's condition, in percent (0: wrecked, a clank; more again: the starter)
+        condition_ = float(std::clamp(arg, 0, 100)) / 100;
         return true;
     }
     if (op == 5) {  // a storm now (arg: how long it rages, in tens of seconds; 0 as it would)
