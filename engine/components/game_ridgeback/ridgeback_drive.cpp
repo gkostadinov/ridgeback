@@ -383,7 +383,14 @@ void Ridgeback::drive(float dt, const Input &in)
         return fabsf(v) < 1.5f || back ? 1.f
                : low_ ? clampf((fabsf(v) - 1.2f) * 0.8f, 0, 1) : clampf((fabsf(v) - 5.f) * 0.2f, 0, 0.5f);
     };
-    if (fabsf(y) <= 0.05f) {
+    // (the winch reeling the truck itself in: no hold against it, unless the anchor is up a slope too steep for the
+    // winch to hold the truck on; then it holds, and the pedal helps)
+    bool reeled = false;
+    if (truck_.winch_on && truck_.reeling && !pulling()) {
+        const V3 to = norm(truck_.anchor - truck_.at(truck_.winch_mount));
+        reeled = truck_.winch_force > 1.2f * truck_.spec.mass * 9.81f * std::max(0.f, to.y);
+    }
+    if (fabsf(y) <= 0.05f && !reeled) {
         brk = std::max(brk, let_go());
     }
     if (pulling() && fabsf(thr) < 0.1f) {
@@ -398,7 +405,7 @@ void Ridgeback::drive(float dt, const Input &in)
         }
     }
     if (stalled) {
-        if (thr != 0) {
+        if (thr != 0 && !reeled) {
             brk = std::max(brk, let_go());  // a dead engine: the pedal that would drive it does nothing, so it holds as if let go
         }
         thr = 0;
