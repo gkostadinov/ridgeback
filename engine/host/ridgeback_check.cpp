@@ -5867,6 +5867,28 @@ void slate_kept()
           "a camp's help on the slate never cuts a debt back to a lower level's limit, and adds up to the limit");
 }
 
+// Summits reached are kept a bit each, by the land's order of them. A save with bits past the land's summits (an older
+// build's later land, made with other summits: up to 16 of them) loads with those cleared: the Logbook never says more
+// reached than the land has, and the save written next keeps none past them.
+void summits_in_the_land()
+{
+    constexpr int AT_SUMMITS = AT_ROLLED + 1;  // (a bit each, 16 of them)
+    Scene s;
+    poke<uint16_t>(s.blob, AT_SUMMITS, 0xFFFF);
+    s.load();
+    s.g->debug(7, games::rb::M_LOG);
+    int trails = 0, all_trails = 0, reached = -1, summits = -1;
+    const games::Menu *m = s.g->menu();
+    if (m && m->open) {
+        sscanf(m->body, "%d of %d trails  \xC2\xB7  %d of %d summits", &trails, &all_trails, &reached, &summits);
+    }
+    uint8_t b[2048];
+    s.save(b);
+    const uint16_t kept = peek<uint16_t>(b, AT_SUMMITS);
+    printf("    all 16 bits set: the Logbook says %d of %d summits; the save written next keeps 0x%04x\n", reached, summits, unsigned(kept));
+    check(summits > 0 && reached == summits && kept == (1u << summits) - 1, "summits reached past the land's own are cleared as a save loads: never more than the land has");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -5963,6 +5985,7 @@ int main()
     two_lines();
     knock_reports();
     slate_kept();
+    summits_in_the_land();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -290,7 +290,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
     condition_ = clampf(cond, 0, 1), tod_ = fmodf(std::max(0.f, tod), 1);
     spawn_at_camp(camp_);
     jacks_ = std::min<int>(jacks, 2);
-    summits_ = summits;
+    summits_ = uint16_t(summits & ((1u << world_.landform_count()) - 1));  // (an older build's later land: none past this one's)
     for (int t = 0; t < NTRUCKS; ++t) {
         for (int i = 0; i < NPARTS; ++i) {
             stash_[t][i] = std::min<uint8_t>(stash[t][i], 3);
