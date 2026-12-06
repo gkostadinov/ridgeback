@@ -306,10 +306,11 @@ struct Scene {
         }
         n = a->save(blob, sizeof(blob));
     }
-    bool load()
+    bool load(int level = 1)
     {
         g = games::make_ridgeback();
         g->reset(2, false);
+        games::ridgeback_level(*g, level);  // (the driver's, as the app gives it before a save loads)
         return g->load(blob, n);
     }
     void step(Input in = {})
@@ -393,7 +394,9 @@ void job_slots()
 }
 
 // A tow made as a save is loaded (left on its roof, no jack): it says what it took as a tow in play does (here the
-// slate: no Marks), and counts as a tow: one more, and Self-reliant counts from it.
+// slate: no Marks), and counts as a tow: one more, and Self-reliant counts from it. It goes by the driver's level,
+// given before the load (the title's demo before it drives at Normal): on Easy at half price, on Hard never past its
+// shorter slate.
 void tow_on_load()
 {
     Scene s;
@@ -408,6 +411,24 @@ void tow_on_load()
     check(loaded && strstr(h.toast, "Left on its roof. Towed to") && strstr(h.toast, "on your slate") && !strstr(h.toast, "Marks") &&
           peek<uint16_t>(b, AT_TOWS) == 1 && since > 0 && peek<float>(b, since) < 1,
           "a tow as a save loads: said as it went (the slate), and counted as a tow");
+    int cost[3] = {}, owed[3] = {};  // (each level: what it cost with 5000 Marks; what is owed after it with none, 200 owed)
+    for (int level = 0; level < 3; ++level) {
+        Scene rich, broke;
+        rich.blob[AT_ROLLED] = broke.blob[AT_ROLLED] = 1, rich.blob[AT_JACKS] = broke.blob[AT_JACKS] = 0;
+        poke<int32_t>(rich.blob, AT_MARKS, 5000);
+        rich.load(level);
+        rich.save(b);
+        cost[level] = 5000 - peek<int32_t>(b, AT_MARKS);
+        poke<int32_t>(broke.blob, AT_MARKS, 0);
+        poke<int32_t>(broke.blob, AT_OWED, 200);
+        broke.load(level);
+        broke.save(b);
+        owed[level] = peek<int32_t>(b, AT_OWED);
+    }
+    printf("    by level (Easy, Normal, Hard): %d, %d and %d Marks; with none and 200 owed, %d, %d and %d owed after\n", cost[0], cost[1], cost[2], owed[0],
+           owed[1], owed[2]);
+    check(cost[1] > 0 && abs(2 * cost[0] - cost[1]) <= 10 && cost[2] == cost[1] && owed[1] > games::rb::DEBT_MAX / 2 && owed[2] <= games::rb::DEBT_MAX / 2,
+          "a tow as a save loads: at the driver's level (Easy half price, Hard's shorter slate)");
 }
 
 // A part handed over for a tow, worth more than the tow: the difference back, off the slate first, the rest in Marks.

@@ -1921,6 +1921,11 @@ bool ridgeback_ended(Game &g)
     return static_cast<rb::Ridgeback &>(g).take_ended();
 }
 
+void ridgeback_level(Game &g, int level)
+{
+    static_cast<rb::Ridgeback &>(g).set_level(level);
+}
+
 int ridgeback_notes(const uint8_t *save, int len, char lines[][64], int max)
 {
     uint16_t version = 0;

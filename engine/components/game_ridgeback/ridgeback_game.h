@@ -328,6 +328,11 @@ public:
         ended_ = false;
         return e;
     }
+    // The driver's level, before their save is loaded (ridgeback_level()): a tow made as it loads goes by it.
+    void set_level(int level)
+    {
+        level_ = uint8_t(std::clamp(level, 0, 2));
+    }
     void reset(uint32_t seed, bool demo) override
     {
         (void)seed;

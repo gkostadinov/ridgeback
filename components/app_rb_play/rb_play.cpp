@@ -1520,6 +1520,7 @@ void start_play(bool fresh)
         if (S.state[d] >= RB_SAVE_NEWER) {  // (one this build can't read is never played: Play keeps it aside first)
             return;
         }
+        games::ridgeback_level(*S.game, S.prefs.level[d]);  // (a tow made as the save loads: at their level, not the title's)
         if (S.store[d] && S.store_len[d] > 0) {  // (the driver's expedition: on where they left it, its land made once)
             if (!S.game->resume(seed, S.store[d], S.store_len[d])) {
                 // one that looked right but didn't load: kept as it is (the game saves nothing in its place), and the
