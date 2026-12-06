@@ -3424,6 +3424,198 @@ void storm_front()
           "a storm's front comes up the sky upwind before it breaks, said as it shows, its lightning far off rumbling");
 }
 
+// A gale (an autumn storm) leaves a tree down across a woodland trail near the truck, said where: its middle on the
+// trail, its ends off it, trees by it. The truck can't drive through it; hooked from too close (where it would swing
+// round into the truck) it is said so; from 15 m the winch swings it off the trail for a small pay (once), and the trail
+// is open again. It is kept in the save, there the same day, gone the morning after once the truck is away; what is
+// said of it fits the app's note. Storms left no trace once.
+void gale_trunk()
+{
+    using games::V3;
+    using games::rb::World;
+    constexpr int OPENED = TRAIL_BITS + 10, SPOT = TRAIL_BITS + 16, TRUCK_AT = TRAIL_BITS + 17, TAG_FALLEN = 80;
+    std::unique_ptr<World> w(new World);
+    w->build(games::rb::FIRST_LAND, 0, false);
+    const V3 *pts = w->trail_points();
+    auto flat = [](V3 a, V3 b) {
+        return sqrtf((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z));
+    };
+    V3 spot{0, 0, -1};
+    for (int i = 0; i < w->trail_count() && spot.z < 0; ++i) {  // (on a trail in the autumn woods, away from places)
+        float level;
+        bool clear = games::rb::region_at(pts[i].z) == games::rb::AUTUMN && fabsf(pts[i].x) < games::rb::HALF_W - 60 && !w->water(pts[i].x, pts[i].z, &level);
+        for (int s = 0; clear && s < w->site_count(); ++s) {
+            clear = flat(w->site(s).p, pts[i]) > 40;
+        }
+        spot = clear ? pts[i] : spot;
+    }
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    static uint8_t blob[2048];
+    int n = g->save(blob, sizeof(blob));
+    blob[OPENED] = uint8_t(games::rb::NREGIONS), blob[SPOT] = 1;
+    poke<float>(blob, TRUCK_AT, spot.x), poke<float>(blob, TRUCK_AT + 4, spot.z);
+    if (spot.z < 0 || !g->load(blob, n)) {
+        check(false, "a gale leaves a tree down across a woodland trail");
+        return;
+    }
+    welcomed(*g);
+    struct Down {
+        bool on;
+        V3 root, top, truck;
+        int marks, swung, kind;
+    };
+    auto down = [&]() {  // (the save's record of it, the truck's spot, the Marks)
+        n = g->save(blob, sizeof(blob));
+        const int at = record_at(blob, n, TAG_FALLEN);
+        Down d{at >= 0 && blob[at] != 0, {}, {}, {peek<float>(blob, TRUCK_AT), 0, peek<float>(blob, TRUCK_AT + 4)}, peek<int32_t>(blob, AT_MARKS), 0, 0};
+        if (d.on) {
+            d.root = {peek<float>(blob, at + 1), 0, peek<float>(blob, at + 5)}, d.top = {peek<float>(blob, at + 9), 0, peek<float>(blob, at + 13)};
+            d.swung = blob[at + 21], d.kind = blob[at + 22];
+        }
+        return d;
+    };
+    uint32_t seq = 0;
+    char said[1024] = "";  // (what was said, in turn)
+    int unfit = 0;
+    auto run = [&](int frames, Input in) {
+        for (int i = 0; i < frames; ++i) {
+            g->step(DT, in);
+            g->take_events();
+            in.button = -1;
+            Hud h;
+            g->hud(&h);
+            if (h.toast[0] && h.toast_seq != seq) {
+                const size_t l = strlen(said);
+                snprintf(said + l, sizeof(said) - l, "%s|", h.toast);
+#ifdef APP_FONT
+                unfit += note_fits(h.toast) ? 0 : 1;
+#endif
+            }
+            seq = h.toast_seq;
+        }
+    };
+    const bool before = down().on;
+    g->debug(3, 40);  // mid-morning
+    g->debug(5, 1);   // a gale now, its shortest (two minutes and ten seconds)
+    said[0] = 0;
+    run(30 * 140, {});
+    const Down a = down();
+    char told[160] = "";
+    const char *at = strstr(said, "The gale brought");
+    snprintf(told, sizeof(told), "%.*s", at ? int(strcspn(at, "|")) : 0, at ? at : "");
+    // across the trail in the woods, its middle 50-260 m from the truck, in the way it was said to be
+    const V3 m = a.root + (a.top - a.root) * (4.2f / 9.8f);
+    V3 way{0, 0, 1};
+    const float on_trail = w->trail_distance(m.x, m.z, &way), root_off = w->trail_distance(a.root.x, a.root.z), top_off = w->trail_distance(a.top.x, a.top.z);
+    const float len = flat(a.root, a.top), slant = fabsf(((a.top.x - a.root.x) * way.x + (a.top.z - a.root.z) * way.z) / std::max(len, 0.1f));
+    int trees = 0;
+    for (int bj = int(floorf((m.z - 16) / 6)); bj <= int(floorf((m.z + 16) / 6)); ++bj) {
+        for (int bi = int(floorf((m.x - 16) / 6)); bi <= int(floorf((m.x + 16) / 6)); ++bi) {
+            games::rb::Tree t;
+            trees += w->tree_in(bi, bj, &t) && t.kind != 2 && t.kind != 3 && flat(t.base, m) < 16 ? 1 : 0;
+        }
+    }
+    static const char *const WAY[8] = {"north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"};
+    char where[48];
+    const V3 mid = (a.root + a.top) * 0.5f;
+    snprintf(where, sizeof(where), "to the %s:", WAY[int(fmodf(atan2f(mid.x - a.truck.x, mid.z - a.truck.z) / games::TAU * 8 + 8.5f, 8))]);
+    const float off = flat(mid, a.truck);
+    const bool lies = a.on && on_trail < 1 && root_off > 2.5f && top_off > 2.5f && len > 9 && len < 10.5f && slant < 0.1f && trees >= 3 && off >= 50 &&
+                      off <= 260 && strstr(told, where) != nullptr && !before;
+    // driven at from 6 m (in low range: a woodland trail can be steep): held off it
+    auto along = [&](const Down & d) {
+        return (d.truck.x - m.x) * way.x + (d.truck.z - m.z) * way.z;
+    };
+    Input go;
+    go.button = 0;
+    run(1, go);
+    go.button = -1, go.y = 1;
+    g->debug(43, 6);
+    const float from = along(down());
+    float nearest = 1e9f;
+    for (int k = 0; k < 5 * 3; ++k) {
+        run(10, go);
+        nearest = std::min(nearest, fabsf(along(down())));
+    }
+    const bool held_off = from * along(down()) > 0 && nearest > 1.8f;
+    // the winch from 6 m: too close (said, not hooked); from 15 m: swung off the trail, paid; then driven past
+    Input tap;
+    tap.button = 3;
+    g->debug(43, 6);
+    run(10, {});
+    said[0] = 0;
+    run(1, tap);
+    run(30 * 3, {});
+    const bool too_close = strstr(said, "Too close to swing") != nullptr && strstr(said, "A chain round") == nullptr;
+    g->debug(43, 15);
+    run(10, {});
+    const int marks0 = down().marks;
+    said[0] = 0;
+    run(1, tap);
+    for (int k = 0; k < 20 && !strstr(said, "trail is clear"); ++k) {
+        run(30, {});
+    }
+    const Down b = down();
+    const int pay = b.marks - marks0;
+    const bool paid = strstr(said, "A chain round the fallen trunk") && strstr(said, "trail is clear");
+    float cleared = 1e9f;
+    for (int k = 0; k <= 10; ++k) {  // (all along it)
+        const V3 p = b.root + (b.top - b.root) * (float(k) / 10);
+        cleared = std::min(cleared, w->trail_distance(p.x, p.z));
+    }
+    g->debug(43, 6);
+    const float from2 = along(down());
+    run(30 * 5, go);
+    const bool past = from2 * along(down()) < 0;
+    g->debug(43, 15);  // (tried again, from the other side: no more pay)
+    run(10, {});
+    const int marks1 = down().marks;
+    run(1, tap);
+    run(30 * 10, {});
+    const int again = down().marks - marks1;
+    // kept in the save; there the same day, far off; gone the next morning, once the truck is away
+    static uint8_t kept[2048];
+    const int kn = g->save(kept, sizeof(kept));
+    auto h = games::make_ridgeback();
+    h->reset(2, false);
+    const int ka = h->load(kept, kn) ? record_at(kept, kn, TAG_FALLEN) : -1;
+    uint8_t back[2048];
+    const int bn = h->save(back, sizeof(back)), ba = record_at(back, bn, TAG_FALLEN);
+    const bool saved = ka >= 0 && ba >= 0 && kept[ka] == 1 && memcmp(kept + ka, back + ba, 23) == 0 && back[ba + 21] == 255;
+    auto far_off = [&]() {  // (back at the spot it started from, or a trail point well away)
+        n = g->save(blob, sizeof(blob));
+        V3 p = spot;
+        for (int i = 0; i < w->trail_count() && flat(p, m) < 80; ++i) {
+            p = games::rb::region_at(pts[i].z) == games::rb::AUTUMN && flat(pts[i], m) > 80 && flat(pts[i], m) < 200 ? pts[i] : p;
+        }
+        poke<float>(blob, TRUCK_AT, p.x), poke<float>(blob, TRUCK_AT + 4, p.z), blob[SPOT] = 1;
+        g->load(blob, n);
+        run(5, {});
+    };
+    far_off();
+    const bool same_day = down().on;
+    g->debug(43, 12);  // (by it again)
+    g->debug(3, 99);   // to past midnight
+    run(30 * 16, {});
+    g->debug(3, 30);  // the next morning
+    run(5, {});
+    const bool next_day_near = down().on;  // (left while the truck is near it)
+    far_off();
+    const bool gone = !down().on;
+    printf("    after a gale: a %s trunk %.1f m long, its middle %.1f m off a trail %.0f m %s (ends %.1f and %.1f m off, "
+           "%.2f slant, %d trees by it); driven at from %.0f m it held the truck %.1f m off; hooked from 6 m: too close %s; "
+           "from 15 m: +%d Marks, the trunk %.1f m off the trail, driven past %s; again +%d; saved %s, there the same day %s, "
+           "the next morning %s by it, %s away; %d message(s) too long\n",
+           a.kind ? "birch" : "pine", len, on_trail, off, where, root_off, top_off, slant, trees, fabsf(from), nearest, too_close ? "said" : "not said",
+           pay, cleared, past ? "yes" : "no", again, saved ? "yes" : "no", same_day ? "yes" : "no", next_day_near ? "there" : "gone", gone ? "gone" : "there",
+           unfit);
+    check(lies && held_off && too_close && paid && pay > 0 && pay < 100 && cleared > 2.4f && past && again == 0 && saved && same_day && next_day_near &&
+          gone && unfit == 0,
+          "a gale leaves a tree down across a woodland trail: in the way till the winch swings it off, for small pay; gone the next day");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3487,6 +3679,7 @@ int main()
     falls_by_their_rivers();
     falls_heard();
     storm_front();
+    gale_trunk();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

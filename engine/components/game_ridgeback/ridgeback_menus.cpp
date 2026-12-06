@@ -322,6 +322,13 @@ bool Ridgeback::find_anchor(V3 *out, int *what, float *trunk) const
             }
         }
     }
+    if (fallen_.on && fallen_.swung < 1) {  // a gale's fallen trunk in view wins too (to swing off the trail)
+        const float before = best;
+        consider(fallen_hook());
+        if (best < before) {
+            best -= 10;
+        }
+    }
     for (const Meteorite &m : meteors_) {  // a meteorite in view wins (one too heavy says so when hooked)
         if (m.on) {
             const float before = best;
@@ -384,7 +391,7 @@ void Ridgeback::winch()
     }
     if (truck_.winch_on) {
         truck_.winch_on = truck_.reeling = false;
-        hooked_ = -1, stranded_hooked_ = false;
+        hooked_ = -1, stranded_hooked_ = false, fallen_.hooked = false;
         tow_ = tow_free_ ? tow_ : -1;
         events_ |= EV_CLUNK;
         toast("Winch released");
@@ -395,6 +402,19 @@ void Ridgeback::winch()
     if (job_.kind == J_RECOVER && length(stranded_ - truck_.p) < 6.5f && dot(norm(stranded_ - cam_.pos), cam_.fwd) > 0.55f) {
         toast("Too close to drag it: back off to 7 m or more, then hook it");
         return;
+    }
+    if (fallen_.on && fallen_.swung < 1 && length(fallen_hook() - truck_.p) <= reach && dot(norm(fallen_hook() - cam_.pos), cam_.fwd) > 0.55f) {
+        const V3 u = fallen_.top - fallen_.root;  // (a fallen trunk in view: its swing round well clear of the truck)
+        const float left = fallen_turn(truck_.p - fallen_hook());
+        bool hits = false;
+        for (int k = 1; k <= 12 && !hits; ++k) {
+            const float a = left * float(k) / 12;
+            hits = fallen_hits(fallen_.root + V3{u.x * cosf(a) - u.z * sinf(a), 0, u.x * sinf(a) + u.z * cosf(a)}, 2.3f);
+        }
+        if (hits) {
+            toast("Too close to swing it round: back off to 15 m or so, then hook it");
+            return;
+        }
     }
     int what = 0;
     float trunk = 0;
@@ -422,6 +442,12 @@ void Ridgeback::winch()
             toast("Hooked the old wreck: reel it in to drag it free");
             return;
         }
+    }
+    fallen_.hooked = fallen_.on && fallen_.swung < 1 && length(fallen_hook() - anchor) < 0.5f;
+    if (fallen_.hooked) {
+        fallen_.blocked = false;
+        toast("A chain round the fallen trunk: reel it in to swing it off the trail");
+        return;
     }
     static const char *const TREE[5] = {"pine", "birch", "cactus", "bush", "pine"};
     if (hooked_ >= 0) {

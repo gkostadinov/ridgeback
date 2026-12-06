@@ -698,6 +698,9 @@ struct View {
     V3 tow_p{0, 0, 0}, tow_hitch{0, 0, 0};
     float tow_yaw = 0;
     bool tow_strap = false;  // on the strap: a line from the truck's hitch to it
+    bool fallen_on = false;  // a gale's fallen trunk: its ends on the ground (its root plate's, its crown's), its kind
+    V3 fallen_root{0, 0, 0}, fallen_top{0, 0, 0};
+    uint8_t fallen_kind = 0;  // (0 a pine, 1 a birch)
     bool beacon_on = false;  // where the job leads: a beam of light over it
     V3 beacon_at{0, 0, 0};
     bool ghost_on = false;  // the trail board's leader, where they were this far into their run
@@ -826,6 +829,7 @@ private:
     void draw_post(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);    // a trail's marker
     void draw_bridge(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);  // a trail's rails over a ravine
     void draw_tow(uint16_t *fb, const Camera &cam, World &w, const View &v);                       // a wreck being salvaged
+    void draw_fallen(uint16_t *fb, const Camera &cam, World &w, const View &v);                    // a gale's fallen trunk
     void draw_animal(uint16_t *fb, const Camera &cam, World &w, const View &v, const Animal &a, float dist);
     // The far land from r0 to r1 (m), far first, over the sky and under the near land.
     void draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v, float r0, float r1);
@@ -841,6 +845,7 @@ private:
     Model trailhead_;
     Model cabin_open_;  // a cabin put back in use
     Model stranded_;    // an old work truck stuck in the mud
+    Model fallen_[2];   // a gale's fallen trunk, a pine's and a birch's: its root plate at the origin, lying along +z
 };
 
 // ---- the game's facts, shared by the files ------------------------------------------------------

@@ -14,7 +14,7 @@ namespace games {
 namespace rb {
 
 namespace {
-enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED, K_SUMMIT, K_ANIMAL, K_POST, K_TOW, K_BRIDGE, K_GHOST };
+enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED, K_SUMMIT, K_ANIMAL, K_POST, K_TOW, K_BRIDGE, K_GHOST, K_FALLEN };
 int stat_slot(int kind)  // DrawStats::us: fans count as big cells, flags, meteorites and crates as sites
 {
     return kind == K_FAN ? K_BIG : kind >= K_FLAG ? K_SITE : kind;
@@ -524,6 +524,47 @@ void Scenery::build(World &world)
         }
         m.box({-0.85f, 0.95f, 2.3f}, {0.85f, 1.1f, 2.4f}, 0x6E6A62, 0.4f);  // a bumper to hook on
     }
+    for (int k = 0; k < 2; ++k) {
+        // a gale's fallen trunk, a pine's (dark bark, green needles) and a birch's (white bark, autumn's gold): its root
+        // plate torn up on end, the trunk lying along +z on the ground, three snapped limbs, its crown crushed flat
+        Model &m = fallen_[k];
+        m.clear();
+        const uint32_t bark = k ? 0xD8D4C8 : 0x6A4C36, limb = k ? 0x8C8478 : 0x5A402E;
+        static uint32_t leaf;
+        leaf = k ? 0xC88A28 : 0x2E5530;
+        V3 A[8], B[8];
+        for (int i = 0; i < 8; ++i) {  // (the root plate: earth and roots, on end)
+            const float a = float(i) * TAU / 8 + 0.2f, r = 1.05f * (0.85f + 0.15f * float(i & 1));
+            A[i] = {r * cosf(a), 0.5f + r * sinf(a), -0.3f}, B[i] = {0.85f * r * cosf(a), 0.5f + 0.85f * r * sinf(a), 0.08f};
+        }
+        m.loft(A, B, 8, 0x4E3A28, 0.05f, 0x5C4632, 0x4E3A28);
+        for (int i = 0; i < 6; ++i) {  // (the trunk: thick at the root, lying on the ground)
+            const float a = float(i) * TAU / 6;
+            A[i] = {0.3f * cosf(a), 0.3f + 0.3f * sinf(a), 0.05f}, B[i] = {0.16f * cosf(a), 0.16f + 0.16f * sinf(a), 8.6f};
+        }
+        m.loft(A, B, 6, bark, 0.1f, bark, 0xC9A878);
+        static constexpr float LIMB[3][4] = {{3.6f, 1, 0.9f, 1.1f}, {5.2f, -1, 1.1f, 0.8f}, {6.8f, 1, 0.7f, 1.3f}};  // along, side, up, out
+        for (const auto &b : LIMB) {  // (snapped limbs)
+            const float z = b[0], s = b[1];
+            const V3 base{s * 0.12f, 0.32f, z}, tip{s * (0.15f + b[3]), 0.32f + b[2], z + 0.5f};
+            const V3 Q[4] = {{-0.07f, -0.07f, 0}, {0.07f, -0.07f, 0}, {0.07f, 0.07f, 0}, {-0.07f, 0.07f, 0}};
+            V3 qa[4], qb[4];
+            for (int i = 0; i < 4; ++i) {
+                qa[i] = base + Q[i], qb[i] = tip + Q[i] * 0.6f;
+            }
+            m.loft(qa, qb, 4, limb, 0.05f, limb, 0xC9A878);
+        }
+        static constexpr float CROWN[3][4] = {{-0.5f, 8.7f, 1.0f, 1.3f}, {0.6f, 9.3f, 0.9f, 1.2f}, {0.f, 10.1f, 0.8f, 1.0f}};  // side, along, up, wide
+        for (const auto &c : CROWN) {  // (its crown: crushed flat)
+            V3 p[9];
+            for (int i = 0; i < 8; ++i) {
+                const float a = float(i) * TAU / 8 + 0.3f * c[0];
+                p[i] = {c[0] + c[3] * cosf(a), 0.1f + (i & 1 ? 0.25f : 0.f) * c[2], c[1] + 0.8f * c[3] * sinf(a)};
+            }
+            p[8] = {c[0], c[2], c[1]};
+            m.hull(p, 9, rock_color, &leaf);
+        }
+    }
     {
         // a cabin put back in use: fresh boards, a mended roof, a lamp, fuel drums and a pennant
         Model &m = cabin_open_;
@@ -797,6 +838,24 @@ void Scenery::draw_tow(uint16_t *fb, const Camera &cam, World &w, const View &v)
         cam.edge_world(fb, v.tow_hitch, front, v.light.px(0x2A2622, {0, 1, 0}, front, cam.pos));
         cam.edge_world(fb, v.tow_hitch + V3{0, 0.03f, 0}, front + V3{0, 0.03f, 0}, v.light.px(0x6A5A40, {0, 1, 0}, front, cam.pos));
     }
+}
+
+// A gale's fallen trunk: lying from its root plate to its crown along the ground between them.
+void Scenery::draw_fallen(uint16_t *fb, const Camera &cam, World &w, const View &v)
+{
+    const V3 a{v.fallen_root.x, w.hf.ground(v.fallen_root.x, v.fallen_root.z).h - 0.05f, v.fallen_root.z};
+    const V3 b{v.fallen_top.x, w.hf.ground(v.fallen_top.x, v.fallen_top.z).h - 0.05f, v.fallen_top.z};
+    Xf xf;
+    xf.o = a, xf.z = norm(b - a);
+    xf.x = norm(cross(V3{0, 1, 0}, xf.z)), xf.y = cross(xf.z, xf.x);
+    PropShader sh;
+    sh.L = &v.light;
+    sh.snow = 0;
+    sh.dusk = v.dusk;
+    frame_.clear();
+    ModelDrawOpts o;
+    o.outline = 0;
+    draw_model(fb, cam, v.light, fallen_[v.fallen_kind & 1], xf, frame_, sh, o, nullptr, nullptr, nullptr);
 }
 
 // An animal: a box of a body, a head, legs that swing as it runs (lines), ears, a tail, antlers or horns.
@@ -2244,6 +2303,12 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             scene_.add(d, K_TOW, 0);
         }
     }
+    if (v.fallen_on) {  // (keyed by its nearer end: over the ground it lies on, as a rock is)
+        float d;
+        if (in_view(cam, (v.fallen_root + v.fallen_top) * 0.5f + V3{0, 0.6f, 0}, 6.f, reach, &d)) {
+            scene_.add(std::min(d, std::min(cam.to_cam(v.fallen_root).z, cam.to_cam(v.fallen_top).z)) - 0.5f, K_FALLEN, 0);
+        }
+    }
     for (int k = 0; k < NREGIONS - 1; ++k) {
         const V3 g = w.gate(k);
         float d;
@@ -2468,6 +2533,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             break;
         case K_TOW:
             draw_tow(fb, cam, w, v);
+            break;
+        case K_FALLEN:
+            draw_fallen(fb, cam, w, v);
             break;
         case K_ANIMAL:
             draw_animal(fb, cam, w, v, v.animals[it.a], it.depth);

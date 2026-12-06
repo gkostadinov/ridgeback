@@ -272,6 +272,7 @@ enum SaveTag : uint8_t {
     // drawing (60-69)
     // how it looks (70-79)
     // the world's places and weather (80-89)
+    TAG_FALLEN = 80,  // a gale's fallen trunk: on (u8; 0: none, nothing more), its root's and top's x, z (floats), its day (u32), how far swung off (u8), its kind (u8)
     // sound (90-99)
     // the app's settings (100-109)
     // albums and the expedition's end (110-119)
@@ -567,6 +568,17 @@ private:
     float storm_wait_ = DAY, storm_t_ = -1, storm_len_ = 0, storm_run_ = 0, flash_wait_ = 0, thunder_in_ = -1;
     bool thunder_far_ = false;  // (the last flash's thunder: far off, a rumble)
     bool storm_told_ = false;   // (the storm coming said: as its front showed)
+    // A gale's fallen trunk: down across a woodland trail near the truck as the gale ends, its root plate off one side,
+    // its crown off the other; winched round on its root to lie along the trail's side, for a little pay; gone the
+    // morning after (cleared away, once the truck is away from it). One at a time.
+    struct Fallen {
+        V3 root{0, 0, 0}, top{0, 0, 0};  // its ends on the ground: the root plate's, the crown's
+        uint32_t day = 0;                 // the day it came down
+        float swung = 0;                  // how far round it has been swung (0..1: 1 off the trail, paid)
+        uint8_t kind = 0;                 // the tree it was: 0 a pine, 1 a birch
+        bool on = false, hooked = false, blocked = false;  // (blocked: the truck in its way as it swings, said)
+    };
+    Fallen fallen_;
     float gust_ = 0, gust_to_ = 0, gust_wait_ = 0;  // the wind's gusts (0..1), eased
     uint8_t ground_told_ = 0;                       // the ground's changes said (bits: soaked, drifted, snowed in)
     float sheet_due_ = 0;                           // a sandstorm's or a blizzard's next sheet of sand or snow
@@ -810,9 +822,9 @@ private:
         return job_.kind == J_RECOVER ? stranded_ : world_.site(job_.to).p;
     }
 
-    bool pulling() const  // the winch on something to drag out (a meteorite, a stuck truck)
+    bool pulling() const  // the winch on something to drag out (a meteorite, a stuck truck, a fallen trunk)
     {
-        return hooked_ >= 0 || stranded_hooked_;
+        return hooked_ >= 0 || stranded_hooked_ || fallen_.hooked;
     }
 
     // A base: a camp, or a cabin put back in use (fuel, repairs, rest and travel; the garage is at camps).
@@ -862,6 +874,14 @@ private:
     void forecast(char *out, int n) const;  // the camps' weather report: the storm now, the next one's when, or fair
 
     void weather_step(float dt);
+    bool fell_trunk(uint32_t salt);  // a gale's trunk down across a woodland trail near the truck (false: none near)
+    void fallen_step(float dt);      // a fallen trunk on the winch, swung round; gone the morning after
+    V3 fallen_hook() const           // where a fallen trunk takes the winch's chain: toward its crown, up its side
+    {
+        return fallen_.root + (fallen_.top - fallen_.root) * 0.72f + V3{0, 0.4f, 0};
+    }
+    float fallen_turn(V3 pull) const;  // the turn a fallen trunk has still to go (radians, signed) pulled that way
+    bool fallen_hits(V3 top, float room) const;  // a fallen trunk lying out to there: within room of the truck where it stands
 
     void set_light(View *v) const;
 

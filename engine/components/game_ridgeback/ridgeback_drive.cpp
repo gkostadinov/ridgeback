@@ -109,6 +109,12 @@ void Ridgeback::storm_step(float dt)
         } else {
             toast("The %s has passed", storm_name());
         }
+        if (region_ == AUTUMN && !demo_ && fell_trunk(uint32_t(storm_wait_))) {  // a gale leaves a tree down
+            static const char *const WAY[8] = {"north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"};
+            const V3 d = (fallen_.root + fallen_.top) * 0.5f - truck_.p;
+            toast("The gale brought a tree down across a trail to the %s: winch it clear", WAY[int(fmodf(atan2f(d.x, d.z) / TAU * 8 + 8.5f, 8))]);
+            events_ |= EV_SAVE;
+        }
         return;
     }
     // what it brings: the region's weather at its full, held while it lasts
@@ -225,6 +231,201 @@ void Ridgeback::weather_step(float dt)
     }
     // (wet tyres a little; the ground's own state does the rest: World::grip)
     world_.grip_k = grip_base_ * (1 - 0.05f * weather_.rain) * (boards_t_ > 0 ? 1.9f : 1.f);  // (traction boards: grip on anything)
+}
+
+// A gale's trunk down across a woodland trail near the truck (in its region, 50-260 m off: never seen coming down): a
+// piece of trail in the woods (three trees or more within 16 m), straight 10 m either way, the root plate 4.2 m off its
+// middle one side, the crown 5.6 m off the other (both off any trail), on ground even along it (within 0.35 m of
+// straight, under 18 degrees end to end), clear of trees, rocks, markers, places, crossings, breaks, ledges and water.
+// The pieces tried in an order the salt deals, the first fit one taken (each as likely; a few tried, not all: a one-off
+// search, kept short).
+bool Ridgeback::fell_trunk(uint32_t salt)
+{
+    constexpr float ROOT = 4.2f, CROWN = 5.6f, LEN = ROOT + CROWN;
+    const V3 *pts = world_.trail_points();
+    const int dice = int(salt & 0xFFFF);
+    auto off_line = [](V3 p, V3 a, V3 b) {  // (how far p is from the line a-b, flat)
+        const float dx = b.x - a.x, dz = b.z - a.z, t = clampf(((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz + 1e-4f), 0, 1);
+        return sqrtf(sq(p.x - a.x - dx * t) + sq(p.z - a.z - dz * t));
+    };
+    constexpr int N = 16;
+    int ids[N], n = 0;
+    float keys[N], last = -1;
+    for (int tries = 0; tries < 48; ++tries) {
+        if (tries % N == 0) {  // (the next sixteen pieces in the salt's order, in one look along the trails)
+            n = 0;
+            for (int c = 0; c < world_.trail_count(); ++c) {
+                const int j = world_.trail_next(c);
+                if (j < 0 || flat_dist(pts[c], pts[j]) < 4) {
+                    continue;
+                }
+                const float h = hash2(c, dice, 72), d = flat_dist((pts[c] + pts[j]) * 0.5f, truck_.p);
+                if (h > last && (n < N || h < keys[n - 1]) && d >= 50 && d <= 260 && region_at((pts[c].z + pts[j].z) * 0.5f) == region_) {
+                    int k = std::min(n, N - 1);
+                    for (; k > 0 && keys[k - 1] > h; --k) {
+                        keys[k] = keys[k - 1], ids[k] = ids[k - 1];
+                    }
+                    keys[k] = h, ids[k] = c, n = std::min(n + 1, N);
+                }
+            }
+            if (n == 0) {
+                return false;
+            }
+            last = keys[n - 1];
+        }
+        if (tries % N >= n) {
+            return false;
+        }
+        const int i = ids[tries % N], j = world_.trail_next(i);
+        const V3 m = (pts[i] + pts[j]) * 0.5f;
+        const V3 way = norm(V3{pts[j].x - pts[i].x, 0, pts[j].z - pts[i].z}), side{way.z, 0, -way.x};
+        const float sgn = hash2(i, dice, 71) < 0.5f ? 1.f : -1.f;
+        V3 root = m + side * (ROOT * sgn), top = m - side * (CROWN * sgn);
+        bool ok = world_.trail_distance(root.x, root.z) > 3 && world_.trail_distance(top.x, top.z) > 3;
+        for (float s : {
+                    -10.f, 10.f
+                }) {  // (the trail straight through it, 10 m either way: square across it)
+            const V3 p = m + way * s;
+            ok = ok && world_.trail_distance(p.x, p.z) < 1.5f;
+        }
+        for (int s = 0; ok && s < world_.site_count(); ++s) {
+            ok = flat_dist(world_.site(s).p, m) > 30;
+        }
+        for (int c = 0; ok && c < world_.crossing_count(); ++c) {
+            ok = flat_dist(world_.crossing(c).p, m) > world_.crossing(c).span + 14;
+        }
+        for (int l = 0; ok && l < world_.ledge_count(); ++l) {
+            const Ledge &e = world_.ledge(l);
+            ok = m.x < e.x0 - 8 || m.x > e.x1 + 8 || m.z < e.z0 - 8 || m.z > e.z1 + 8;
+        }
+        for (int k = 0; ok && k < world_.post_count(); ++k) {
+            ok = off_line(world_.post(k), root, top) > 2;
+        }
+        float level;
+        for (const V3 &p : {
+                    root, m, top
+                }) {
+            ok = ok && !world_.water(p.x, p.z, &level) && world_.in_break(p.x, p.z, 4) < 0 && world_.stream_at(p.x, p.z) < 0;
+        }
+        float g[7];
+        for (int k = 0; ok && k < 7; ++k) {  // (the ground along it: even enough to lie on)
+            const V3 p = root + (top - root) * (float(k) / 6);
+            g[k] = world_.ground(p.x, p.z);
+            ok = k < 6 || fabsf(g[6] - g[0]) < LEN * 0.32f;
+        }
+        for (int k = 1; ok && k < 6; ++k) {
+            ok = fabsf(g[k] - mixf(g[0], g[6], float(k) / 6)) < 0.35f;
+        }
+        int trees = 0, kind = 0;
+        float nearest = 1e9f;
+        const int b0 = int(floorf((m.x - 16) / (CELL * 3))), b1 = int(floorf((m.x + 16) / (CELL * 3)));
+        const int c0 = int(floorf((m.z - 16) / (CELL * 3))), c1 = int(floorf((m.z + 16) / (CELL * 3)));
+        for (int bj = c0; ok && bj <= c1; ++bj) {
+            for (int bi = b0; ok && bi <= b1; ++bi) {
+                Tree t;
+                if (world_.tree_in(bi, bj, &t) && t.kind != 2 && t.kind != 3) {  // (no cactus, no bush)
+                    const float td = flat_dist(t.base, m);
+                    trees += td < 16;
+                    ok = off_line(t.base, root, top) > 1.3f && flat_dist(t.base, root) > 2;
+                    if (td < nearest) {
+                        nearest = td, kind = t.kind == 1 ? 1 : 0;
+                    }
+                }
+            }
+        }
+        ok = ok && trees >= 3;
+        for (int k = 0; ok && k <= 10; ++k) {  // (no boulder in its way)
+            const V3 p = root + (top - root) * (float(k) / 10);
+            const int ci = int(floorf(p.x / CELL)), cj = int(floorf(p.z / CELL));
+            for (int cj2 = cj - 1; ok && cj2 <= cj + 1; ++cj2) {
+                for (int ci2 = ci - 1; ok && ci2 <= ci + 1; ++ci2) {
+                    Rock r;
+                    ok = !world_.rock_in(ci2, cj2, &r) || off_line(r.c, root, top) > r.r + 0.4f;
+                }
+            }
+        }
+        if (ok) {
+            root.y = g[0], top.y = g[6];
+            fallen_ = Fallen{};
+            fallen_.root = root, fallen_.top = top, fallen_.day = days_, fallen_.kind = uint8_t(kind), fallen_.on = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+// A fallen trunk: on the winch, swung round on its root while the cable strains, to lie along the trail on the pull's
+// side (a quarter turn in about six seconds; held while the truck is in its way, said); off the trail, paid. Gone the
+// morning after it came down (cleared away), once the truck is 60 m off it.
+void Ridgeback::fallen_step(float dt)
+{
+    Fallen &f = fallen_;
+    if (!f.on) {
+        return;
+    }
+    if (!f.hooked) {
+        if ((days_ > f.day + 1 || (days_ > f.day && tod_ > 0.25f)) && flat_dist((f.root + f.top) * 0.5f, truck_.p) > 60) {
+            f = Fallen{};
+        }
+        return;
+    }
+    if (!truck_.winch_on) {
+        f.hooked = false;
+        return;
+    }
+    const V3 hook = truck_.at(truck_.winch_mount);
+    if (truck_.tension > 0.3f * truck_.winch_force || (truck_.reeling && flat_dist(truck_.anchor, hook) < 3)) {
+        const V3 u{f.top.x - f.root.x, 0, f.top.z - f.root.z};
+        const float left = fallen_turn(hook - truck_.anchor), a = clampf(left, -dt * (PI / 2) / 6, dt * (PI / 2) / 6);
+        const V3 to = f.root + V3{u.x * cosf(a) - u.z * sinf(a), 0, u.x * sinf(a) + u.z * cosf(a)};
+        if (fallen_hits(to, 1.6f)) {
+            if (!f.blocked) {
+                toast("The trunk swings round into the truck: let the winch go, back off a few metres");
+            }
+            f.blocked = true;
+        } else {
+            f.top = {to.x, world_.ground(to.x, to.z), to.z};
+            f.swung = fabsf(left - a) < 0.01f ? 1.f : clampf(1 - fabsf(left - a) / (PI / 2), 0, 0.99f);
+            truck_.anchor = fallen_hook();
+            if (fx_.rng.f() < dt * 6) {  // (leaves and earth thrown up as its crown drags round)
+                fx_.emit(FX_GRIT, f.top + V3{0, 0.3f, 0}, V3{fx_.rng.range(-1, 1), fx_.rng.range(1, 2.5f), fx_.rng.range(-1, 1)}, 0.04f, 0.8f,
+                         world_.surface_look(uint8_t(GROUND + NMATS * region_at(f.top.z))).soil);
+            }
+        }
+    }
+    if (f.swung >= 1) {
+        const int pay = int(40 * REGION_PAY[region_at(f.root.z)]);
+        earn(pay);
+        rep_ += 2;
+        f.hooked = false;
+        truck_.winch_on = truck_.reeling = false;
+        toast("The trail is clear: +%d Marks from the rangers, +2 reputation", pay);
+        events_ |= EV_POWER | EV_CLUNK | EV_SAVE;
+    }
+}
+
+float Ridgeback::fallen_turn(V3 pull) const  // (to lie along the trail, the pull's way along it)
+{
+    const Fallen &f = fallen_;
+    V3 way{0, 0, 1};
+    world_.trail_distance(f.root.x, f.root.z, &way);
+    const V3 u{f.top.x - f.root.x, 0, f.top.z - f.root.z}, goal = way * (dot(way, pull) < 0 ? -1.f : 1.f);
+    return atan2f(u.x * goal.z - u.z * goal.x, u.x * goal.x + u.z * goal.z);
+}
+
+bool Ridgeback::fallen_hits(V3 top, float room) const  // (of the truck's two ends, as collide() has them)
+{
+    const V3 r = fallen_.root, ab{top.x - r.x, 0, top.z - r.z};
+    for (float z : {
+                1.1f, -1.1f
+            }) {
+        const V3 c = truck_.at({0, 0.5f, z});
+        const float t = clampf(((c.x - r.x) * ab.x + (c.z - r.z) * ab.z) / (ab.x * ab.x + ab.z * ab.z + 1e-4f), 0, 1);
+        if (sq(c.x - r.x - ab.x * t) + sq(c.z - r.z - ab.z * t) < sq(room)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void Ridgeback::set_light(View *v) const
@@ -666,6 +867,13 @@ void Ridgeback::collide()
             break;
         default:
             break;
+        }
+    }
+    if (fallen_.on) {  // a gale's fallen trunk: along it, its root plate at its root
+        const V3 a = fallen_.root, ab{fallen_.top.x - a.x, 0, fallen_.top.z - a.z};
+        for (const V3 &c : centres) {
+            const float t = clampf(((c.x - a.x) * ab.x + (c.z - a.z) * ab.z) / (ab.x * ab.x + ab.z * ab.z + 1e-4f), 0, 1);
+            push({a.x + ab.x * t, a.y, a.z + ab.z * t}, t < 0.1f ? 0.9f : 0.32f);
         }
     }
     if (job_.kind == J_RECOVER || stranded_leave_ > 0) {  // the stuck truck is solid
@@ -1553,6 +1761,7 @@ void Ridgeback::meteorites(float dt)
         }
     }
     salvage(dt);
+    fallen_step(dt);
     if (hooked_ >= 0) {
         Meteorite &m = meteors_[hooked_];
         if (!truck_.winch_on || !m.on) {
