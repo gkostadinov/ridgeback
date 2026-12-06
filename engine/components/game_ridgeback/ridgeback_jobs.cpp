@@ -547,7 +547,7 @@ void Ridgeback::towed(const TowQuote &q, int paid, int slated, const char *part,
     } else if (part[0]) {
         toast("Towed to %s for your %s%s%s", to, part, bill[0] ? ": " : "", bill);
     } else {
-        toast("%s%sTowed to %s: %s", left ? left : "", left ? ". " : "", to, bill[0] ? bill : q.cost > 0 ? "the bill let go" : "no charge");
+        toast("%s%sTowed to %s: %s", left ? left : "", left ? ". " : "", to, bill[0] ? bill : "the bill let go");
     }
     events_ |= EV_SAVE;
 }
