@@ -996,8 +996,8 @@ void Ridgeback::render(uint16_t *fb)
     set_light(&v);
     v.far = far_;
     // (its trees in outline come in as its reach grows past the least, which it does only while the frames have
-    // time to spare, and go as it comes back)
-    v.far_trees = int(float(Scenery::FAR_TREES) * clampf((far_ - FAR_MIN) / 16, 0, 1));
+    // time to spare, and go as it comes back; and first of all while frames run slow)
+    v.far_trees = int(float(Scenery::FAR_TREES) * std::min(clampf((far_ - FAR_MIN) / 16, 0, 1), outline_k_));
     v.time = time_;
     v.dusk = dusk();
     v.wind = wind_now();
@@ -1150,10 +1150,13 @@ void Ridgeback::render(uint16_t *fb)
         // not grow into the same slowness again.
         const bool view = vista_cam_ > 0.5f;
         if (view != far_in_view_ || flat_dist(cam_.pos, far_cap_at_) > 60) {
-            far_in_view_ = view, far_cap_ = FAR_VIEW, far_cap_at_ = cam_.pos;
+            far_in_view_ = view, far_cap_ = FAR_VIEW, far_cap_at_ = cam_.pos, outline_off_ = false;
         }
         const bool slow = view ? render_avg_ > FAR_SLOW_MS + 7 : render_avg_ > FAR_SLOW_MS + 2 || dt_avg_ > 1.f / 27.f;
         const bool quick = view ? render_avg_ < FAR_SLOW_MS + 4 : render_avg_ < FAR_SLOW_MS - 3 && dt_avg_ < 1.f / 29.f;
+        // (the far land's trees in outline go before its reach does, and stay off here: no coming and going)
+        outline_off_ = outline_off_ || slow;
+        outline_k_ = outline_off_ ? std::max(0.f, outline_k_ - 0.1f) : quick ? std::min(1.f, outline_k_ + 0.02f) : outline_k_;
         if (!view && far_ > far_drive_) {
             far_ = std::max(far_drive_, far_ - 4.f);  // (the view over: back to the driving reach as the camera swings back)
         } else {

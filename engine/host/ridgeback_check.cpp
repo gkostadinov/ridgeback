@@ -4360,6 +4360,61 @@ void land_card_back()
           "the land's card closes back to the passport when opened from it, to the drive at the top");
 }
 
+// A clock for the game's frame timing: each reading step_us on from the last (0: frames that take no time at all).
+int64_t clock_at = 0, clock_step_us = 0;
+int64_t stepped_clock()
+{
+    return clock_at += clock_step_us;
+}
+
+// The far land's trees in outline are the first of its detail to go while frames run slow (they cost about what 30 m of
+// its reach does, and went last): with the reach at its most, all of them within a second of slow frames (each 40 ms
+// and more by the clock); off then while the truck stays where it got slow, even as frames are quick again (no coming and
+// going); back once it has moved on (a summit).
+void outlines_go_first()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    static uint16_t fb[games::W * games::H];
+    auto outlines = [&]() {  // (a frame's, as debug op 30 says)
+        g->step(DT, {});
+        g->take_events();
+        g->render(fb);
+        g->debug(30, 0);
+        Hud h;
+        g->hud(&h);
+        int n = -1;
+        sscanf(h.toast, "outlines %d", &n);
+        return n;
+    };
+    games::clock_us = stepped_clock;
+    clock_step_us = 0;
+    g->debug(31, 112);
+    int quick = 0, gone = -1, again = 0, moved = 0;
+    for (int i = 0; i < 30; ++i) {
+        quick = outlines();
+    }
+    clock_step_us = 40000;
+    for (int i = 0; i < 90 && gone < 0; ++i) {
+        gone = outlines() == 0 ? i + 1 : -1;
+    }
+    clock_step_us = 0;
+    for (int i = 0; i < 90; ++i) {
+        again = std::max(again, outlines());
+    }
+    g->debug(1, 0);
+    g->debug(31, 112);
+    for (int i = 0; i < 90; ++i) {
+        moved = std::max(moved, outlines());
+    }
+    games::clock_us = nullptr;
+    printf("    reach 112 m, quick frames: %d trees in outline; slow: none after %d frames; quick again there: %d at most; moved on: %d\n", quick, gone, again,
+           moved);
+    check(quick > 0 && gone > 0 && gone <= 30 && again == 0 && moved > 0,
+          "the far land's trees in outline go first while frames run slow, and stay off there till the truck moves on");
+}
+
 // Places that look as their names say: The Snowcat, The Lost Bus and The Hay Wain each their own (all three were the
 // same teal pickup), Old Windpump a windpump (a fire lookout), Ivy Bridge its own bridge (the desert's red arch), a
 // lookout still a lookout; every look some name's. In the first land and 24 more (half of mixed places) each place's
@@ -5090,6 +5145,7 @@ int main()
     album_later_kinds();
     passport_rows();
     land_card_back();
+    outlines_go_first();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
