@@ -859,12 +859,6 @@ void Ridgeback::render(uint16_t *fb)
             }
         }
     }
-    for (int y = 0; y < 50 && bare < 0.5f && !demo_; ++y) {  // a darker band under the HUD's words (to the status line), fading out below
-        const int k = y < 40 ? 14 : int(14 * (1 - float(y - 40) / 10));
-        for (uint16_t *p = fb + y * W, *e = p + W; p < e; ++p) {
-            *p = mix565(*p, 0, k);
-        }
-    }
     prof_.mark(0);
     if (map_open_) {
         draw_map(fb);
