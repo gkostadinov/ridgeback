@@ -462,7 +462,7 @@ void compass_shape(games::Game &g, uint64_t shape[16])
     }
 }
 
-// With nothing to follow, the compass suggests (dimmer): the trail of the day's sign, or below a quarter tank the
+// With nothing to follow, the compass suggests (dimmer): the trail of the day's sign, or below a fifth of a tank the
 // nearest camp, which the fuel's warning names; with a job, it points at the job.
 void compass_hints()
 {

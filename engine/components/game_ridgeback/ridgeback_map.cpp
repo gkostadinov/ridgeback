@@ -305,11 +305,11 @@ bool Ridgeback::target(V3 *t) const
     return false;
 }
 
-// With nothing to follow, what the compass suggests (dimmed): below a quarter tank the nearest camp, else the trail of
-// the day's sign (not yet run today).
+// With nothing to follow, what the compass suggests (dimmed): below a fifth of a tank the nearest camp (from the first
+// fuel warning, which names it), else the trail of the day's sign (not yet run today).
 bool Ridgeback::guide(V3 *t) const
 {
-    if (fuel_ < 0.25f * tank()) {
+    if (fuel_ < 0.2f * tank()) {
         const int b = nearest_base(truck_.p);
         if (b < 0 || flat_dist(world_.site(b).p, truck_.p) < 18) {
             return false;  // (there already)
