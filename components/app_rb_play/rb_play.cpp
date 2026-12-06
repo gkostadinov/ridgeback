@@ -1578,8 +1578,24 @@ void bring_back(int d)
     ESP_LOGI(TAG, "%s's last expedition brought back (%d bytes; the one before kept in its place, %d)", DRIVER_NAMES[d], S.store_len[d], S.last_len[d]);
 }
 
+// The trail board, if a run changed it: kept for all the drivers.
+void keep_board()
+{
+    if (!S.board) {
+        return;
+    }
+    const int n = games::ridgeback_board_get(*S.game, S.board, RB_BOARD_CAP, &S.board_seq);
+    if (n > 0) {
+        S.board_len = n;
+        if (S.cfg.want_board) {
+            S.cfg.want_board(S.board, n);
+        }
+    }
+}
+
 void keep_save()
 {
+    keep_board();  // (the board with it: a run's finish saves its bonus and news, and the next frame can pause before the board is kept)
     const int d = S.prefs.driver;
     if (S.state[d] >= RB_SAVE_NEWER) {  // (one this build can't read: never written over)
         return;
@@ -2219,15 +2235,7 @@ void game_task(void *)
             in.show_speed = S.prefs.speed;
             in.level = S.prefs.level[S.prefs.driver];
             in.day = today();
-            if (S.board) {  // (a run on the trail board: kept for all the drivers)
-                const int n = games::ridgeback_board_get(*S.game, S.board, RB_BOARD_CAP, &S.board_seq);
-                if (n > 0) {
-                    S.board_len = n;
-                    if (S.cfg.want_board) {
-                        S.cfg.want_board(S.board, n);
-                    }
-                }
-            }
+            keep_board();  // (a run on the trail board: kept for all the drivers)
             S.game->step(dt, in);
             if (in.button >= 0 || in.choice != -1) {  // a switch or a card's row: a tick under the finger
                 rb_input_haptic_play(RB_HAPTIC_TAP);
