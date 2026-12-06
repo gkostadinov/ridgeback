@@ -1649,6 +1649,9 @@ void measure_still(const rb_motion_t &m, float dt, int64_t now)
 }
 
 // The stillness numbers, a line every few seconds while playing: what SET_DOWN_S's marks are set by, from a desk's log.
+// Still s / by gravity alone s, gravity turned deg / most, gyro dps / most / a sample's most, g, the gyro's offset (a
+// "?" while it is learned). Short (about 95 bytes with its prefix, 120 at its widest): it goes into the console's
+// empty 128 B FIFO at once, where a longer line held the game's task about 5 ms on the UART for the bytes past it.
 void log_still(int64_t now)
 {
     Stillness &k = S.still;
@@ -1656,10 +1659,9 @@ void log_still(int64_t now)
         return;
     }
     k.log_at = now + STILL_LOG_US;
-    ESP_LOGI(TAG, "still %.1f s (gravity alone %.1f s): gravity turned %.2f deg (most %.2f), gyro %.2f dps (most %.2f, a sample %.1f), "
-             "%.3f g; its offset %.2f %.2f %.2f (%s)", double(k.s), double(k.level_s), double(k.deg), double(k.peak_deg), double(k.dps),
-             double(k.peak_dps), double(k.peak_raw), double(k.n), double(k.off[0]), double(k.off[1]), double(k.off[2]),
-             k.learned >= STILL_LEARN ? "learned" : "learning");
+    ESP_LOGI(TAG, "still %.1f/%.1fs %.2f/%.2fdeg %.2f/%.2f/%.1fdps %.3fg off %.2f %.2f %.2f%s", double(k.s), double(k.level_s), double(k.deg),
+             double(k.peak_deg), double(k.dps), double(k.peak_dps), double(k.peak_raw), double(k.n), double(k.off[0]), double(k.off[1]),
+             double(k.off[2]), k.learned >= STILL_LEARN ? "" : "?");
     k.peak_deg = k.peak_dps = k.peak_raw = 0;
 }
 
