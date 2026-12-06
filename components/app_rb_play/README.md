@@ -89,6 +89,7 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   `want_save`, `want_prefs` and `want_photo` hand copies to the caller
   (app_main writes them, in Glimdock's NVS keys so progress carries over; the
   photos in `games/rb_photo1..4`). A save another build wrote is copied aside
-  (`want_copy`) before this build first writes over it.
+  (`want_copy`) before this build first writes over it; a copy that doesn't
+  go through is tried again before each save, and the pause card says so.
 - **Dependencies:** app_rb_engine, app_rb_display, app_rb_hud, app_rb_input,
   app_rb_camera.

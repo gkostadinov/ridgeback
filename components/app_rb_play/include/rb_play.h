@@ -49,8 +49,8 @@ typedef struct {
 #define RB_CTL_KEPT 0x80  // (kept: the bits are theirs)
 
 // What app_main's flash writes came to (rb_play_written): a save, the trail board, a save set aside, a driver's last
-// expedition kept.
-typedef enum { RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITE_ASIDE, RB_WRITE_LAST, RB_WRITES } rb_write_t;
+// expedition kept, another build's save kept aside as it was loaded.
+typedef enum { RB_WRITE_SAVE, RB_WRITE_BOARD, RB_WRITE_ASIDE, RB_WRITE_LAST, RB_WRITE_COPY, RB_WRITES } rb_write_t;
 
 typedef struct {
     const uint8_t *save[RB_DRIVERS];  // each driver's saved expedition (the first's: NVS games/save9), or NULL
@@ -74,7 +74,8 @@ typedef struct {
     // before a new expedition is saved in its place. Answered by rb_play_written(RB_WRITE_ASIDE, ...).
     void (*want_aside)(int driver);
     // The driver's save as it was loaded, another build's: kept aside all the same before this build first writes over
-    // it (so a bad upgrade can be undone), unless the copy aside there now is one this build can't read.
+    // it (so a bad upgrade can be undone), unless the copy aside there now is one this build can't read. Answered by
+    // rb_play_written(RB_WRITE_COPY, ...); one not kept is tried again before each save until it is.
     void (*want_copy)(int driver, const uint8_t *data, int len);
     void (*want_last)(int driver, const uint8_t *data, int len);  // keep this as the driver's last expedition (NULL: none)
 } rb_play_config_t;
@@ -82,7 +83,8 @@ typedef struct {
 // The game's task begun. The saves and last expeditions given are copied: they may be freed once it returns.
 esp_err_t rb_play_start(const rb_play_config_t *config);
 // After each of app_main's writes: what it came to (ESP_OK, or why not; ESP_ERR_NVS_NOT_ENOUGH_SPACE: the storage is
-// full). A save or the board not written is said on the pause card until one goes through.
+// full). A save, the board, a last expedition or a copy aside not written is said on the pause card until one goes
+// through.
 void rb_play_written(rb_write_t what, esp_err_t err);
 // What a kept save is to this build (games::ridgeback_save_state): none, one it goes on with, a newer build's, one it
 // can't read. For main.c: a save this build can't read is never written over before it is copied aside.

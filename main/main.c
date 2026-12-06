@@ -390,9 +390,13 @@ static esp_err_t copy_asides(void)
 }
 // Another build's save, kept aside as it was loaded (ASIDE_KEYS) before this build first writes over it, so a bad
 // upgrade can be undone: never over a copy aside this build can't read (that one is kept), nor again when the same.
-static void keep_copies(void)
+// One that doesn't go through waits to be tried again, before the next save (what the first tried came to; tried: how
+// many were).
+static esp_err_t keep_copies(int *tried)
 {
     uint8_t *const blob = M.save_out;  // (app_main's copy, taken out of the lock: written before the saves are)
+    esp_err_t first = ESP_OK;
+    *tried = 0;
     for (int d = 0; d < RB_DRIVERS; ++d) {
         taskENTER_CRITICAL(&M.lock);
         const int len = blob ? M.copy_len[d] : 0;
@@ -404,6 +408,7 @@ static void keep_copies(void)
         if (len <= 0) {
             continue;
         }
+        ++*tried;
         nvs_handle_t h;
         size_t there = 0;
         uint8_t *kept = NULL;
@@ -418,12 +423,21 @@ static void keep_copies(void)
             nvs_close(h);
         }
         heap_caps_free(kept);
+        esp_err_t err = ESP_OK;
         if (!keep) {
             ESP_LOGI(TAG, "driver %d's save from another build: the copy aside there kept (%u bytes)", d + 1, (unsigned)there);
-        } else if (write_blob(ASIDE_KEYS[d], blob, (size_t)len, "the save from another build") == ESP_OK) {
+        } else if ((err = write_blob(ASIDE_KEYS[d], blob, (size_t)len, "the save from another build")) == ESP_OK) {
             ESP_LOGI(TAG, "driver %d's save from another build (%d bytes) kept aside before this one writes over it", d + 1, len);
+        } else {
+            taskENTER_CRITICAL(&M.lock);  // (still as it was loaded, unless the game asked again meanwhile: tried again then)
+            if (M.copy_len[d] == 0) {
+                M.copy_len[d] = len;
+            }
+            taskEXIT_CRITICAL(&M.lock);
         }
+        first = first != ESP_OK ? first : err;
     }
+    return first;
 }
 // A driver's last expedition kept (or none: its key erased). Before a save in the same batch: the one it would write
 // over is kept first.
@@ -607,9 +621,13 @@ void app_main(void)
         uint32_t asks = 0;
         xTaskNotifyWait(0, UINT32_MAX, &asks, portMAX_DELAY);
         // (what each write came to goes back to the game; a save set aside, or the last expedition kept, before one is
-        // written in its place)
-        if (asks & ASK_COPY) {
-            keep_copies();
+        // written in its place: a copy of another build's not kept yet, before each save)
+        if (asks & (ASK_COPY | ASK_SAVE)) {
+            int tried = 0;
+            const esp_err_t err = keep_copies(&tried);
+            if (tried > 0) {
+                rb_play_written(RB_WRITE_COPY, err);
+            }
         }
         if (asks & ASK_ASIDE) {
             rb_play_written(RB_WRITE_ASIDE, copy_asides());
