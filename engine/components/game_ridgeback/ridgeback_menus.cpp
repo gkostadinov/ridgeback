@@ -1190,9 +1190,14 @@ void Ridgeback::open_menu(MenuKind k)
         snprintf(note, sizeof(note), "%d", tows);
         row(1, false, note, "Tows called");
         deco(1, ICON_HOOK, tows ? "Help came when it was needed" : "None: across on your own");
+        // (the stamp's count; the row itself the only way to the best times on every trail run by now, any since the
+        // top too)
+        const int run = popcount(ch_done_);
+        char sub[48];
+        snprintf(sub, sizeof(sub), "%d more since the top; your best times: tap", std::clamp(run - trails, 0, 99));
         snprintf(note, sizeof(note), "%d of %d", trails, world_.challenge_count());
-        row(2, trails > 0, note, "Trails run");
-        deco(2, ICON_FLAG, trails > 0 ? "Your best times on them: tap" : "None run in this land");
+        row(2, run > 0, note, "Trails run");
+        deco(2, ICON_FLAG, run > trails ? sub : run > 0 ? "Your best times on them: tap" : "None run in this land");
         snprintf(note, sizeof(note), "%d%% done", progress() / 10);
         row(3, false, gold ? "all found" : note, "%s", gold ? "A gold stamp" : "Stamped");
         deco(3, ICON_BOOK, gold ? "Everything in the land found" : "Everything found: it turns gold");
@@ -1201,7 +1206,6 @@ void Ridgeback::open_menu(MenuKind k)
             menu_.plain[r] = r != 2;
         }
         const Temper *fam = land_temper(next_land(false), lands_ + 1);
-        char sub[48];
         snprintf(sub, sizeof(sub), "%s%s%s", fam ? fam->name : "Rougher", fam ? " weather; " : "; ", lands_ + 1 < 200 ? "the family's next" : "your own");
         sub[0] = char(toupper(sub[0]));
         row(4, true, "", "On to the next land");

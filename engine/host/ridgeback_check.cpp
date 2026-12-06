@@ -4979,6 +4979,9 @@ void expedition_complete()
 // The land's numbers alike on every card: a land crossed 44.47 km in reads 44.5 km on its card, on its stamp in the
 // passport, in the records and in the logbook (the stamp cut its km down to the tenth: the passport said 44.4), its
 // days, tows and trails the stamp's on its card; driven on to 45.2 km, its card opened from the passport keeps them.
+// And its trails row stays the way to the best times on every trail run by now: a third run since is said and listed;
+// a land crossed with none run, two since, still has it (the row went by the stamp's none: the best times were out of
+// reach, their row off).
 void land_numbers_alike()
 {
     using namespace games::rb;
@@ -5020,6 +5023,7 @@ void land_numbers_alike()
     static uint8_t b[2048];
     const int n = s.save(b);
     poke<float>(b, AT_DISTANCE, 45200);  // (driven on)
+    poke<uint16_t>(b, AT_CH_DONE, 7);    // (a third trail run since)
     auto on = games::make_ridgeback();
     on->reset(2, false);
     const bool loaded = on->load(b, n);
@@ -5032,20 +5036,63 @@ void land_numbers_alike()
         on->step(DT, pick);
     }
     const games::Menu end_on = *on->menu();
+    pick.choice = 2;  // (its trails: their best times)
+    on->step(DT, pick);
+    const games::Menu times_on = *on->menu();
     for (int k = 0; k < 6 && on->menu()->open; ++k) {
         on->step(DT, shut);
     }
+    // a land crossed with no trail run, two run since: its card from the passport still the way to their best times
+    // (the only one), its count the stamp's
+    Scene z;
+    poke<float>(z.blob, AT_DISTANCE, 30000);
+    const bool z_loaded = z.load();
+    z.g->debug(60, 0);
+    for (int t = 0; t < 600 && !(z.g->menu()->open && !strcmp(z.g->menu()->title, "Expedition complete")); ++t) {
+        z.step();
+    }
+    const games::Menu end_none = *z.g->menu();
+    for (int k = 0; k < 6 && z.g->menu()->open; ++k) {
+        z.step(shut);
+    }
+    z.n = z.save(z.blob);
+    poke<uint16_t>(z.blob, AT_CH_DONE, 5);
+    const bool z_reloaded = z.load();
+    z.g->debug(7, M_RECORDS);
+    for (const int c : {
+                2, 0
+            }) {
+        pick.choice = c;
+        z.step(pick);
+    }
+    const games::Menu end_later = *z.g->menu();
+    pick.choice = 2;
+    z.step(pick);
+    const games::Menu times_later = *z.g->menu();
+    bool whole = true;
+#ifdef APP_FONT
+    whole = !card_cut(end_on) && !card_cut(end_later);
+#endif
     games::Menu rec_on;
     card(*on, M_RECORDS, -1, &rec_on);
     printf("    the card: %s, %s; %s, %s; %s, %s; the passport: \"%s\"\n    the records: \"%s\"\n    the logbook: \"%s\"\n", end.row[0], end.note[0],
            end.row[1], end.note[1], end.row[2], end.note[2], pass.sub[0], rec.body, log.body);
-    printf("    driven on: the card: %s, %s; %s; the records: \"%.14s\"\n", end_on.row[0], end_on.note[0], end_on.note[2], rec_on.body);
+    printf("    driven on, a trail more: the card: %s, %s; %s (%s, \"%s\": \"%s\"); the records: \"%.14s\"\n", end_on.row[0], end_on.note[0], end_on.note[2],
+           end_on.enabled[2] ? "on" : "off", end_on.sub[2], times_on.title, rec_on.body);
+    printf("    crossed with no trail run, two since: the card: %s (%s, \"%s\"); from the passport: %s (%s, \"%s\": \"%s\")\n", end_none.note[2],
+           end_none.enabled[2] ? "on" : "off", end_none.sub[2], end_later.note[2], end_later.enabled[2] ? "on" : "off", end_later.sub[2], times_later.title);
     check(!strcmp(end.title, "Expedition complete") && !strcmp(end.note[0], "44.5 km") && !strcmp(end.row[0], "3 days on the road") && !strcmp(end.note[1], "2") &&
           !strncmp(end.note[2], "2 of ", 5) && !strcmp(pass.sub[0], "3 days, 44.5 km, 2 tows, 2 trails") && !strncmp(rec.body, "44.5 km driven", 14) &&
           strstr(rec.body, "2 tows") && strstr(log.body, "  44.5 km  ") && !strncmp(log.body, end.note[2], strlen(end.note[2])) && loaded &&
           !strcmp(end_on.title, "Expedition complete") && !strcmp(end_on.note[0], "44.5 km") && !strcmp(end_on.row[0], "3 days on the road") &&
           !strcmp(end_on.note[2], end.note[2]) && !strncmp(rec_on.body, "45.2 km driven", 14),
           "a land's days, km, tows and trails alike on its card, its stamp, the records and the logbook (km to the tenth), kept as stamped");
+    check(end_on.enabled[2] && !strcmp(end_on.sub[2], "1 more since the top; your best times: tap") && !strcmp(times_on.title, "Best times \xC2\xB7 3 trails") &&
+          z_loaded && !strcmp(end_none.title, "Expedition complete") && !strncmp(end_none.note[2], "0 of ", 5) && !end_none.enabled[2] &&
+          !strcmp(end_none.sub[2], "None run in this land") && z_reloaded && !strcmp(end_later.title, "Expedition complete") &&
+          !strcmp(end_later.note[2], end_none.note[2]) && end_later.enabled[2] && !strcmp(end_later.sub[2], "2 more since the top; your best times: tap") &&
+          !strcmp(times_later.title, "Best times \xC2\xB7 2 trails") && whole,
+          "a land's card keeps its stamp's trails and is the way to the best times on all run since (crossed with none: still there)");
 }
 
 // Postcards: every place found in the first land, the truck stopped 30 m off facing it at its moment (each kind's: dusk,
