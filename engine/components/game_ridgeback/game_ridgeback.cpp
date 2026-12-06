@@ -1047,6 +1047,14 @@ bool Ridgeback::debug(int op, int arg)
                  double(truck_.by.y), double(high_), double(last_x_), double(last_y_), int(last_look_), int(view_off_), int(truck_.winch_on), double(stuck_t_));
         return true;
     }
+    if (op == 9) {  // where the sun stands, as a message: "sun 90 7" (its bearing, clockwise from north, and height, in degrees)
+        View v;
+        set_light(&v);
+        show_toast("");
+        const int bearing = int(floorf(atan2f(v.light.sun.x, v.light.sun.z) * 180 / PI + 360.5f)) % 360;
+        snprintf(toast_, sizeof(toast_), "sun %d %d", bearing, int(floorf(asinf(v.light.sun.y) * 180 / PI + 0.5f)));
+        return true;
+    }
     if (op == 3) {  // the time of day, in hundredths (25 sunrise, 50 noon, 75 sunset, 0 midnight)
         tod_ = float(std::clamp(arg, 0, 99)) / 100;
         return true;

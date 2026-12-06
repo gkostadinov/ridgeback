@@ -520,6 +520,47 @@ void land_history()
     check(differ == 0, "a land comes out the same made fresh, after the first land and after another");
 }
 
+// One sun over the whole land, by the clock: in the east at six, the south at noon and the west at six, the same in
+// each region (debug op 9 says where it stands). Each region had a sun of its own once: crossing into Birch Hollow
+// turned it about 150 degrees, and Pine Ridge's rose at 107 degrees and set at 147.
+void one_sun()
+{
+    constexpr int OPENED = TRAIL_BITS + 10;
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    static uint8_t blob[2048];
+    const int n = g->save(blob, sizeof(blob));
+    blob[OPENED] = uint8_t(games::rb::NREGIONS);  // (every pass open: a trail's flag in each region to stand at)
+    const bool loaded = n > OPENED && g->load(blob, n);
+    std::unique_ptr<games::rb::World> w(new games::rb::World);
+    w->build(games::rb::FIRST_LAND, 0);
+    static const int WHEN[3] = {25, 50, 75}, WAY[3] = {90, 180, 270};
+    int regions = 0, off = 0, seen[games::rb::NREGIONS][3] = {};
+    for (int reg = 0; reg < games::rb::NREGIONS && loaded; ++reg) {
+        int t = 0;
+        while (t < w->challenge_count() && w->challenge(t).region != reg) {
+            ++t;
+        }
+        if (t == w->challenge_count() || !g->debug(8, t + 16)) {
+            continue;
+        }
+        ++regions;
+        for (int k = 0; k < 3; ++k) {
+            g->debug(3, WHEN[k]);
+            g->debug(9, 0);
+            Hud h;
+            g->hud(&h);
+            int bearing = -1, height = 0;
+            const bool read = sscanf(h.toast, "sun %d %d", &bearing, &height) == 2;
+            seen[reg][k] = bearing;
+            off += read && (bearing - WAY[k]) * (bearing - WAY[k]) <= 1 ? 0 : 1;
+        }
+    }
+    printf("    the sun at six, noon and six: %d, %d and %d degrees in Pine Ridge, %d, %d and %d in the snow\n", seen[0][0], seen[0][1], seen[0][2],
+           seen[games::rb::NREGIONS - 1][0], seen[games::rb::NREGIONS - 1][1], seen[games::rb::NREGIONS - 1][2]);
+    check(regions == games::rb::NREGIONS && off == 0, "one sun: in the east at six, the south at noon and the west at six, in every region");
+}
+
 // A record's bytes in a save (the records start at RECORDS: tag, length, bytes), or nullptr; *at: where its tag sits.
 const uint8_t *save_record(const uint8_t *b, int n, int tag, int *at)
 {
@@ -678,6 +719,7 @@ int main()
     flag_set_downs();
     land_history();
     land_weather_and_places();
+    one_sun();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
