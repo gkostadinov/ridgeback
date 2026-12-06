@@ -489,12 +489,14 @@ private:
     V3 run_last_{0, 0, 0};
     int ghost_e_ = -1;           // the entry raced: its ghost shown on this run
     int ghost_shift_ = 0;
+    int ghost_seg_ = 0;          // (its sample by the last flag passed)
     V3 ghost_pts_[GHOST_MAX + 1];  // its run as points (the trailhead's ground under them)
     int board_find(uint32_t seed, int trail) const;
     void run_begin();
     void run_sample(float dt);
     void run_end();
     bool ghost_at(V3 *p, float *yaw) const;
+    uint32_t ghost_flag(const V3 &flag, float ring);  // a flag passed racing a ghost: EV_AHEAD or EV_BEHIND of it (0: no ghost)
     int board_write(uint8_t *out, int cap) const;
     void board_read(const uint8_t *d, int len);
     int sign_hint_ = -1;    // the trail sign last told about

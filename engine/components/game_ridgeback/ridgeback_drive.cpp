@@ -1191,6 +1191,7 @@ void Ridgeback::progress(float dt)
     if (region_ != last_region_) {
         toast("%s", region_name(region_));
         last_region_ = region_;
+        swell_t_ = std::max(swell_t_, 5.f);  // (the music swells: the new region's motif, in its key)
     }
     {
         const int open = open_regions();
@@ -1717,7 +1718,8 @@ void Ridgeback::challenges(float dt)
     const float d = flat_dist(c.flag[ch_next_], truck_.p);
     // (the last flag, at a place: a wider ring; a crawl's in its rock: a narrow one, the rock driven, not gone round)
     const bool last = ch_next_ + 1 >= c.n;
-    if (d < (c.level >= 4 ? (last ? 4.5f : 3.f) : last ? 7.5f : 5.5f)) {
+    const float ring = c.level >= 4 ? (last ? 4.5f : 3.f) : last ? 7.5f : 5.5f;
+    if (d < ring) {
         if (++ch_next_ >= c.n) {
             const bool first = !(ch_done_ >> ch_ & 1);
             const int pay = first ? int(120 * float(c.level) * REGION_PAY[c.region] * (ch_clean_ ? 1.5f : 1.f)) : 25, rep = first ? 12 * c.level : 1;
@@ -1738,7 +1740,8 @@ void Ridgeback::challenges(float dt)
             ch_ = -1;  // (a pass it opened: said as the next frame finds it open)
             return;
         }
-        events_ |= EV_PICKUP;  // (the flag's count is on the status line: a chime, no message)
+        // (the flag's count is on the status line: a chime, no message; racing a ghost, rising ahead of it, falling behind)
+        events_ |= EV_PICKUP | ghost_flag(c.flag[ch_next_ - 1], ring);
     } else if (d > 70 && ch_lost_wait_ <= 0) {
         toast("Off the trail: flag %d is %d m away", ch_next_, int(d));
         ch_lost_wait_ = 10;

@@ -1018,6 +1018,7 @@ void Ridgeback::hud(Hud *out) const
         const int base = nearest_base(truck_.p);
         out->music = uint8_t(vista_cam_ > 0.5f || moment_t_ > 0 ? 4 : swell_t_ > 0 ? 5 : night > 0.6f ? 3 : base >= 0 && flat_dist(world_.site(base).p, truck_.p) < 30 ? 2 : 1);
         out->key = uint8_t(reg);
+        out->pulse = ch_ >= 0 ? clampf(fabsf(truck_.speed()) / top_base_, 0.01f, 1) : 0.f;  // (a run under way: the pulse, by the truck's top speed)
     }
     out->cinematic = map_open_ || menu_.open ? 0.f : smoothstep(0.4f, 0.9f, vista_cam_);
     snprintf(out->title, sizeof(out->title), "%s", view_title_);

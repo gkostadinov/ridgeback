@@ -28,7 +28,7 @@ int Ridgeback::board_find(uint32_t seed, int trail) const
 // trail said, and the leader's ghost set going beside it.
 void Ridgeback::run_begin()
 {
-    ch_time_ = 0, run_sample_t_ = 1, run_n_ = 0, run_shift_ = 0, run_last_ = truck_.p, ghost_e_ = -1, ghost_shift_ = 0;
+    ch_time_ = 0, run_sample_t_ = 1, run_n_ = 0, run_shift_ = 0, run_last_ = truck_.p, ghost_e_ = -1, ghost_shift_ = 0, ghost_seg_ = 0;
     const V3 head = world_.challenge(ch_).flag[0];
     run_start_[0] = int8_t(std::clamp(int(lroundf((truck_.p.x - head.x) * 2)), -127, 127));
     run_start_[1] = int8_t(std::clamp(int(lroundf((truck_.p.z - head.z) * 2)), -127, 127));
@@ -152,6 +152,31 @@ bool Ridgeback::ghost_at(V3 *p, float *yaw) const
     const V3 way = ghost_pts_[std::min(i + 2, n)] - ghost_pts_[std::max(i - 1, 0)];
     *yaw = atan2f(way.x, way.z);
     return int(u) <= n;  // (their run over: no ghost)
+}
+
+// A flag passed racing a ghost: ahead of it (it came within the flag's ring later in its run, or not yet) or behind.
+// Its pass: the first close one on from the last flag's (not a later one round a bend), timed between its samples.
+uint32_t Ridgeback::ghost_flag(const V3 &flag, float ring)
+{
+    if (ghost_e_ < 0) {
+        return 0;
+    }
+    const int n = board_[ghost_e_].ghost_n;
+    int seg = ghost_seg_;
+    float at = float(seg), best_d = 1e9f;
+    for (int i = ghost_seg_; i < n; ++i) {  // (each leg's point nearest the flag; then back to where it came into the ring)
+        const V3 a = ghost_pts_[i], ab = ghost_pts_[i + 1] - a;
+        const float len = sqrtf(ab.x * ab.x + ab.z * ab.z);
+        const float k = len > 0.01f ? clampf(((flag.x - a.x) * ab.x + (flag.z - a.z) * ab.z) / (len * len), 0, 1) : 0.f;
+        const float d = flat_dist(a + ab * k, flag);
+        if (d < best_d) {
+            best_d = d, seg = i, at = float(i) + k - (d < ring && len > 0.01f ? sqrtf(ring * ring - d * d) / len : 0.f);
+        } else if (best_d < 15 && d > best_d + 10) {
+            break;
+        }
+    }
+    ghost_seg_ = seg;
+    return ch_time_ < at * float(1 << ghost_shift_) ? EV_AHEAD : EV_BEHIND;
 }
 
 // The board as the app keeps it: "RBT1", then each entry in use (its land, trail, leader, times, the ghost's run).

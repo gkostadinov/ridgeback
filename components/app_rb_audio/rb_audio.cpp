@@ -116,7 +116,7 @@ games::AudioState state()
     if (now < A.world_until.load()) {
         const uint32_t q = A.world.load(), m = A.music.load();
         s.crunch = f(q, 24), s.wade = f(q, 16), s.reel = f(q, 8), s.strain = f(q, 0);
-        s.ground = uint8_t(m >> 16 & 0xFF), s.music = uint8_t(m >> 8 & 0xFF), s.key = uint8_t(m & 0xFF);
+        s.ground = uint8_t(m >> 16 & 0xFF), s.music = uint8_t(m >> 8 & 0xFF), s.key = uint8_t(m & 0xFF), s.pulse = f(m, 24);
     }
     return s;
 }
@@ -274,13 +274,14 @@ void rb_audio_tyres(float hiss, float pump)
     wake();
 }
 
-void rb_audio_world(float crunch, int ground, float wade, float reel, float strain, int music, int key)
+void rb_audio_world(float crunch, int ground, float wade, float reel, float strain, int music, int key, float pulse)
 {
     if (!A.queue || !A.amp) {
         return;
     }
     A.world.store(byte(crunch) << 24 | byte(wade) << 16 | byte(reel) << 8 | byte(strain));
-    A.music.store(uint32_t(ground & 0xFF) << 16 | uint32_t(music & 0xFF) << 8 | uint32_t(key & 0xFF));
+    const uint32_t beat = pulse > 0 ? std::max<uint32_t>(1, byte(pulse)) : 0;  // (a run's pulse: never 0 while one is on)
+    A.music.store(beat << 24 | uint32_t(ground & 0xFF) << 16 | uint32_t(music & 0xFF) << 8 | uint32_t(key & 0xFF));
     A.world_until.store(esp_timer_get_time() + 300000);
     wake();
 }

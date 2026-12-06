@@ -1964,7 +1964,7 @@ void game_task(void *)
                 {games::EV_CLUNK, RB_SOUND_CLUNK}, {games::EV_THUNDER, RB_SOUND_THUNDER}, {games::EV_DISCOVER, RB_SOUND_DISCOVER},
                 {games::EV_LEVEL, RB_SOUND_LEVEL}, {games::EV_WARN, RB_SOUND_WARN}, {games::EV_RADIO, RB_SOUND_RADIO},
                 {games::EV_RUMBLE, RB_SOUND_RUMBLE}, {games::EV_STAR, RB_SOUND_STAR}, {games::EV_POWER, RB_SOUND_POWER},
-                {games::EV_PICKUP, RB_SOUND_PICKUP}
+                {games::EV_AHEAD, RB_SOUND_AHEAD}, {games::EV_BEHIND, RB_SOUND_BEHIND}, {games::EV_PICKUP, RB_SOUND_PICKUP}
             };
             int played = 0;
             uint32_t heard = ev & (games::EV_SHIMMER | games::EV_FANFARE | games::EV_DISCOVER)
@@ -1973,6 +1973,7 @@ void game_task(void *)
             heard &= ev & games::EV_RUMBLE ? ~uint32_t(games::EV_THUNDER) : ~0u;  // (thunder far off: its rumble, no crack)
             heard &= ev & (games::EV_STAR | games::EV_RADIO) ? ~uint32_t(games::EV_POWER) : ~0u;  // (their own, not the flare's)
             heard &= ev & games::EV_WRECK ? ~uint32_t(games::EV_HIT) : ~0u;  // (the blow that wrecks it: its clank)
+            heard &= ev & (games::EV_AHEAD | games::EV_BEHIND) ? ~uint32_t(games::EV_PICKUP) : ~0u;  // (a flag against the ghost)
             for (const auto &o : ORDER) {
                 if ((heard & o.bit) && played < 2) {
                     rb_audio_effect(o.sound);
@@ -2005,11 +2006,11 @@ void game_task(void *)
             if (S.hud.music || S.hud.crunch > 0 || S.hud.wade > 0 || S.hud.reel > 0 || S.hud.strain > 0) {  // round the truck, and the music (on under a card)
                 const bool still = aside;
                 rb_audio_world(still ? 0 : S.hud.crunch, S.hud.ground, still ? 0 : S.hud.wade, still ? 0 : S.hud.reel, still ? 0 : S.hud.strain,
-                               S.hud.music, S.hud.key);
+                               S.hud.music, S.hud.key, S.hud.pulse);
             }
         } else if (S.prefs.sound && S.mode == Mode::Title) {  // the title: its own music (every region's tunes in turn), the land soft under it
             rb_audio_ambient(S.hud.ambient_wind * 0.4f, S.hud.ambient_rain * 0.4f, S.hud.ambient_birds * 0.5f, S.hud.ambient_crickets * 0.5f);
-            rb_audio_world(0, 0, 0, 0, 0, 6, 0);
+            rb_audio_world(0, 0, 0, 0, 0, 6, 0, 0);
         }
         if ((ev & games::EV_SAVE) && S.mode != Mode::Title) {
             keep_save();

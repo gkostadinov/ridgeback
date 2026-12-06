@@ -5,8 +5,9 @@
 // for paint; a save in a new land goes on from the title (resume) as reset() and load() have it, its land made once,
 // and the title keeps the land. Its sound, rendered as the board's audio task would: what a small speaker gives back of
 // the low sounds, the effects by weight, thunder near and far, a falling star's and a radio call's own sounds, sand,
-// rain and the tyres' air each its own, the winch's clicks and creak, the engine's misses, stall and starter. 30 steps a
-// second with fixed seeds; exits non-zero when a check fails.
+// rain and the tyres' air each its own, the winch's clicks and creak, the engine's misses, stall and starter, a run's
+// pulse quickening with the truck and its flags' chimes (rising ahead of the ghost, falling behind). 30 steps a second
+// with fixed seeds; exits non-zero when a check fails.
 //   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
 #include <math.h>
 #include <stdio.h>
@@ -536,6 +537,51 @@ void engine()
           "the engine stumbles near empty, coughs and stalls, dies wrecked, and starts again with the starter");
 }
 
+// A trail run's mood: a soft pulse under the music, its beat quicker as the truck goes faster (66 to 144 a minute), heard
+// on a small speaker too; a flag passed ahead of the ghost chimes rising, one behind it falling.
+void run_mood()
+{
+    static games::Mixer m;
+    static int16_t buf[192000];
+    double high = 0;
+    auto beats = [&](float pace) {  // (in 4 s: each a rise past 40% of the loudest 10 ms)
+        m = games::Mixer{};
+        m.init(18000);
+        games::AudioState st;
+        st.pulse = pace;  // (no music: the pulse alone)
+        for (int at = 0; at < 192000; at += 256) {
+            m.set(st);
+            m.mix(buf + at, 256);
+        }
+        double level[400], top = 0;
+        for (int w = 0; w < 400; ++w) {
+            level[w] = rms(buf + w * 480, 480), top = std::max(top, level[w]);
+        }
+        int n = 0;
+        for (int w = 1; w < 400; ++w) {
+            n += level[w] > 0.4 * top && level[w - 1] <= 0.4 * top;
+        }
+        high = above(buf, 192000);
+        return n;
+    };
+    const int slow = beats(0.01f), fast = beats(1);
+    auto pitch = [&](int from_ms, int to_ms) {  // (a tone's zero crossings: twice its pitch)
+        int n = 0;
+        for (int i = from_ms * 48 + 1; i < to_ms * 48; ++i) {
+            n += (sound[i] < 0) != (sound[i - 1] < 0);
+        }
+        return n * 1000.0 / 2 / (to_ms - from_ms);
+    };
+    render(games::AudioState{}, 24000, games::SND_AHEAD);
+    const double a0 = pitch(5, 60), a1 = pitch(190, 280);
+    render(games::AudioState{}, 24000, games::SND_BEHIND);
+    const double b0 = pitch(5, 60), b1 = pitch(190, 280);
+    printf("    the pulse: %d beats in 4 s stopped, %d flat out (%.0f%% of it above 300 Hz); a flag ahead %.0f -> %.0f Hz, behind %.0f -> %.0f Hz\n", slow,
+           fast, high * 100, a0, a1, b0, b1);
+    check(slow == 4 && fast == 9 && high > 0.2 && a1 > a0 * 1.4 && b1 < b0 / 1.4,
+          "a run's pulse quickens with the truck; its flags chime rising ahead of the ghost, falling behind it");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -551,6 +597,7 @@ int main()
     hisses();
     winch();
     engine();
+    run_mood();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

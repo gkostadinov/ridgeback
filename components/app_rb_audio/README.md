@@ -31,6 +31,12 @@ mixer (`games_audio.h`, `games::Mixer`). The mixer does the following:
   hiss under them only in a downpour), birds and crickets.
 - **Music:** sparse plucked phrases on each region's pentatonic scale. Camps
   get a low root and a motif when you arrive; nights are slower and lower.
+  Entering a new region, the music swells with its motif. On a trail run (the
+  `pulse` of `rb_audio_world()`), a soft bass pulse beats under it, an octave
+  under the key's root and heard through its harmonics: 66 a minute stopped,
+  up to 144 at the truck's top speed. A flag passed ahead of the ghost raced
+  chimes rising (`RB_SOUND_AHEAD`), one behind it falling
+  (`RB_SOUND_BEHIND`), in the music's key.
 
 A worker task (`rb_audio`, priority 5, core 0) owns the mixer. The game's calls
 pack their levels into atomics and return at once. The worker:
