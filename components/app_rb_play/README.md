@@ -11,8 +11,11 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   was left (notes the game keeps at the save's end), and a tip; the driver, their
   level and how far their expedition is, Play or Continue, Settings), its cards (the drivers: four,
   each with an expedition of their own, a tap picks who drives, the camera's
-  button takes a photo for their badge; the settings: the Tilt, Flip, Sound,
-  Speed, Pedals and Room sensors switches and the volume; a driver's photo: the
+  button takes a photo for their badge; the settings: the driving one's own
+  controls (Tilt, Flip, Pedals, which thumb steers) and the volume, then More
+  settings: Sound, Music, Vibration (off, light, full), Brightness (auto or a
+  fixed level), Speed and Room sensors, Vibe Mode (tapped twice: back to the
+  board's own), the build's version and the battery; a driver's photo: the
   camera's view in a disc, Turn and Mirror to set it upright, Take, Remove; a new driver's
   first Play: their level, Easy, Normal or Hard, a line each on what it means), a getting-ready count (the tilt levels to the board as
   held), play (the HUD: score, meters, status line, messages, the game's four
@@ -42,6 +45,9 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   condition in percent (0: wrecked), and `debug 94 N` drops the truck from N
   tenths of a metre where it stands: a landing to feel, the motor as hard as
   the fall (`Hud::thud`).
+- **The battery:** its charge (the gauge's) on the title and the pause card.
+  At 15% they say it is low; at 5% while playing, the game is saved and
+  paused (once, until it charges).
 - **The camera (app_rb_camera):** open only while one of its cards is up: the
   title's photo card, or the paint shop's scan (the game asks with
   `Hud::scan`; the card shows the camera's view with a ring in its middle, the
@@ -63,14 +69,26 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   warning, a tick for a pickup or a tapped switch or row), and on the road a
   rumble: rough ground (the game's `jolt`), tyres spinning, the winch
   straining, and pulses with the lights' red as a rollover comes.
-- **Controls:** as Glimdock's Games app. Tilt steers and drives (levelled at
-  the count), a drag turns the view; with Tilt off, the left thumb steers and the
-  right drives, a drag along the top band turns the view and a tap there is the
+- **Controls:** as Glimdock's Games app, each driver's own. Tilt steers and
+  drives (levelled at the count), a drag turns the view; with Tilt off, one
+  thumb steers and the other drives (the left steers unless Settings says the
+  right), a drag along the top band turns the view and a tap there is the
   action. A quick tap anywhere also reports its spot (the game opens its map
-  from a tap on the minimap). HUD buttons and menu rows take taps.
+  from a tap on the minimap). HUD buttons and menu rows take taps. The AI key
+  pauses and resumes. The Joystick module (either slot), once it has learned
+  its stick (a card says how: circle it, then let it go), steers and drives
+  (in the tilt's place; with two thumbs, while it is pushed); its keys 1 to 4
+  press the HUD's buttons and B is the tap.
+- **Set down:** with Tilt on, a board left still mid-drive (2.5 s, gravity
+  and the gyro unmoved, no touch, button or stick) pauses when the tilt asks
+  for pedal or the truck has stopped (with a card or the map up, after a
+  minute). Resume then waits for the board lifted, or plays it as it lies
+  when asked again. While playing, the log gives the stillness numbers every
+  3 s.
 - **Saves:** never written here (a flash write needs an internal stack):
   `want_save`, `want_prefs` and `want_photo` hand copies to the caller
   (app_main writes them, in Glimdock's NVS keys so progress carries over; the
-  photos in `games/rb_photo1..4`).
+  photos in `games/rb_photo1..4`). A save another build wrote is copied aside
+  (`want_copy`) before this build first writes over it.
 - **Dependencies:** app_rb_engine, app_rb_display, app_rb_hud, app_rb_input,
   app_rb_camera.
