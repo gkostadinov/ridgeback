@@ -451,7 +451,7 @@ void Ridgeback::drive(float dt, const Input &in)
         accel_mean_ = accel_mean_ + (truck_.accel - accel_mean_) * 0.1f;
     }
     jolt_ = std::max(jolt_ * expf(-dt * 9), clampf((shake - JOLT_FROM) / JOLT_SPAN, 0, 1));
-    side_load_ = fabsf(side) / float(n);
+    side_load_ += (fabsf(side) / float(n) - side_load_) * (1 - expf(-dt / 0.2f));  // (eased: a bump that lifts a side for a moment is no roll)
     collide();
     // fuel: more in low range, more on soft tyres (they drag), more with the lockers in (and more again when they bind)
     fuel_ = std::max(0.f, fuel_ - dt * (0.004f + 0.05f * fabsf(c.throttle) * (low_ ? 1.15f : 1) * (aired_ ? 1.25f : 1) *

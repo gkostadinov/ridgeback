@@ -559,7 +559,7 @@ private:
     float revs_ = 0.14f, spin_prev_ = 0, base_mass_ = 1650;
     V3 accel_mean_{0, 0, 0};  // the body's acceleration, its running mean (a jolt is off it), and the jolt, 0..1
     float jolt_ = 0;
-    float side_load_ = 0;  // the weight shifted off one side's wheels, 0 even .. 1 all on the other's (a roll coming)
+    float side_load_ = 0;  // the weight shifted off one side's wheels, 0 even .. 1 all on the other's (a roll coming), over ~0.2 s
     static constexpr float TIP_LOAD = 0.75f;  // from this shift the tilt warning shows (Hud::tip)
     static constexpr float JOLT_FROM = 1.2f, JOLT_SPAN = 10;  // m/s/s off the mean: from nothing to a full shake
     int gear_ = 0;                            // the automatic box's gear (for the engine's voice)
