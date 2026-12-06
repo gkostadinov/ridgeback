@@ -2,6 +2,8 @@
 // Ridgeback's light and weather, its driving and what happens as it drives (the class: ridgeback_game.h).
 #include "ridgeback_game.h"
 
+#include "games_audio.h"
+
 namespace games {
 namespace rb {
 
@@ -1595,6 +1597,7 @@ void Ridgeback::wildlife(float dt)
     int n = 0;
     hint_wait_ = std::max(0.f, hint_wait_ - dt);
     spot_t_ = std::max(0.f, spot_t_ - dt);
+    heard_wait_ = std::max(0.f, heard_wait_ - dt);
     for (Animal &a : animals_) {
         if (!a.on) {
             continue;
@@ -1608,8 +1611,29 @@ void Ridgeback::wildlife(float dt)
         ++n;
         static const float SCARE[NSPECIES] = {16, 10, 13, 7, 12, 15, 6};  // (the small ones sit tight longer)
         const float scare = SCARE[a.kind] * (fabsf(truck_.speed()) > 5 ? 1.6f : 1.f);
+        const bool bolting = d < scare && a.flee <= 0;
         if (d < scare) {
             a.flee = 4;
+        }
+        // heard: one bolting, a snort and its hooves (a small one's quick feet); now and then a call out to 100 m (a
+        // deer's bark, a boar's grunts, a goat's bleat; a fox's yelps and a coyote's yips mostly by night), as loud
+        // as it is near (the nearest of a step's)
+        static const uint8_t CALL_OF[NSPECIES] = {CALL_DEER, CALL_FOX, CALL_BOAR, CALL_COUNT, CALL_COYOTE, CALL_GOAT, CALL_COUNT};
+        static const float CALL_EVERY[NSPECIES] = {40, 35, 14, 0, 30, 25, 0};  // (about, s: a boar grunts as it roots)
+        static const bool HOOVES[NSPECIES] = {true, false, true, false, false, true, false};
+        uint8_t heard = CALL_COUNT;
+        if (bolting) {
+            heard = HOOVES[a.kind] ? CALL_HOOVES : CALL_PATTER;
+        } else if ((a.call -= dt) <= 0) {
+            a.call = CALL_EVERY[a.kind] * rng_.range(0.6f, 1.4f);
+            const bool by_night = a.kind == FOX || a.kind == COYOTE;
+            heard = d < 100 && heard_wait_ <= 0 && (night == by_night || rng_.f() < 0.25f) ? CALL_OF[a.kind] : CALL_COUNT;
+            heard_wait_ = heard < CALL_COUNT ? rng_.range(12, 30) : heard_wait_;
+        }
+        const float near = clampf(18 / std::max(d, 18.f), 0.1f, 1);
+        if (heard < CALL_COUNT && near > heard_level_) {
+            heard_ = heard, heard_level_ = near;
+            events_ |= EV_CALL;
         }
         static const float RUN[NSPECIES] = {8.5f, 6.5f, 5.5f, 9.f, 7.5f, 5.5f, 8.f};
         float want_speed, want_yaw = a.yaw;
@@ -1676,7 +1700,7 @@ void Ridgeback::wildlife(float dt)
                 a.on = true, a.kind = kind;
                 a.p = at + V3{rng_.range(-4, 4), 0, rng_.range(-4, 4)};
                 a.p.y = world_.ground(a.p.x, a.p.z);
-                a.yaw = rng_.range(0, TAU), a.turn_wait = rng_.range(0.5f, 3);
+                a.yaw = rng_.range(0, TAU), a.turn_wait = rng_.range(0.5f, 3), a.call = rng_.range(1, 8);  // (heard soon: often before seen)
                 break;
             }
         }

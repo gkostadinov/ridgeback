@@ -444,6 +444,9 @@ private:
     static constexpr float STRIKE = 4.4f, STRIKE_K = 0.7f; // a wheel's travel closing faster than this (m/s): a strike
     float air_t_ = 0;  // how long all four wheels have been off the ground
     float thud_ = 0;   // this step's landing, how hard (0..1)
+    uint8_t heard_ = 0;        // this step's animal heard (games::Call), how near (0: none)
+    float heard_level_ = 0;
+    float heard_wait_ = 0;     // (till another may call: a call now and then, not a chorus)
     float cam_speed_k_ = 0, cam_kick_ = 0;  // the camera: how far speed has pulled it back (0..1); its dip on a landing (m)
     Weather weather_, weather_goal_;
     float weather_wait_ = 60;

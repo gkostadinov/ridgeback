@@ -7,7 +7,8 @@
 // task would: what a small speaker gives back of the low sounds, the effects by weight, thunder near and far, a falling
 // star's and a radio call's own sounds, sand, rain and the tyres' air each its own, the winch's clicks and creak, the
 // engine's misses, stall and starter, a run's pulse quickening with the truck and its flags' chimes (rising ahead of
-// the ghost, falling behind). 30 steps a second with fixed seeds; exits non-zero when a check fails.
+// the ghost, falling behind), each land's own bed, and animals heard near and far and bolting. 30 steps a second with
+// fixed seeds; exits non-zero when a check fails.
 //   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
 #include <math.h>
 #include <stdio.h>
@@ -613,6 +614,79 @@ void run_mood()
           "a run's pulse quickens with the truck; its flags chime rising ahead of the ghost, falling behind it");
 }
 
+// The lands' beds: the desert's insects by day (its hiss over 4 kHz up from the wind's alone) and a hawk far off now
+// and then; the snow's wind sifting snow (the same) and a tree creaking now and then. The animals about: each call
+// heard on a small speaker (a fifth of it over 300 Hz), one 100 m off about a fifth as loud as one near by, a nearer
+// one taking the voice from a far one; and the pilot's ten minutes in the woods: deer heard, near and far, and the
+// hooves of those it scares off.
+void wild_sounds()
+{
+    static games::Mixer m;
+    static int16_t buf[48000 * 60];
+    int hawks = 0, creaks = 0;
+    auto bed = [&](int land, float life, int *calls) {  // (a minute of it: the share over 4 kHz, the land's own calls)
+        m = games::Mixer{};
+        m.init(18000);
+        games::AudioState st;
+        st.bed = true, st.wind = 0.5f, st.birds = life, st.land = uint8_t(land);
+        bool was = false;
+        for (int at = 0; at < 48000 * 60; at += 256) {
+            m.set(st);
+            m.mix(buf + at, 256);
+            const bool on = m.calling(land == 1 ? games::CALL_HAWK : games::CALL_CREAK);
+            *calls += on && !was;
+            was = on;
+        }
+        return above(buf, 48000 * 60, 4000);
+    };
+    int none = 0;
+    const double wind = bed(0, 0, &none), desert = bed(1, 0.6f, &hawks), snow = bed(2, 0, &creaks);
+    // the calls: alone, near (256) and 100 m off (46)
+    bool heard = true;
+    double far_ratio = 0;
+    for (int c = 0; c < games::CALL_HAWK; ++c) {
+        double level[2];
+        for (int k = 0; k < 2; ++k) {
+            m = games::Mixer{};
+            m.init(18000);
+            m.call(games::Call(c), k ? 46 : 256);
+            m.mix(buf, 48000);
+            level[k] = rms(buf, 48000);
+            heard = heard && (k || above(buf, 48000) > 0.2);
+        }
+        far_ratio = std::max(far_ratio, level[1] / level[0]);
+    }
+    m = games::Mixer{};
+    m.init(18000);
+    m.call(games::CALL_DEER, 46);
+    m.mix(buf, 2400);
+    m.call(games::CALL_GOAT, 200);
+    m.mix(buf, 480);  // (the far bark's 4 ms fade, then the bleat)
+    const bool nearer = m.calling(games::CALL_GOAT) && !m.calling(games::CALL_DEER);
+    // the pilot in the woods
+    auto g = games::make_ridgeback();
+    g->set_bot(true);
+    g->reset(1, false);
+    int deer = 0, hooves = 0;
+    float nearest = 0, farthest = 1;
+    for (int i = 0; i < 30 * 600; ++i) {
+        g->step(DT, {});
+        if (g->take_events() & games::EV_CALL) {
+            Hud h;
+            g->hud(&h);
+            deer += h.call == games::CALL_DEER, hooves += h.call == games::CALL_HOOVES;
+            nearest = std::max(nearest, h.call_level), farthest = std::min(farthest, h.call_level);
+        }
+    }
+    printf("    over 4 kHz: the wind %.0f%%, the desert by day %.0f%% (hawks in a minute: %d), the snow %.0f%% (creaks: %d)\n", wind * 100,
+           desert * 100, hawks, snow * 100, creaks);
+    printf("    the calls on a small speaker: %s; 100 m off at most %.2f of near; a nearer one %s; the pilot heard %d deer (%.2f..%.2f), %d bolting\n",
+           heard ? "each" : "not all", far_ratio, nearer ? "cut in" : "waited", deer, farthest, nearest, hooves);
+    check(desert > wind + 0.08 && hawks >= 1 && snow > wind + 0.05 && creaks >= 2 && heard && far_ratio < 0.25 && nearer && deer >= 5 && hooves >= 3 &&
+          farthest < 0.3f && nearest > 0.9f,
+          "the desert's insects and hawk, the snow's sifting and creaks; animals heard near and far, and bolting");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -630,6 +704,7 @@ int main()
     winch();
     engine();
     run_mood();
+    wild_sounds();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

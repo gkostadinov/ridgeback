@@ -1981,6 +1981,9 @@ void game_task(void *)
                     ++played;
                 }
             }
+            if (ev & games::EV_CALL) {  // an animal heard (on a voice of its own, under the effects)
+                rb_audio_call(S.hud.call, S.hud.call_level);
+            }
         }
         update_lights(S.hud, ev, dt, now);
         update_haptics(S.hud, ev, now);
@@ -1999,7 +2002,7 @@ void game_task(void *)
             }
             if (S.hud.ambient_wind + S.hud.ambient_rain + S.hud.ambient_birds + S.hud.ambient_crickets > 0) {  // the land goes on under a card, softer
                 const float k = aside ? 0.6f : 1.f;
-                rb_audio_ambient(S.hud.ambient_wind * k, S.hud.ambient_rain * k, S.hud.ambient_birds * k, S.hud.ambient_crickets * k);
+                rb_audio_ambient(S.hud.ambient_wind * k, S.hud.ambient_rain * k, S.hud.ambient_birds * k, S.hud.ambient_crickets * k, S.hud.ambient_land);
             }
             if (!aside && (S.hud.hiss > 0 || S.hud.pump > 0)) {  // the tyres' air, let out or pumped in (not while paused)
                 rb_audio_tyres(S.hud.hiss, S.hud.pump);
@@ -2010,7 +2013,7 @@ void game_task(void *)
                                S.hud.music, S.hud.key, S.hud.pulse);
             }
         } else if (S.prefs.sound && S.mode == Mode::Title) {  // the title: its own music (every region's tunes in turn), the land soft under it
-            rb_audio_ambient(S.hud.ambient_wind * 0.4f, S.hud.ambient_rain * 0.4f, S.hud.ambient_birds * 0.5f, S.hud.ambient_crickets * 0.5f);
+            rb_audio_ambient(S.hud.ambient_wind * 0.4f, S.hud.ambient_rain * 0.4f, S.hud.ambient_birds * 0.5f, S.hud.ambient_crickets * 0.5f, S.hud.ambient_land);
             rb_audio_world(0, 0, 0, 0, 0, 6, 0, 0);
         }
         if ((ev & games::EV_SAVE) && S.mode != Mode::Title) {

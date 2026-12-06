@@ -608,6 +608,7 @@ enum Species : uint8_t { DEER, FOX, BOAR, JACKRABBIT, COYOTE, GOAT, HARE, NSPECI
 struct Animal {
     V3 p{0, 0, 0};
     float yaw = 0, speed = 0, phase = 0, flee = 0, turn_wait = 0;
+    float call = 0;  // till it calls again (s)
     uint8_t kind = 0;
     bool on = false, hinted = false;  // (hinted: the player told it can be photographed)
 };
