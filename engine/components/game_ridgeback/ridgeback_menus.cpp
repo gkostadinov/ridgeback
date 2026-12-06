@@ -443,11 +443,11 @@ void Ridgeback::open_menu(MenuKind k)
         char rp[16];
         rep_text(rp, sizeof(rp));
         if (owed_ > 0) {
-            snprintf(menu_.body, sizeof(menu_.body), "%s  ·  %d Marks (owing %d)  ·  %s rep\nFuel %d of %d L  ·  Truck %d%%", region_name(c.region), marks_,
-                     owed_, rp, int(fuel_), int(tank()), int(condition_ * 100 + 0.5f));
+            snprintf(menu_.body, sizeof(menu_.body), "%s  ·  %d Mark%s (owing %d)  ·  %s rep\nFuel %d of %d L  ·  Truck %d%%", region_name(c.region), marks_,
+                     plural(marks_), owed_, rp, int(fuel_), int(tank()), int(condition_ * 100 + 0.5f));
         } else {
-            snprintf(menu_.body, sizeof(menu_.body), "%s  ·  %d Marks  ·  %s rep\nFuel %d of %d L  ·  Truck %d%%", region_name(c.region), marks_, rp,
-                     int(fuel_), int(tank()), int(condition_ * 100 + 0.5f));
+            snprintf(menu_.body, sizeof(menu_.body), "%s  ·  %d Mark%s  ·  %s rep\nFuel %d of %d L  ·  Truck %d%%", region_name(c.region), marks_, plural(marks_),
+                     rp, int(fuel_), int(tank()), int(condition_ * 100 + 0.5f));
         }
         make_offers(camp_);
         anchors_ = std::max(anchors_, 2), jacks_ = 2, boards_ = 2;  // the camp's workshop: stakes, jacks and boards back in the truck, free
@@ -463,7 +463,7 @@ void Ridgeback::open_menu(MenuKind k)
             } else if (help && marks_ < cost) {
                 snprintf(note, sizeof(note), "on the camp");
             } else {
-                snprintf(note, sizeof(note), "%d Marks", cost);
+                snprintf(note, sizeof(note), "%d Mark%s", cost, plural(cost));
             }
             row(1, cost > 0 && (marks_ > 0 || help), note, "%s", fuel_cost() == 0 && repair_cost() == 0 && cost > 0 ? "Buy a spare repair kit" : "Refuel and repair");
             char sub[48];  // (what it comes to: the litres it takes, mending by the truck's worth, the kits)
@@ -557,7 +557,7 @@ void Ridgeback::open_menu(MenuKind k)
     }
     case M_GARAGE:
     case M_GARAGE2: {
-        snprintf(menu_.title, sizeof(menu_.title), "Garage  ·  %d Marks", marks_);
+        snprintf(menu_.title, sizeof(menu_.title), "Garage  ·  %d Mark%s", marks_, plural(marks_));
         snprintf(menu_.body, sizeof(menu_.body), "Tap a part to fit its next tier (from 1000 Marks, tap twice to be sure). The pips: what is fitted now.");
         menu_.title_icon = ICON_COG;
         const int first = k == M_GARAGE ? 0 : 5;
@@ -578,7 +578,7 @@ void Ridgeback::open_menu(MenuKind k)
     }
     case M_PAINT:
     case M_PAINT2: {
-        snprintf(menu_.title, sizeof(menu_.title), "Paint shop · %d Marks", marks_);  // (single spaces round the dot: Marks in five figures fit)
+        snprintf(menu_.title, sizeof(menu_.title), "Paint shop · %d Mark%s", marks_, plural(marks_));  // (single spaces round the dot: Marks in five figures fit)
         snprintf(menu_.body, sizeof(menu_.body), "A new colour costs %d Marks; one you own is free to wear. Some only come in crates.", LIVERY_PRICE);
         const int first = k == M_PAINT ? 0 : 5;
         for (int r = 0; r < 5 && first + r < NLIVERIES; ++r) {
@@ -621,7 +621,7 @@ void Ridgeback::open_menu(MenuKind k)
         break;
     }
     case M_PAINT3: {  // a colour of your own: held up to the camera module, the truck painted it
-        snprintf(menu_.title, sizeof(menu_.title), "Paint shop · %d Marks", marks_);
+        snprintf(menu_.title, sizeof(menu_.title), "Paint shop · %d Mark%s", marks_, plural(marks_));
         snprintf(menu_.body, sizeof(menu_.body), "%s",
                  camera_ ? "Hold anything up to the camera, a shirt, a toy, a leaf: the truck is painted its colour."
                  : "With the camera module in the left slot, the truck can be painted any colour you hold up to it.");
@@ -667,9 +667,9 @@ void Ridgeback::open_menu(MenuKind k)
         for (int c = 0; c < world_.challenge_count(); ++c) {
             trails += int(ch_done_ >> c & 1);
         }
-        snprintf(menu_.body, sizeof(menu_.body), "%d of %d trails  ·  %d of %d summits  ·  %d of %d crates  ·  %d meteorites  ·  %d jobs  ·  %.1f km  ·  %d rep",
-                 trails, world_.challenge_count(), popcount(summits_), world_.landform_count(), popcount(crates_), World::CRATES, meteors_got_, jobs_done_,
-                 double(distance_ / 1000), rep_);
+        snprintf(menu_.body, sizeof(menu_.body), "%d of %d trails  ·  %d of %d summits  ·  %d of %d crates  ·  %d meteorite%s  ·  %d job%s  ·  %.1f km  ·  %d rep",
+                 trails, world_.challenge_count(), popcount(summits_), world_.landform_count(), popcount(crates_), World::CRATES, meteors_got_,
+                 plural(meteors_got_), jobs_done_, plural(jobs_done_), double(distance_ / 1000), rep_);
         for (int r = 0; r < NREGIONS; ++r) {
             int have = 0, all = 0;
             for (int s = 0; s < world_.site_count(); ++s) {
@@ -692,15 +692,16 @@ void Ridgeback::open_menu(MenuKind k)
         row(4, true, note, "Achievements and album");
         deco(4, ICON_BOOK, "What you have done, and the animals");
         row(5, true, "", "Start a new expedition");
-        deco(5, ICON_FLAG, "A new land, rougher: or all from scratch");
+        deco(5, ICON_FLAG, "The family's next land, yours, or start over");  // (the new expedition card's three rows)
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;
     }
     case M_RECORDS: {  // how far along: the achievements, the album, the numbers
         snprintf(menu_.title, sizeof(menu_.title), "Records \xC2\xB7 %d%% done", progress() / 10);
         menu_.title_icon = ICON_BOOK;
-        snprintf(menu_.body, sizeof(menu_.body), "%.1f km driven, %.1f by night  \xC2\xB7  %d jobs  \xC2\xB7  %d Marks earned  \xC2\xB7  %d winched  \xC2\xB7  %d tows  \xC2\xB7  %d trails of the day",
-                 double(distance_ / 1000), double(night_m_ / 1000), jobs_done_, lifetime_, hooks_, tows_, dailies_);
+        snprintf(menu_.body, sizeof(menu_.body), "%.1f km driven, %.1f by night  \xC2\xB7  %d job%s  \xC2\xB7  %d Mark%s earned  \xC2\xB7  %d winched  \xC2\xB7  %d tow%s  \xC2\xB7  %d trail%s of the day",
+                 double(distance_ / 1000), double(night_m_ / 1000), jobs_done_, plural(jobs_done_), lifetime_, plural(lifetime_), hooks_, tows_, plural(tows_),
+                 dailies_, plural(dailies_));
         snprintf(note, sizeof(note), "%d of %d", popcount(feats_), int(NFEATS));
         row(0, true, note, "Achievements");
         deco(0, ICON_FLAG, "Kept with you from land to land");
@@ -902,7 +903,7 @@ void Ridgeback::open_menu(MenuKind k)
         break;
     }
     case M_HUB:
-        snprintf(menu_.title, sizeof(menu_.title), "Garage  ·  %d Marks", marks_);
+        snprintf(menu_.title, sizeof(menu_.title), "Garage  ·  %d Mark%s", marks_, plural(marks_));
         snprintf(menu_.body, sizeof(menu_.body), "Parts are fitted to the truck you drive. Trucks open up as you finish challenge trails.");
         menu_.title_icon = ICON_COG;
         row(0, true, "", "Fit parts");
@@ -916,7 +917,7 @@ void Ridgeback::open_menu(MenuKind k)
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;
     case M_TRUCKS: {
-        snprintf(menu_.title, sizeof(menu_.title), "Trucks \xC2\xB7 %d Marks", marks_);
+        snprintf(menu_.title, sizeof(menu_.title), "Trucks \xC2\xB7 %d Mark%s", marks_, plural(marks_));
         menu_.title_icon = ICON_TRUCK;
         if (truck_peek_ >= 0 && truck_peek_ < NTRUCKS && truck_peek_ != vehicle_) {  // (a row tapped once: that truck, before it is bought or driven)
             const TruckInfo &T = TRUCKS[truck_peek_];
@@ -1039,16 +1040,15 @@ void Ridgeback::open_menu(MenuKind k)
         deco(1, ICON_JOB, short_by > room ? "More than the camps will put on the slate" : "Half of all you earn pays it off");
         const int p = short_by > 0 ? part_for(short_by) : -1;
         if (p >= 0) {
-            char part[16];  // (the part by what it is: "the 9 kN, 18 m" said nothing, and longer ones were cut)
-            snprintf(part, sizeof(part), "%s", PARTS[p].name);
-            part[0] = char(tolower(part[0]));
+            char what[24], back[24];  // (the part by what it is: "the 9 kN, 18 m" said nothing, and longer ones were cut)
+            traded(p, what, back);
             snprintf(note, sizeof(note), "worth %d", part_trade(p));
-            row(2, q.camp >= 0 && marks_ + part_trade(p) + room >= q.cost, note, "Trade in the %s", part);
+            row(2, q.camp >= 0 && marks_ + part_trade(p) + room >= q.cost, note, "Trade in the %s", what);
             char sub[48];
             if (part_trade(p) > q.cost) {  // (worth more than the tow: the difference back, off the slate first)
-                snprintf(sub, sizeof(sub), "%s back to %s, %d change", PARTS[p].name, tier_name(p, tiers_[p] - 1), part_trade(p) - q.cost);
+                snprintf(sub, sizeof(sub), "Back to %s, %d change", back, std::clamp(part_trade(p) - q.cost, 1, 9999));
             } else {
-                snprintf(sub, sizeof(sub), "%s back to %s", PARTS[p].name, tier_name(p, tiers_[p] - 1));
+                snprintf(sub, sizeof(sub), "Back to %s", back);
             }
             deco(2, PART_ICON[p], sub);
         } else {
@@ -1401,7 +1401,7 @@ void Ridgeback::choose(int c)
             }
             break;
         }
-        char part[32] = "";
+        char part[64] = "";
         if (c == 0 && short_by <= 0) {
             marks_ -= q.cost;
         } else if (c == 1 && short_by > 0 && short_by <= room) {
@@ -1411,7 +1411,9 @@ void Ridgeback::choose(int c)
             if (p < 0 || marks_ + part_trade(p) + room < q.cost) {
                 break;
             }
-            snprintf(part, sizeof(part), "%s", tier_name(p, tiers_[p]));
+            char what[24], back[24];
+            traded(p, what, back);
+            snprintf(part, sizeof(part), "%s, back to %s", what, back);
             const int bill = q.cost - std::min(q.cost, part_trade(p)), paid = std::min(marks_, bill);  // (the part first: the Marks kept)
             marks_ -= paid, owed_ += bill - paid;
             give_back(part_trade(p) - q.cost);  // (worth more than the tow: the difference back)
@@ -1510,8 +1512,13 @@ void Ridgeback::toast(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(text, sizeof(text), fmt, ap);
     va_end(ap);
-    if ((toast_left_ <= 0 && n_queued_ == 0) || menu_.open) {  // (a card's answer is shown at once: it answers a tap)
+    if ((toast_left_ <= 0 && n_queued_ == 0) || (menu_.open && toast_frame_ != steps_)) {  // (a card's answer is shown at once: it answers a tap)
         show_toast(text);
+    } else if (menu_.open && n_queued_ < 4) {  // (the rest of the answer, said in the same step: next after it, before what waits)
+        for (int i = n_queued_++; i > toast_rest_; --i) {
+            snprintf(queued_[i], sizeof(queued_[0]), "%s", queued_[i - 1]);
+        }
+        snprintf(queued_[toast_rest_++], sizeof(queued_[0]), "%s", text);
     } else if (n_queued_ < 4) {
         snprintf(queued_[n_queued_++], sizeof(queued_[0]), "%s", text);
     } else {

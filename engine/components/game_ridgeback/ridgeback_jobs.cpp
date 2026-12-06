@@ -778,8 +778,8 @@ int Ridgeback::part_for(int bill) const
 }
 
 // A bill paid as far as it goes: Marks, then the slate, then a part handed over (parts: allowed to; worth more than
-// the rest of the bill, the difference back). Returns what was left unpaid (let go), and says how in how (a part's
-// name, when one went).
+// the rest of the bill, the difference back). Returns what was left unpaid (let go), and says how in how (the part
+// that went and what it went back to, when one did).
 int Ridgeback::settle(int bill, bool parts, char *how, int how_n)
 {
     how[0] = 0;
@@ -790,7 +790,9 @@ int Ridgeback::settle(int bill, bool parts, char *how, int how_n)
     if (bill > 0 && parts) {
         const int p = part_for(bill);
         if (p >= 0) {
-            snprintf(how, how_n, "%s", tier_name(p, tiers_[p]));
+            char what[24], back[24];
+            traded(p, what, back);
+            snprintf(how, how_n, "%s, back to %s", what, back);
             give_back(part_trade(p) - bill);  // (worth more than was left to pay: the difference back)
             bill -= std::min(bill, part_trade(p));
             --tiers_[p];
@@ -817,7 +819,7 @@ void Ridgeback::towed(const TowQuote &q, int paid, int slated, const char *part,
     tow_at_ = distance_;  // (Self-reliant counts from here)
     char marks[24] = "", slate[32] = "", bill[64];
     if (paid != 0) {
-        snprintf(marks, sizeof(marks), paid > 0 ? "-%d Marks" : "+%d Marks", abs(paid));
+        snprintf(marks, sizeof(marks), paid > 0 ? "-%d Mark%s" : "+%d Mark%s", abs(paid), plural(abs(paid)));
     }
     if (slated != 0) {
         snprintf(slate, sizeof(slate), slated > 0 ? "%d on your slate" : "%d off your slate", abs(slated));
@@ -825,10 +827,15 @@ void Ridgeback::towed(const TowQuote &q, int paid, int slated, const char *part,
     // (the slate down: a part's change, which goes there first; then any Marks back)
     snprintf(bill, sizeof(bill), "%s%s%s", slated < 0 ? slate : marks, marks[0] && slate[0] ? ", " : "", slated < 0 ? marks : slate);
     const char *to = site_name(world_.site(camp_).name);
-    if (left && part[0]) {  // (on load, why first; with a part, the camp's name left out for room: the truck stands at it)
-        toast("%s. Towed in for your %s%s%s", left, part, bill[0] ? ": " : "", bill);
-    } else if (part[0]) {
-        toast("Towed to %s for your %s%s%s", to, part, bill[0] ? ": " : "", bill);
+    if (part[0]) {  // (a part: what went and what it went back to, then the Marks and the slate after it, each whole)
+        if (left) {  // (on load, why first, the camp's name left out for room: the truck stands at it)
+            toast("%s. Towed in for your %s", left, part);
+        } else {
+            toast("Towed to %s for your %s", to, part);
+        }
+        if (bill[0]) {
+            toast("Settled: %s", bill);
+        }
     } else {
         toast("%s%sTowed to %s: %s", left ? left : "", left ? ". " : "", to, bill[0] ? bill : "the bill let go");
     }
@@ -905,13 +912,13 @@ void Ridgeback::service()
     anchors_ = std::max(anchors_, 2);  // the stakes put back in the truck, and the jacks
     jacks_ = 2;
     if (owed_ > owed_before) {
-        toast("The camp helps out: %d Marks on your slate", owed_ - owed_before);
+        toast("The camp helps out: %d Mark%s on your slate", owed_ - owed_before, plural(owed_ - owed_before));
     } else if (before == marks_) {
         toast("The camp sorts you out");
     } else if (fuel_paid == 0 && fix == 0) {
         toast("A spare repair kit%s: -%d Marks", kits > 1 ? " or two" : "", before - marks_);
     } else {
-        toast("Filled up and fixed: -%d Marks", before - marks_);
+        toast("Filled up and fixed: -%d Mark%s", before - marks_, plural(before - marks_));
     }
     events_ |= EV_POWER;
 }

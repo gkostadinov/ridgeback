@@ -675,6 +675,7 @@ struct View {
     float stranded_yaw = 0;
     int trail = -1, trail_next = 0;  // the challenge trail under way and its next flag
     float far = 0;  // how far the far land goes (the vistas, m; 0: none, the haze hides the near land's edge)
+    int far_trees = 0;  // how many of its trees the far land shows, in outline (Scenery::FAR_TREES at most)
     uint16_t summits_done = 0;  // the summits reached (by landform)
     const Animal *animals = nullptr;  // MAX_ANIMALS of them
     const Meteorite *meteors = nullptr;  // MAX_METEORS of them
@@ -686,6 +687,7 @@ struct View {
 };
 struct DrawStats {
     int cells = 0, big = 0, items = 0;
+    int outlines = 0;  // the far land's trees drawn in outline (not counting those under trees coming in)
     int64_t us[11] = {};  // with a clock: time by item kind (0..9), then the sky (10)
 };
 
@@ -702,6 +704,7 @@ public:
         sky_.us[0] = sky_.us[1] = 0;
     }
     static constexpr float DRAW = 38, NEAR = 17;  // how far the land goes; full detail within NEAR
+    static constexpr int FAR_TREES = 64;  // the far land's trees in outline, at most (while the frames have time)
     static constexpr float OUTER_EXTRA = 200, OUTER_MAX = 330;  // the outer ring's reach past the far land, and at most
 
 private:
@@ -780,7 +783,9 @@ private:
     // height, as dark as a tree's at most.
     void blob_shadow(uint16_t *fb, const Camera &cam, World &w, const Light &l, V3 base, float rr, float height);
     void draw_tree(uint16_t *fb, const Camera &cam, World &w, const View &v, const Tree &t, float dist);
+    void draw_outline(uint16_t *fb, const Camera &cam, const Light &l, const Tree &t, float dist);  // a tree out on the far land
     void draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v, int s);
+    void draw_plume(uint16_t *fb, const Camera &cam, const View &v, V3 at, float dist, float k);
     void draw_gate(uint16_t *fb, const Camera &cam, World &w, const View &v, int k);
     void draw_beacon(uint16_t *fb, const Camera &cam, World &w, const View &v, V3 at);
     void draw_stranded(uint16_t *fb, const Camera &cam, World &w, const View &v);
@@ -805,6 +810,18 @@ private:
     };
     static constexpr int MAX_FAR = 900;
     FarItem far_[MAX_FAR];
+    struct FarTree {  // a tree drawn on the far land, in outline: where among its cells (depth), how strong (0..32)
+        float key, d, dxz;
+        int16_t i, j;  // (its 6 m block)
+        int fade;
+    };
+    FarTree far_trees_[FAR_TREES];
+    int n_far_trees_ = 0;
+    struct OutlineLook {  // what the outlines share in a frame: the camera's across and up (its own frame), the light
+        V3 side, up;
+        C3 lit[5];  // on a pine's left half, its right half, a crown, a column, snow
+        float k = 0;  // how strong (while they come in; none, none drawn)
+    } outline_;
     Model trailhead_;
     Model cabin_open_;  // a cabin put back in use
     Model stranded_;    // an old work truck stuck in the mud
