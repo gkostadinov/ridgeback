@@ -500,8 +500,9 @@ void winch()
 }
 
 // The engine: under half a litre its firings miss; out of fuel it coughs and stalls (under its idle, then quiet);
-// wrecked it dies with a clank (EV_WRECK); it starts again with the starter (EV_CRANK), the mixer holding it silent
-// while the starter turns, then catching.
+// wrecked it dies with a clank (EV_WRECK, in the step of the blow that wrecked it, so the app plays it in the knock's
+// place); it starts again with the starter (EV_CRANK), the mixer holding it silent while the starter turns, then
+// catching.
 void engine()
 {
     auto g = games::make_ridgeback();
@@ -532,6 +533,17 @@ void engine()
     g->debug(93, 0);  // wrecked
     g->step(DT, {});
     const bool wreck = g->take_events() & games::EV_WRECK;
+    // a blow that wrecks it (at 1%, dropped 12 m): its clank comes in the step of its knock, in the knock's place
+    g->debug(93, 100);
+    g->step(DT, {});
+    const bool mended = g->take_events() & games::EV_CRANK;
+    g->debug(93, 1);
+    g->debug(94, 120);
+    uint32_t blow = 0;
+    for (int i = 0; i < 150 && !(blow & games::EV_HIT); ++i) {
+        g->step(DT, {});
+        blow = g->take_events();
+    }
     // the mixer: missed firings leave gaps (spans of a firing's time under 40% of the median); the starter
     games::AudioState idle;
     idle.engine = true, idle.revs = 0.14f, idle.engine_kind = 1;  // (a four at 800 rpm: a firing every 37.5 ms)
@@ -565,8 +577,11 @@ void engine()
            miss * 100, lowest, quiet ? "1.5 s" : "-", crank ? "the starter" : "-", wreck ? "a clank" : "-");
     printf("    gaps in its beat: %d of 40, missing two in three %d; the starter alone for %.0f ms, then the engine (%.0f)\n", steady,
            stumbling, same / 48.0, caught);
+    printf("    mended: %s; a blow that wrecks it: %s\n", mended ? "the starter" : "-",
+           !(blow & games::EV_HIT) ? "no knock" : blow & games::EV_WRECK ? "its clank with its knock" : "a knock, the clank a step later");
     check(miss > 0.2f && lowest < 0.05f && quiet && crank && wreck && steady == 0 && stumbling >= 6 && same > 48 * 600 && caught > 500,
           "the engine stumbles near empty, coughs and stalls, dies wrecked, and starts again with the starter");
+    check(mended && (blow & games::EV_HIT) && (blow & games::EV_WRECK), "a blow that wrecks the truck: its clank in the step of its knock");
 }
 
 // A trail run's mood: a soft pulse under the music, its beat quicker as the truck goes faster (66 to 144 a minute), heard

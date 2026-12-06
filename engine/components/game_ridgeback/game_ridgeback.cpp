@@ -682,15 +682,6 @@ void Ridgeback::step(float dt, const Input &input_in)
         }
         const float want = std::max(std::min(1.02f, revs_in(gear_)), 0.14f + 0.35f * push);
         revs_ += (std::min(1.f, want) - revs_) * std::min(1.f, dt * (shift_t_ > 0 ? 12 : 6));
-        // out of fuel it coughs and stalls, wrecked it dies with a clank; it starts when it can again (fuel, a repair)
-        const bool can_run = fuel_ > 0 && condition_ > 0;
-        if (!demo_ && engine_on_ && !can_run) {
-            stall_t_ = stall_len_ = condition_ <= 0 ? 0.5f : 1.f;
-            events_ |= condition_ <= 0 ? uint32_t(EV_WRECK) : 0u;
-        } else if (!demo_ && !engine_on_ && can_run) {
-            events_ |= EV_CRANK;
-        }
-        engine_on_ = can_run;
     }
     prof_step_.mark(0);
     // the world round the truck
@@ -718,6 +709,16 @@ void Ridgeback::step(float dt, const Input &input_in)
     prof_step_.mark(3);
     if (!demo_) {
         progress(dt);
+        // out of fuel it coughs and stalls, wrecked it dies with a clank (in the step of the blow that did it, its knock's
+        // place); it starts when it can again (fuel, a repair)
+        const bool can_run = fuel_ > 0 && condition_ > 0;
+        if (engine_on_ && !can_run) {
+            stall_t_ = stall_len_ = condition_ <= 0 ? 0.5f : 1.f;
+            events_ |= condition_ <= 0 ? uint32_t(EV_WRECK) : 0u;
+        } else if (!engine_on_ && can_run) {
+            events_ |= EV_CRANK;
+        }
+        engine_on_ = can_run;
     }
     chase(dt, input);
     winch_aim_wait_ -= dt;
