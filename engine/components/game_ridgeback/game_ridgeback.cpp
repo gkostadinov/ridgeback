@@ -316,15 +316,52 @@ bool Ridgeback::load(const uint8_t *d, int size)
         if (jack) {
             right_with_jack();
         } else {
-            // (on the ground's slope where it stood, 1.2 m off it, and braked as it settles: set down level on a steep
-            // one, its uphill wheels started in the ground and it was thrown over)
-            const V3 n = world_.terrain(spot_x, spot_z).n;
-            truck_.by = n, truck_.bz = norm(truck_.bz - n * dot(truck_.bz, n)), truck_.bx = cross(truck_.by, truck_.bz);
-            truck_.p.y = world_.ground(spot_x, spot_z) + 1.2f / n.y;
+            // (square on what its four wheels stood on, rocks and river ice too, at the height it stands on its springs
+            // and 15 cm over anything under a tyre, braked and held on its spot as its springs take it: set down level
+            // on a steep slope, or on the slope at its middle over a hollow, a crest, a rock or a frozen river, a wheel
+            // started in the ground and it was thrown over)
+            const VehicleSpec &s = truck_.spec;
+            const float rest = clampf(s.free_len - s.mass * 9.81f / 4 / s.spring, s.ext_min, s.ext_max);
+            const float up = s.radius + rest - (s.mounts[0].y - s.com.y), cy = cosf(spot_yaw), sy = sinf(spot_yaw);
+            const float across = fabsf(s.mounts[0].x), fore = s.mounts[0].z - s.com.z, aft = s.mounts[2].z - s.com.z;
+            V3 n = world_.terrain(spot_x, spot_z).n;
+            float py = 0;
+            for (int pass = 0; pass < 2; ++pass) {  // (the second from where the wheels touch as the first leans it)
+                const float fx = spot_x - n.x * up, fz = spot_z - n.z * up;
+                float h[4][3];  // (under each wheel, and 35 cm before and behind it)
+                for (int k = 0; k < 4; ++k) {
+                    for (int j = 0; j < 3; ++j) {
+                        const float a = (k & 1) ? across : -across, l = (k < 2 ? fore : aft) + 0.35f * float(j - 1);
+                        h[k][j] = world_.touch(fx + a * cy + l * sy, fz - a * sy + l * cy).h;
+                    }
+                }
+                const float along = ((h[0][1] + h[1][1]) - (h[2][1] + h[3][1])) / (2 * (fore - aft)), side = ((h[1][1] + h[3][1]) - (h[0][1] + h[2][1])) / (4 * across);
+                const float gx = along * sy + side * cy, gz = along * cy - side * sy;
+                const float mx = fx + (fore + aft) / 2 * sy, mz = fz + (fore + aft) / 2 * cy;
+                const float mid = (h[0][1] + h[1][1] + h[2][1] + h[3][1]) / 4;
+                float bump = 0;  // (the most anything under a tyre stands over the lean)
+                for (int k = 0; k < 4; ++k) {
+                    for (int j = 0; j < 3; ++j) {
+                        const float a = (k & 1) ? across : -across, l = (k < 2 ? fore : aft) + 0.35f * float(j - 1);
+                        const float qx = fx + a * cy + l * sy, qz = fz - a * sy + l * cy;
+                        bump = std::max(bump, h[k][j] - (mid + gx * (qx - mx) + gz * (qz - mz)));
+                    }
+                }
+                n = norm(V3{-gx, 1, -gz});
+                py = mid + gx * (spot_x - mx) + gz * (spot_z - mz) + (up + 0.15f + bump) / n.y;
+            }
+            truck_.by = n, truck_.bz = norm(V3{sy, -(n.x * sy + n.z * cy) / n.y, cy}), truck_.bx = cross(truck_.by, truck_.bz);
+            truck_.p.y = py;
+            for (VehicleWheel &wh : truck_.wheel) {
+                wh.ext = wh.ext_prev = rest;
+            }
             truck_.ctl = VehicleControls{};
             truck_.ctl.brake = 1;
             for (int k = 0; k < 90; ++k) {
                 truck_.step(STEP, world_);
+                if (k < 45) {  // (held for the first 1.5 s, then let go to rest on its brake)
+                    truck_.p.x = spot_x, truck_.p.z = spot_z, truck_.v.x = truck_.v.z = 0;
+                }
             }
         }
         truck_.v = truck_.w = {0, 0, 0};

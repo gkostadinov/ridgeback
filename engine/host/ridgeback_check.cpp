@@ -5955,7 +5955,10 @@ void set_downs_short_of_passes()
 // A truck saved where it stands on a slope loads as it stood: on a steady 60% grade (31 deg), facing up it and down it,
 // in each region past the first (debug 21, the passes open), and on a 40 deg hillside of the first land where a drive
 // parked one (its spot put in a new game's save), each resumed as the app resumes a save. It was set down level and
-// thrown as it settled: up to 64 deg over on the grades and a metre or more off; on its roof from the hillside.
+// thrown as it settled: up to 64 deg over on the grades and a metre or more off; on its roof from the hillside. Then,
+// the passes open, over a hollow and on the snow region's frozen river: set on the slope at its middle, over the
+// hollow a wheel started in the ground (1.2 m off, on two wheels), and on the river it was set on the bed under the
+// ice (on its roof).
 void parked_on_slopes()
 {
     static uint8_t blob[2048];
@@ -6015,10 +6018,34 @@ void parked_on_slopes()
     const Where spot{-108.15f, 0, 10.0f}, loaded = where(*h);
     hands_off(*h, 3);
     const Where later = where(*h);
+    constexpr float KEPT[2][3] = {{168.008f, 92.836f, -1.2619f}, {0.369f, 1294.9f, 0.2496f}};  // (over a hollow; on the ice)
+    float kept_off[2] = {0, 0}, kept_up[2] = {1, 1};
+    int kept_down[2] = {4, 4};
+    for (int k = 0; k < 2; ++k) {
+        auto o = games::make_ridgeback();
+        o->reset(17, false);
+        welcomed(*o);
+        o->debug(60, 1);  // (the passes open)
+        const int m = o->save(blob, sizeof(blob));
+        poke<float>(blob, AT_SPOT_X, KEPT[k][0]), poke<float>(blob, AT_SPOT_Z, KEPT[k][1]), poke<float>(blob, AT_SPOT_YAW, KEPT[k][2]);
+        auto r = resumed(m);
+        for (int t = 0; t < 2; ++t) {  // (as loaded, then 3 s on)
+            const Where w = where(*r);
+            kept_off[k] = std::max(kept_off[k], off(w, Where{KEPT[k][0], 0, KEPT[k][1]}));
+            kept_up[k] = std::min(kept_up[k], w.up), kept_down[k] = std::min(kept_down[k], 4 - w.off);
+            if (t == 0) {
+                hands_off(*r, 3);
+            }
+        }
+    }
     printf("    %d parks on a 60%% grade: %d loaded as they stood (the most %.1f m off, %.0f deg over); the hillside: up %.2f as loaded, %.2f 3 s on, %.1f m off\n", parks,
            as_stood, double(most_off), double(most_tipped), double(loaded.up), double(later.up), double(off(later, spot)));
+    printf("    over a hollow: %d wheels down, %.2f m off; on the frozen river: %d wheels down, up %.2f, %.2f m off (the worst of as loaded and 3 s on)\n", kept_down[0],
+           double(kept_off[0]), kept_down[1], double(kept_up[1]), double(kept_off[1]));
     check(parks == 6 && as_stood == parks, "a truck saved on a steady 60% grade, facing up it or down it, loads as it stood: as tilted, within 0.5 m");
     check(std::min(loaded.up, later.up) > 0.7f && loaded.up < 0.82f && off(later, spot) < 1, "a truck saved on a 40 deg hillside loads on its wheels, where it stood");
+    check(kept_down[0] == 4 && kept_off[0] < 0.3f, "a truck saved over a hollow loads on its four wheels, where it stood");
+    check(kept_down[1] == 4 && kept_up[1] > 0.95f && kept_off[1] < 0.3f, "a truck saved on a frozen river loads on the ice, on its four wheels, where it stood");
 }
 
 // The help that costs nothing (a broke driver waiting, on the tow card) leaves the truck on its wheels: from five
