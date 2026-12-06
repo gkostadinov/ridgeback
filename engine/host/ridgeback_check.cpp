@@ -1489,9 +1489,10 @@ bool note_fits(const char *s)
 // Every card's words, and the status line, as the app draws them (its font, its card), in eight lands made anew (their
 // places' names on the job board, the logbook, the camp's card), and every place's name on its own card: none cut, at
 // its buffer's end or by the app (no ellipsis, no word split). With them a new driver's first card, the new expedition
-// card's rows waiting for their second tap, the status line at a camp as each way to drive has it, and a driver well
-// known: the job board, the paint shop's pennants, a part handed over for a tow with change, a call on the radio. And
-// every message said meanwhile (a tow on a save's load too), whole on the app's note.
+// card's rows waiting for their second tap, the status line at a camp as each way to drive has it, the trucks card as
+// each truck driven compares the others (and each other's own card), and a driver well known: the job board, the paint
+// shop's pennants, a part handed over for a tow with change, a call on the radio. And every message said meanwhile (a
+// tow on a save's load, a roll's prompt with a jack and with none, too), whole on the app's note.
 void words()
 {
 #ifdef APP_FONT
@@ -1599,6 +1600,53 @@ void words()
         look(*g->menu(), "the new expedition card, a row waiting");
         step(pick);  // (tapped again: it ends this expedition)
     }
+    // the trucks card as each truck driven has it (every other's row: how it compares), and each other truck's own card,
+    // tapped once (what it comes with; what opens it, short of the Marks); then rolled onto its roof away from the camp
+    // (whose jacks would be its own), with a jack left and with none, as each way to drive words the prompt
+    int prompts = 0;
+    for (int rich = 0; rich < 2; ++rich) {
+        auto t = games::make_ridgeback();
+        t->reset(1, false);
+        welcomed(*t);
+        uint32_t tseq = 0;
+        auto tap = [&](int c) {
+            Input in;
+            in.choice = c;
+            t->step(DT, in);
+            t->take_events();
+            heard(*t, &tseq);
+        };
+        for (int v = 0; v < 5; ++v) {
+            t->debug(26, rich ? 40000 : 0);
+            t->debug(20, v);  // (driven: that truck)
+            t->debug(7, 14);
+            look(*t->menu(), "the trucks card");
+            for (int r = 0; r < 5; ++r) {
+                if (r != v) {
+                    tap(v);  // (the one driven: no other's card open)
+                    tap(r);
+                    look(*t->menu(), "a truck's card, tapped once");
+                }
+            }
+        }
+        for (int way = 0; way < 3; ++way) {
+            Input how;
+            how.pad = way == 0, how.absolute = way == 1;
+            t->debug(21, 5);
+            t->step(DT, how);
+            t->debug(25, rich);
+            bool told = false;
+            for (int i = 0; i < 30 * 12 && !told; ++i) {  // (its prompt, behind any message said before it)
+                t->step(DT, how);
+                t->take_events();
+                Hud h;
+                t->hud(&h);
+                told = h.toast_seq != tseq && (!strncmp(h.toast, "Rolled!", 7) || !strncmp(h.toast, "No jack left", 12));
+                heard(*t, &tseq);
+            }
+            prompts += told;
+        }
+    }
     // a driver well known (1,500 reputation), the turbo V6 fitted and no Marks: the job board, the paint shop's pages,
     // the tow card (the engine worth more than the tow), then the first call on the radio, six minutes in
     Scene known;
@@ -1641,9 +1689,10 @@ void words()
     if (called) {
         look(*call, "a call on the radio");
     }
-    printf("    %d places' names, %d cards in 8 lands and a well-known driver's, %d status lines (%d at a camp naming its job board), %d messages: %d cut%s%s\n",
-           names, cards - names, lines, at_camp, said, cut + lines_cut + said_cut, first[0] ? ", the first " : "", first);
-    check(names > 100 && at_camp == 24 && called && said > 20 && cut + lines_cut + said_cut == 0,
+    printf("    %d places' names, %d cards in 8 lands, the trucks' and a well-known driver's, %d status lines (%d at a camp naming its job board), %d messages (%d "
+           "a roll's prompt): %d cut%s%s\n",
+           names, cards - names, lines, at_camp, said, prompts, cut + lines_cut + said_cut, first[0] ? ", the first " : "", first);
+    check(names > 100 && at_camp == 24 && called && said > 20 && prompts == 6 && cut + lines_cut + said_cut == 0,
           "no card's words are cut, nor the status line or a message (as the app draws them)");
 #else
     printf("    (the app's font is not beside the engine: the words not measured)\n");
@@ -2314,8 +2363,11 @@ void driving()
         const int x = i % games::W, y = i / games::W;
         (x >= 8 && x < 56 && y >= 138 && y < 152 ? over : elsewhere) += fa[i] != fb[i];
     }
-    printf("    the speed shown at %.0f km/h: %d pixels changed over the minimap, %d elsewhere\n", double(fabsf(where(*shown).speed) * 3.6f), over, elsewhere);
-    check(!Input{}.show_speed && over > 40 && elsewhere == 0, "the speed, a setting off at first, is drawn over the minimap alone");
+    int bright = 0, dim = 0;  // (the compass's arrow, in the frames that differ nowhere else: drawn, clear of the speed)
+    compass_pixels(*shown, &bright, &dim);
+    printf("    the speed shown at %.0f km/h: %d pixels changed over the minimap, %d elsewhere (the compass's arrow: %d pixels)\n",
+           double(fabsf(where(*shown).speed) * 3.6f), over, elsewhere, bright + dim);
+    check(!Input{}.show_speed && over > 40 && elsewhere == 0 && bright + dim > 40, "the speed, a setting off at first, is drawn over the minimap alone, clear of the compass");
 }
 
 int main()
