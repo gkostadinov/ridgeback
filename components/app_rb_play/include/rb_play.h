@@ -32,6 +32,7 @@ typedef struct {
     uint8_t camera;          // how the camera's view is turned (rb_camera.h: quarter turns | mirrors); 0xFF: as its sensor sits
     uint32_t best;           // the best score kept
     uint8_t level[RB_DRIVERS];  // each driver's level: 0 Easy, 1 Normal, 2 Hard (games::Input::level)
+    char news[RB_DRIVERS][48];  // a line for each driver's title, said once there ("Hawk beat your time on Red Steps"); "": none
 } rb_prefs_t;
 
 // What app_main's flash writes came to (rb_play_written): a save, the trail board, a save set aside, a driver's last

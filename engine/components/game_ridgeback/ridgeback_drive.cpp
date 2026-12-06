@@ -1032,7 +1032,7 @@ void Ridgeback::progress(float dt)
             rattle_t_[k] = 0.3f;
             knock_cargo(0.003f);  // (a load rattled about: a little worse each time)
             if (wh.rock && rattle_tip_ < 3 && rattle_wait_ <= 0 && level_ > 0) {  // (the words only for rock: any jolt thuds; Easy never breaks)
-                toast("Easy: the rocks are rattling the truck. Slower, or it breaks");
+                toast("Gently: the rocks are rattling the truck. Slower, or it breaks");
                 ++rattle_tip_, rattle_wait_ = 60;
             }
         }
@@ -1080,13 +1080,13 @@ void Ridgeback::progress(float dt)
                : off_pedal_t_ > 1.2f || fabsf(truck_.speed()) > 1.5f ? 0.f : std::max(0.f, stuck_t_ - dt * 0.5f);
     if (level_ == 0 && !demo_ && !bot_) {  // Easy: low range goes in by itself when stuck, and out once rolling freely
         if (!low_ && stuck_t_ > 1.2f) {
-            low_ = auto_low_ = true, auto_low_t_ = 0, air_down_ = true;
-            toast("Low range, by itself: slow and strong");
+            toast(air_down_ ? "Low range, by itself: slow and strong" : "Low range and the tyres down, by themselves: slow, strong, gripping");
+            low_ = auto_low_ = true, auto_low_t_ = 0, auto_air_ = auto_air_ || !air_down_, air_down_ = true;
         } else if (low_ && auto_low_) {
             auto_low_t_ = fabsf(truck_.speed()) > 0.85f * truck_.spec.top_speed * truck_.spec.low_speed ? auto_low_t_ + dt : 0.f;
-            if (auto_low_t_ > 3) {
-                low_ = auto_low_ = false, air_down_ = false;
-                toast("High range again");
+            if (auto_low_t_ > 3) {  // (the tyres pumped up only if it let them down: the driver's own are left down)
+                toast(auto_air_ ? "High range again, and pumping the tyres up" : "High range again");
+                low_ = auto_low_ = false, air_down_ = air_down_ && !auto_air_, auto_air_ = false;
             }
         }
     }
@@ -1180,7 +1180,13 @@ void Ridgeback::progress(float dt)
     // (the pedal the player presses: a dead engine never takes it up, so ctl.throttle stays 0)
     const bool again = stage == 3 && fuel_stage_ == 3 && low_fuel_warned_ <= 0 && (fabsf(last_y_) > 0.3f || fabsf(pedal_) > 0.3f);
     if ((stage > fuel_stage_ || again) && vista_cam_ < 0.3f) {
-        toast(stage == 3 ? "Out of fuel: %s for a jerry can or a tow" : stage == 2 ? "Fuel very low: a camp or a jerry can soon" : "Fuel low", act(false));
+        const int base = nearest_base(truck_.p);  // (named: with nothing else to follow, the compass points there)
+        if (stage == 3 || base < 0) {
+            toast(stage == 3 ? "Out of fuel: %s for a jerry can or a tow" : stage == 2 ? "Fuel very low: a camp or a jerry can soon" : "Fuel low", act(false));
+        } else {
+            toast(stage == 2 ? "Fuel very low: %s is %d m away, or a jerry can" : "Fuel low: the nearest fuel is at %s, %d m", site_name(world_.site(base).name),
+                  int(flat_dist(world_.site(base).p, truck_.p)));
+        }
         fuel_stage_ = stage, low_fuel_warned_ = 60;
         events_ |= EV_WARN;
     }
@@ -1692,7 +1698,8 @@ void Ridgeback::challenges(float dt)
         const float d = flat_dist(c.flag[0], truck_.p);
         if (!(ch_found_ >> t & 1) && d < 30) {
             ch_found_ = uint16_t(ch_found_ | 1 << t);
-            toast("Trail found: %s (%s). Stop at its sign to start", trail_name(t), level_name(c.level));
+            toast(t == daily_trail() && daily_done_ != daily_key() ? "Found the trail of the day: %s (%s). Stop at its sign to start"
+                  : "Trail found: %s (%s). Stop at its sign to start", trail_name(t), level_name(c.level));
             events_ |= EV_PICKUP | EV_SAVE;
         }
         if (sign_hint_ == t && d > 15) {

@@ -243,6 +243,7 @@ enum SaveTag : uint8_t {
     TAG_PENNANT = 32,    // the aerial's pennant: pennant_, pennants_ (u8 each)
     // the save itself (40-49)
     // a driver's first steps, the family's lands (50-59)
+    TAG_DAILY = 50,  // the trail of the day told: daily_pick_ (int8), its day (daily_pick_key_, uint32)
     // drawing (60-69)
     // how it looks (70-79)
     // the world's places and weather (80-89)
@@ -279,6 +280,18 @@ public:
         }
         return board_seq_;
     }
+    // The lines for the drivers whose time another just beat, taken (each driver's bit in the result: theirs new).
+    int take_beaten(char lines[][48])
+    {
+        const int m = beaten_mask_;
+        for (int d = 0; d < BOARD_DRIVERS; ++d) {
+            if (m >> d & 1) {
+                memcpy(lines[d], beaten_lines_[d], sizeof(beaten_lines_[d]));
+            }
+        }
+        beaten_mask_ = 0;
+        return m;
+    }
     int get_board(uint8_t *out, int cap, uint32_t *seq) const
     {
         if (board_seq_ == *seq) {
@@ -310,7 +323,8 @@ public:
 
     int progress() const override;
 
-    void board(char out[NOTES][NOTE_LEN]) const;
+    void board(char out[NOTES][NOTE_LEN], char *next = nullptr, int next_cap = 0) const;  // next: the nearest achievement, as goal()
+    void goal(char *out, int cap) const;  // the nearest goal, for the pause card
 
     int save(uint8_t *out, int cap) const override;
     void save_records(Writer &w) const;                       // the save's records (SaveTag), ended by TAG_END
@@ -392,6 +406,34 @@ private:
     int daily_pick_ = -1;                                               // the one told today (held till the day turns)
     uint32_t daily_pick_key_ = 0;
     float daily_wait_ = 8;
+    // a new driver's first steps: the camp's card once, as the run starts, saying where to start (a save gone on with:
+    // none)
+    bool welcome_ = false;
+    // Easy's compass along the trails: the way to what it points at by the trail points (A*, WAY_STEPS points a
+    // frame, afresh every 2.5 s or at once for another target), and the point on it 25 m on that the arrow shows
+    static constexpr int WAY_OPEN = 256, WAY_KEEP = 40, WAY_STEPS = 100;
+    struct WayItem {
+        float f, g;  // (the way so far and on to the target as the crow flies; the way so far)
+        int16_t i;
+    };
+    static bool way_later(const WayItem &a, const WayItem &b)  // (the open points as a heap: the shortest on top)
+    {
+        return a.f > b.f;
+    }
+    float way_g_[MAX_TRAIL];
+    int16_t way_from_[MAX_TRAIL];
+    uint16_t way_seen_[MAX_TRAIL] = {};  // (a point's way_g_ and way_from_ are this search's when it is way_gen_)
+    uint16_t way_gen_ = 0;
+    WayItem way_open_[WAY_OPEN];
+    int way_n_open_ = 0, way_dst_ = -1;  // the search's open points (0: none under way), the point it looks for
+    uint32_t way_land_ = 0;              // the land (seed) and the target the way is for
+    float way_rough_ = -1;
+    V3 way_for_{};
+    int16_t way_[WAY_KEEP];  // the way found, from the truck's end (its first WAY_KEEP points)
+    int way_n_ = 0, way_at_ = 0;
+    bool way_whole_ = false;  // it reaches the target's trail point
+    float way_wait_ = 0;
+    V3 way_aim_{};
     // a call on the radio now and then: another driver stuck near by, a recovery job (paid what a tow would cost them)
     float call_wait_ = 360;
     Job call_;
@@ -404,6 +446,7 @@ private:
     // knocks cost more).
     uint8_t level_ = 1;
     bool auto_low_ = false;  // low range put in by itself (Easy): taken out again by itself
+    bool auto_air_ = false;  // the tyres let down with it (they were up): pumped up with it, unless the driver has touched Air since
     float auto_low_t_ = 0;
     void wear(float d)  // the truck worn by d of its condition, as the level has it
     {
@@ -516,6 +559,8 @@ private:
     uint32_t board_seq_ = 0;  // changed (the app saves it)
     int driver_ = 0;          // the app's driver: whose runs these are
     char driver_names_[BOARD_DRIVERS][12] = {"Fox", "Hawk", "Bear", "Elk"};
+    char beaten_lines_[BOARD_DRIVERS][48] = {};  // a driver's time just beaten by another ("Hawk beat your time on Red Steps"), for their title
+    uint8_t beaten_mask_ = 0;                    // whose lines are new (the app takes them: ridgeback_beaten)
     float ch_time_ = 0, run_sample_t_ = 0;  // this run's clock; to its next sample
     int8_t run_[GHOST_MAX][2] = {}, run_start_[2] = {};
     int run_n_ = 0, run_shift_ = 0;  // (this run's samples: 1 << run_shift_ s apart, doubled as the run fills)
@@ -628,7 +673,16 @@ private:
     // ---- set-up ------------------------------------------------------------------------------------
     void new_expedition(uint32_t land = FIRST_LAND, float rough = 0);
 
-    void new_land();
+    void new_land(bool own = false);
+
+    // The family's lands: the first, then one for each land number (every driver's second land the same land, its
+    // trail board and ghosts shared by them all); never the first again.
+    static uint32_t family_land(int n)
+    {
+        uint32_t h = FIRST_LAND ^ uint32_t(n) * 0x9E3779B9u;
+        h ^= h >> 16, h *= 0x7feb352du, h ^= h >> 15, h *= 0x846ca68bu, h ^= h >> 16;
+        return n <= 0 ? FIRST_LAND : h == FIRST_LAND ? h ^ 1 : h;
+    }
 
     // How rough this land is: the first 0, then rougher by the land crossed to, the fourth on as rough as it gets.
     float land_rough() const
@@ -762,7 +816,7 @@ private:
     {
         return day_in_ ? day_in_ : 0x80000000u | days_;
     }
-    int daily_trail() const;      // today's trail (one found, in a region open), or -1
+    int daily_trail() const;      // today's trail (one in a region open, found or not), or -1
     int daily_pay(int t) const;   // what it pays on top, run today
     void daily_tell(float dt);    // said once a session, a while after setting off
     void radio_call(float dt);    // the next call, when the truck is free to answer it
@@ -1006,6 +1060,13 @@ private:
     void draw_minimap(uint16_t *fb) const;
 
     bool target(V3 *t) const;
+    bool guide(V3 *t) const;  // with no target: what the compass suggests (dimmed)
+    void way_step(float dt);  // Easy's compass along the trails
+    void way_begin(V3 t);
+    void way_push(int i, float g, int from);
+    void way_expand();
+    void way_found();
+    int trail_point_near(V3 p) const;
 
     void draw_tilt(uint16_t *fb) const;
 

@@ -56,6 +56,9 @@ void Ridgeback::start(bool demo, bool keep_land)
 {
     demo_ = demo, over_ = false, events_ = 0;
     refused_ = ended_ = false;  // (a run begun afresh: its saves are its own)
+    reveal_t_ = 0;  // (a part's reveal ends with its run: not on into the title or the next driver's)
+    welcome_ = !demo;
+    way_n_ = way_n_open_ = 0;  // (Easy's way along the trails: the last driver's no more)
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
     days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
@@ -220,6 +223,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
     feats_ = feats, night_m_ = std::max(0.f, night_m), hooks_ = hooks, flips_ = flips, tows_ = tows, feat_wait_ = 3;
     days_ = days, daily_done_ = daily_done, dailies_ = dailies, daily_told_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
+    welcome_ = false;
     if (world_.build(seed, land_rough())) {  // (another land than the one there)
         scenery_.build(world_);
         index_lines();
@@ -357,10 +361,13 @@ int Ridgeback::progress() const
 
 // The title's message board: the achievement nearest to earned, the next truck or pass, where the expedition
 // was left (a line each, empty when there is nothing to say).
-void Ridgeback::board(char out[NOTES][NOTE_LEN]) const
+void Ridgeback::board(char out[NOTES][NOTE_LEN], char *next, int next_cap) const
 {
     for (int i = 0; i < NOTES; ++i) {
         out[i][0] = 0;
+    }
+    if (next && next_cap > 0) {
+        next[0] = 0;
     }
     int explored = 0;
     for (int i = 0; i < EXPLORED_BYTES; ++i) {
@@ -402,6 +409,9 @@ void Ridgeback::board(char out[NOTES][NOTE_LEN]) const
         if (!(feats_ >> c.feat & 1) && k < 1 && k > best) {
             best = k;
             snprintf(out[0], NOTE_LEN, "Next achievement, %s: %s of %s %s", FEATS[c.feat].name, Num(c.have).s, Num(c.need).s, c.what);
+            if (next && next_cap > 0) {
+                snprintf(next, size_t(next_cap), "Next: %s, %s of %s %s", FEATS[c.feat].name, Num(c.have).s, Num(c.need).s, c.what);
+            }
         }
     }
     for (int t = 1; t < NTRUCKS && !out[1][0]; ++t) {  // the next truck, else the next pass
@@ -421,6 +431,17 @@ void Ridgeback::board(char out[NOTES][NOTE_LEN]) const
     }
     if (!out[2][0]) {
         snprintf(out[2], NOTE_LEN, "Left in %s with %s Marks%s", region_name(region_at(truck_.p.z)), Num(marks_).s, job_.kind != J_NONE ? ", a job under way" : "");
+    }
+}
+
+// The nearest goal, for the pause card: the achievement nearest done ("Next: Summiteer, 3 of 5 summits"), else the
+// next truck or pass, as the title's notes have them.
+void Ridgeback::goal(char *out, int cap) const
+{
+    char notes[NOTES][NOTE_LEN];
+    board(notes, out, cap);
+    if (cap > 0 && !out[0]) {
+        snprintf(out, size_t(cap), "%s", notes[1]);
     }
 }
 
@@ -542,6 +563,10 @@ void Ridgeback::save_records(Writer &w) const
     });
     // the save itself
     // a driver's first steps, the family's lands
+    put_record(w, TAG_DAILY, [&](Writer & o) {  // the trail of the day told: the same one till the day turns, off or on
+        o.put(int8_t(daily_pick_));
+        o.put(daily_pick_key_);
+    });
     // drawing
     // how it looks
     // the world's places and weather
@@ -581,6 +606,14 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
     }
     // the save itself
     // a driver's first steps, the family's lands
+    case TAG_DAILY: {
+        const int8_t pick = r.get<int8_t>();
+        const uint32_t key = r.get<uint32_t>();
+        if (r.ok) {
+            daily_pick_ = pick, daily_pick_key_ = key;
+        }
+        break;
+    }
     // drawing
     // how it looks
     // the world's places and weather
@@ -603,6 +636,7 @@ void Ridgeback::reset_records()
     pennant_ = 0, pennants_ = 1;
     // the save itself
     // a driver's first steps, the family's lands
+    daily_pick_ = -1, daily_pick_key_ = 0;
     // drawing
     // how it looks
     // the world's places and weather
@@ -634,6 +668,12 @@ void Ridgeback::step(float dt, const Input &input_in)
     }
     static const Input RESTING{};
     const Input &input = reveal_t_ > 0 || swallow ? RESTING : input_in;
+    if (welcome_ && !demo_ && !bot_ && !menu_.open) {  // a new driver's first steps: the camp's card, and where to start
+        welcome_ = false;
+        open_menu(M_CAMP);
+        snprintf(menu_.body, sizeof(menu_.body), "Start here: take a job. It pays, and the compass leads there.\n%s  ·  %d Marks  ·  Fuel %d of %d L",
+                 region_name(world_.site(camp_).region), marks_, int(fuel_), int(tank()));
+    }
     // the player's buttons and menu, first
     if (!demo_) {
         if (input.choice != -1 && menu_.open) {
@@ -742,6 +782,7 @@ void Ridgeback::step(float dt, const Input &input_in)
     if (!demo_) {
         progress(dt);
     }
+    way_step(dt);
     chase(dt, input);
     winch_aim_wait_ -= dt;
     if (winch_aim_wait_ <= 0) {  // where the winch would go now (shown while slow)
@@ -1076,8 +1117,8 @@ bool Ridgeback::debug(int op, int arg)
         open_menu(MenuKind(arg));
         return true;
     }
-    if (op == 8 && arg >= 0 && arg / 100000 < world_.challenge_count()) {  // a run of trail arg / 100000 just ended, in arg % 100000 tenths (the trail board)
-        ch_ = arg / 100000, ch_time_ = float(arg % 100000) / 10, run_n_ = run_shift_ = 0;
+    if (op == 10 && arg >= 0 && arg % 16 < world_.challenge_count()) {  // a run of trail arg % 16 just ended, in arg / 16 tenths (the trail board)
+        ch_ = arg % 16, ch_time_ = float(arg / 16) / 10, run_n_ = run_shift_ = 0;
         run_end();
         ch_ = -1;
         return true;
@@ -1172,6 +1213,7 @@ void Ridgeback::new_expedition(uint32_t land,  float rough)
     }
     found_ = 0;
     memset(explored_, 0, sizeof(explored_));
+    daily_pick_ = -1, daily_pick_key_ = 0, daily_told_ = 0, daily_wait_ = 8;  // (the trail of the day this land's, told afresh)
     distance_ = 0, tows_ = 0, tow_at_ = 0;
     salvaged_ = 0, tow_ = -1, tow_free_ = false;
     job_ = Job{};
@@ -1188,6 +1230,7 @@ void Ridgeback::new_expedition(uint32_t land,  float rough)
     time_ = 0, tod_ = 0.3f, condition_ = 1;
     low_ = lock_ = aired_ = map_open_ = air_down_ = false;
     tyre_air_ = 0;
+    auto_low_ = auto_air_ = false;
     weather_ = weather_goal_ = Weather{};
     weather_wait_ = 90;
     world_.wet = world_.drift = world_.fresh = 0, ground_told_ = 0;
@@ -1209,18 +1252,23 @@ void Ridgeback::new_expedition(uint32_t land,  float rough)
 }
 
 // A new land with the same garage: the trucks, parts, paint, Marks and slate go along; places, the map,
-// trails, crates, cabins and reputation (so the passes) start over.
-void Ridgeback::new_land()
+// trails, crates, cabins and reputation (so the passes) start over. The family's next by the land's number (the
+// same land as every driver's that far on), or one of the driver's own, from their way so far.
+void Ridgeback::new_land(bool own)
 {
     lands_ = std::min(lands_ + 1, 200);
-    // (the count mixed in too: two new lands in a row with no job or distance between would cancel back to the first)
-    const uint32_t land = world_.seed() ^ (uint32_t(jobs_done_ + 7) * 2654435761u) ^ uint32_t(distance_) ^ (uint32_t(lands_) * 0x9E3779B9u);
+    // (the count mixed in too: two new lands in a row with no job or distance between would cancel back to the first;
+    // past the count's last, each one's own, not that one again)
+    const uint32_t land = own || lands_ >= 200 ? world_.seed() ^ (uint32_t(jobs_done_ + 7) * 2654435761u) ^ uint32_t(distance_) ^ (uint32_t(lands_) * 0x9E3779B9u)
+                          : family_land(lands_);
     if (world_.build(land, land_rough())) {
         scenery_.build(world_);
     }
     index_lines();
     found_ = 0;
     memset(explored_, 0, sizeof(explored_));
+    // (the trail of the day this land's, told afresh: the last land's number names another trail here)
+    daily_pick_ = -1, daily_pick_key_ = 0, daily_told_ = 0, daily_wait_ = 8;
     job_ = Job{};
     pin_on_ = false;
     salvaged_ = 0, tow_ = -1, tow_free_ = false;
@@ -1477,6 +1525,16 @@ uint32_t ridgeback_board_set(Game &g, const uint8_t *board, int len, int driver,
 int ridgeback_board_get(Game &g, uint8_t *out, int cap, uint32_t *seq)
 {
     return static_cast<rb::Ridgeback &>(g).get_board(out, cap, seq);
+}
+
+int ridgeback_beaten(Game &g, char lines[4][48])
+{
+    return static_cast<rb::Ridgeback &>(g).take_beaten(lines);
+}
+
+void ridgeback_goal(Game &g, char *out, int cap)
+{
+    static_cast<const rb::Ridgeback &>(g).goal(out, cap);
 }
 
 int ridgeback_progress(const uint8_t *save, int len)

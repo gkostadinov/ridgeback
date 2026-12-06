@@ -26,6 +26,12 @@ bool ridgeback_ended(Game &g);
 uint32_t ridgeback_board_set(Game &g, const uint8_t *board, int len, int driver, const char *const names[4]);
 // The board when it changed since *seq (its length, *seq brought up to date), else 0. At most RIDGEBACK_BOARD_CAP.
 int ridgeback_board_get(Game &g, uint8_t *out, int cap, uint32_t *seq);
+// The nearest goal of the expedition under way, for the pause card ("Next: Summiteer, 3 of 5 summits"; with all of
+// them earned, the next truck or pass). Up to cap bytes; empty when there is none.
+void ridgeback_goal(Game &g, char *out, int cap);
+// The drivers whose best time on a trail another driver just beat ("Hawk beat your time on Red Steps", each time beaten
+// once): each one's bit in the result, their line in lines[driver]; taken (the next call has only newer ones).
+int ridgeback_beaten(Game &g, char lines[4][48]);
 // (16 ghosts, an entry each: seed, used, trail, leader, ghost_n, 4 times, start: 21 B, and its ghost; then 96 trails'
 // best times, 13 B each, in chunks of 36 shaped as entries)
 constexpr int RIDGEBACK_BOARD_CAP = 4 + 16 * (21 + 2 * 240) + 3 * 21 + 96 * 13;

@@ -60,7 +60,7 @@ constexpr int CARD_X = 18, CARD_Y = 12, CARD_W = 444, CARD_H = 456, HEAD_H = 46,
 constexpr int ROW_X = 36, ROW_W = 408, ROW_Y0 = 124, ROW_H = 50, ROW_GAP = 5;  // (the sixth row ends at 449)
 constexpr int NOTE_Y = 78;             // the status line, and a message in its place (clear of the view's middle)
 // the title: the driver (a tap: the drivers' card), Play, Settings (a tap: the settings' card)
-constexpr int DRV_X = 80, DRV_Y = 200, DRV_W = 320, DRV_H = 54;
+constexpr int DRV_X = 60, DRV_Y = 200, DRV_W = 360, DRV_H = 54;
 constexpr int PLAY_X = 150, PLAY_Y = 274, PLAY_W = 180, PLAY_H = 52;
 constexpr int SET_X = 165, SET_Y = 344, SET_W = 150, SET_H = 42;
 // the title's two cards: the drivers, one a row; the settings, a switch a row and the volume
@@ -117,11 +117,17 @@ uint32_t today()
     const time_t now = time(nullptr);
     return now > 1700000000 ? uint32_t(now / 86400) : 0;
 }
-enum TitleCard { TC_NONE, TC_DRIVERS, TC_SETTINGS, TC_PHOTO };
+enum TitleCard { TC_NONE, TC_DRIVERS, TC_SETTINGS, TC_PHOTO, TC_LEVEL };
 // a driver's level (games::Input::level): its name and its pill's colours on the drivers card
 const char *const LEVEL_NAMES[3] = {"Easy", "Normal", "Hard"};
 constexpr uint32_t LEVEL_FILL[3] = {MOSS, PAPER_D, RUST}, LEVEL_EDGE[3] = {MOSS_D, PAPER_E, RUST_D};
 constexpr int LEVEL_W = 66;
+// a new driver's first Play asks their level: a row each, what it means beside its pill
+constexpr int LV_ROW0 = TC_ROW0 + 42, LV_ROW_H = 82;
+const char *const LEVEL_WHAT[3] = {"No damage, tows at half price; stuck, low range goes in by itself. The compass keeps to the trails.",
+                                   "Knocks need mending; fuel, tows and repairs at their price.",
+                                   "Dearer fuel and repairs, harder knocks, and half the slate."
+                                  };
 enum Busy { BUSY_NONE, BUSY_TITLE, BUSY_PLAY };  // a slow change asked for: the title (its land made), an expedition (made, loaded)
 // The camera's cards (a driver's photo, the paint shop's scan): its view in a disc, the buttons under it, and the scan's
 // colour in a disc of its own (panel pixels).
@@ -196,6 +202,9 @@ struct {
     float bat_c = -100;                     // the battery's own temperature (-100: not known), its charge and current
     int bat_soc = -1, bat_ma = 0;
     char hot_note[96] = "";                 // the board too hot (BAT_ALARM_C): said on the title's ribbon and the pause card
+    char goal[64] = "";                     // the expedition's nearest goal as the game says it, on the pause card
+    int news_for = -1;                      // the driver whose news (S.prefs.news) the title's ribbon says now, since when
+    int64_t news_at = 0;
     uint8_t *board = nullptr;               // the trail board the drivers share (PSRAM), its length, and the game's seq of it
     int board_len = 0;
     uint32_t board_seq = 0;
@@ -850,6 +859,9 @@ const char *unread_line(int d)
 const char *ribbon_line()
 {
     const int d = S.prefs.driver, n = S.notes_n[d];
+    if (S.prefs.news[d][0]) {  // (another driver beat their time: said first, once)
+        return S.prefs.news[d];
+    }
     if (S.hot_note[0] && S.ribbon % 2 == 0) {  // (the board too hot: every other line)
         return S.hot_note;
     }
@@ -898,6 +910,15 @@ void done_words(char *out, int n, int d)
     }
 }
 
+// A level's pill: its name on its colour.
+void level_pill(rb_overlay_t *o, int x, int y, int w, int h, int level)
+{
+    const int lv = std::clamp(level, 0, 2);
+    rb_fill_round(o, x, y + 2, w, h, h / 2, LEVEL_EDGE[lv], 255);
+    rb_fill_round(o, x, y, w, h, h / 2, LEVEL_FILL[lv], 255);
+    rb_text(o, RB_TEXT_13, x, y + (h - rb_text_height(RB_TEXT_13)) / 2, w, RB_ALIGN_CENTER, lv == 1 ? INK : CREAM, 255, 0, 1, LEVEL_NAMES[lv]);
+}
+
 void draw_title(rb_overlay_t *o)
 {
     rb_fill_fade(o, 0, 250, 175, 0);  // shade under the words, as Glimdock's title does
@@ -927,6 +948,7 @@ void draw_title(rb_overlay_t *o)
     badge(o, DRV_X + DRV_H / 2 + 2, DRV_Y + DRV_H / 2, 19, d);
     snprintf(s, sizeof(s), "%s, driving", DRIVER_NAMES[d]);
     rb_text(o, RB_TEXT_16, DRV_X + DRV_H + 12, DRV_Y + 7, DRV_W - DRV_H - 60, RB_ALIGN_LEFT, CREAM, 255, 0, 1, s);
+    level_pill(o, DRV_X + DRV_W - 146, DRV_Y + 8, 62, 20, S.prefs.level[d]);  // (their level, by their name)
     rb_text(o, RB_TEXT_13, DRV_X + DRV_H + 12, DRV_Y + 28, DRV_W - DRV_H - 60, RB_ALIGN_LEFT, CREAM2, 255, 0, 1, how);
     rb_text(o, RB_TEXT_13, DRV_X + DRV_W - 66, DRV_Y + (DRV_H - rb_text_height(RB_TEXT_13)) / 2, 50, RB_ALIGN_RIGHT, BRASS, 255, 0, 1, "Change");
     const int down = S.busy == BUSY_PLAY || S.aside_d == d ? 3 : 0;
@@ -1046,11 +1068,37 @@ void draw_camera_frame(uint16_t *frame)
     }
 }
 
+// A new driver's first Play: their level, a row each with what it means (a tap: that one, and the expedition made).
+void draw_level_card(rb_overlay_t *o)
+{
+    rb_fill_fade(o, 0, PH, 150, 150);
+    card(o, TC_X, TC_Y, TC_W, TC_H, "Pick a level", games::ICON_PEAK, TC_W - 80);
+    rb_text(o, RB_TEXT_16, TC_X + TC_W - 92, TC_Y + 7 + (HEAD_H - rb_text_height(RB_TEXT_16)) / 2, 70, RB_ALIGN_RIGHT, CREAM, 255, 0, 1, "Back");
+    char s[96];
+    snprintf(s, sizeof(s), "How hard should %s's expedition be? The drivers card changes it any time.", DRIVER_NAMES[S.prefs.driver]);
+    rb_text(o, RB_TEXT_13, TC_X + 24, TC_ROW0, TC_W - 48, RB_ALIGN_CENTER, INK2, 255, 1, 2, s);
+    for (int lv = 0; lv < 3; ++lv) {
+        const int y = LV_ROW0 + lv * (LV_ROW_H + 8);
+        if (S.pad_on && lv == S.menu_sel) {  // (a controller's pick: a brass ring round it)
+            rb_fill_round(o, TC_X + 13, y - 3, TC_W - 26, LV_ROW_H + 6, 13, BRASS, 255);
+        }
+        raised(o, TC_X + 16, y, TC_W - 32, LV_ROW_H - 4, 10, PAPER_L, PAPER_E, 255, false);
+        level_pill(o, TC_X + 32, y + (LV_ROW_H - 4 - 24) / 2 - 1, LEVEL_W, 24, lv);
+        const int tx = TC_X + 32 + LEVEL_W + 16, tw = TC_W - 32 - (tx - TC_X) - 8, lh = rb_text_height(RB_TEXT_13);
+        const int lines = std::min(3, (rb_text_width(RB_TEXT_13, LEVEL_WHAT[lv]) + tw - 1) / tw);
+        rb_text(o, RB_TEXT_13, tx, y + (LV_ROW_H - 4 - lines * lh) / 2 - 1, tw, RB_ALIGN_LEFT, INK, 255, 1, 3, LEVEL_WHAT[lv]);
+    }
+}
+
 // Over the title: the drivers, a row each (a tap: that one drives), or the settings (a switch a row, the volume).
 void draw_title_card(rb_overlay_t *o)
 {
     if (S.title_card == TC_PHOTO) {
         draw_photo_card(o);
+        return;
+    }
+    if (S.title_card == TC_LEVEL) {
+        draw_level_card(o);
         return;
     }
     rb_fill_fade(o, 0, PH, 150, 150);
@@ -1146,6 +1194,7 @@ void draw_paused(rb_overlay_t *o)
 {
     rb_fill_fade(o, 0, PH, 150, 150);
     card(o, 40, 108, 400, 342, "Paused", games::ICON_NONE, 380);
+    rb_text(o, RB_TEXT_13, 60, 168, PW - 120, RB_ALIGN_CENTER, INK2, 255, 1, 1, S.goal);  // (what is next: under the band)
     raised(o, 140, 196, 200, 58, 27, RUST, RUST_D, 255, false);
     rb_text(o, RB_TEXT_20, 140, 196 + (54 - rb_text_height(RB_TEXT_20)) / 2, 200, RB_ALIGN_CENTER, CREAM, 255, 0, 1, "Resume");
     const bool leaving = S.busy == BUSY_TITLE;  // (tapped: pressed in while the title's land is made)
@@ -1202,6 +1251,19 @@ bool update_hud(int64_t now)
     const games::Hud &h = S.hud;
     const games::Menu &m = S.menu;
     S.ribbon = S.mode == Mode::Title && !S.asleep ? int(now / NOTE_US) : S.ribbon;  // (the title's ribbon: its next line in turn)
+    {
+        // the driver's news on the ribbon (another beat their time): a line's time in sight (no card over it), then gone
+        const int d = S.prefs.driver;
+        const bool saying = S.mode == Mode::Title && !S.asleep && S.title_card == TC_NONE && !S.busy && S.prefs.news[d][0];
+        if (!saying || S.news_for != d) {
+            S.news_for = saying ? d : -1, S.news_at = now;
+        } else if (now - S.news_at > NOTE_US) {
+            S.prefs.news[d][0] = 0, S.news_for = -1;
+            if (S.cfg.want_prefs) {
+                S.cfg.want_prefs(&S.prefs);
+            }
+        }
+    }
     if (h.toast_seq != S.toast_seq) {
         S.toast_seq = h.toast_seq;
         S.toast_until = now + 2000000 + 35000 * int64_t(strlen(h.toast));  // (as long as it takes to read, as the game times it)
@@ -1239,7 +1301,8 @@ bool update_hud(int64_t now)
              unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000,
              int(h.cinematic * 10) + int(h.cargo * 50) * 10000000 + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000 + int(h.night * 4) * 100000 +
              int(h.quiet) * 1000000, h.title,
-             h.subtitle, S.ribbon, cam, S.heat + (S.hot_note[0] ? 10 : 0) + 100 * (S.prefs.level[0] + 3 * S.prefs.level[1] + 9 * S.prefs.level[2] + 27 * S.prefs.level[3]));  // (a bare view: its fade in steps, its words; what is pressed in)
+             h.subtitle, S.ribbon, cam, S.heat + (S.hot_note[0] ? 10 : 0) + 100 * (S.prefs.level[0] + 3 * S.prefs.level[1] + 9 * S.prefs.level[2] + 27 * S.prefs.level[3]) +
+             100000 * (S.prefs.news[S.prefs.driver][0] != 0));  // (a bare view: its fade in steps, its words; what is pressed in)
     {
         // (the saves, as one number: what each is to this build and one not kept aside, the writes that didn't go
         // through, whose is being kept aside, Bring back)
@@ -1592,17 +1655,35 @@ void photo_tap(int tx, int ty)
     }
 }
 
-// Play (the title's button, a controller's Start): the driver's expedition goes on, or a new one begins. A save this
-// build can't read (Start a new one) is first copied aside by app_main; the new one begins once it is.
+// Play (the title's button, a controller's Start): the driver's expedition goes on; a new driver is asked their level
+// first (the level card, theirs picked out). A save this build can't read (Start a new one) is first copied aside by
+// app_main; the new one begins once it is.
 void play_pressed()
 {
     const int d = S.prefs.driver;
-    if (S.state[d] < RB_SAVE_NEWER) {
+    if (S.state[d] >= RB_SAVE_NEWER) {
+        if (S.aside_d < 0 && S.cfg.want_aside) {
+            S.aside_d = d, S.aside_at = esp_timer_get_time(), S.aside_fail[d] = false;
+            S.cfg.want_aside(d);
+        }
+    } else if (S.store_len[d] > 0) {
         S.busy = BUSY_PLAY;  // (seconds of loading: the button shows it pressed first)
-    } else if (S.aside_d < 0 && S.cfg.want_aside) {
-        S.aside_d = d, S.aside_at = esp_timer_get_time(), S.aside_fail[d] = false;
-        S.cfg.want_aside(d);
+    } else {
+        S.title_card = TC_LEVEL, S.menu_sel = std::min<int>(S.prefs.level[d], 2);
+        S.card_at = esp_timer_get_time();  // (its taps count from now: Normal's row lies under Play)
     }
+}
+
+// A level picked on the level card: the driver's from now on, and their expedition made.
+void pick_level(int lv)
+{
+    S.prefs.level[S.prefs.driver] = uint8_t(std::clamp(lv, 0, 2));
+    if (S.cfg.want_prefs) {
+        S.cfg.want_prefs(&S.prefs);
+    }
+    S.title_card = TC_NONE, S.busy = BUSY_PLAY;
+    S.menu_sel = 0;  // (the camp's card that comes up: a controller's pick on its first row, the job board)
+    rb_input_haptic_play(RB_HAPTIC_TAP);
 }
 
 // What app_main's writes came to (rb_play_written): one that didn't go through is said on the pause card; a save kept
@@ -1637,12 +1718,23 @@ void take_writes(int64_t now)
 void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
 {
     if (S.title_card != TC_NONE) {
+        if (S.title_card == TC_LEVEL && !card_tap_counts(S.tap_t0, tx, ty)) {
+            return;  // (Play tapped twice, or a finger's bounce: not a level picked)
+        }
         if (!in_box(tx, ty, TC_X, TC_Y, TC_W, TC_H) || ty < TC_Y + 7 + HEAD_H) {  // (off the card, or its band: Done)
             S.title_card = S.title_card == TC_PHOTO ? TC_DRIVERS : TC_NONE;
             return;
         }
         if (S.title_card == TC_PHOTO) {
             photo_tap(tx, ty);
+            return;
+        }
+        if (S.title_card == TC_LEVEL) {
+            for (int lv = 0; lv < 3; ++lv) {
+                if (in_box(tx, ty, TC_X + 10, LV_ROW0 + lv * (LV_ROW_H + 8) - 3, TC_W - 20, LV_ROW_H + 6)) {
+                    pick_level(lv);
+                }
+            }
             return;
         }
         if (S.title_card == TC_DRIVERS) {
@@ -1991,6 +2083,12 @@ void game_task(void *)
                 }
             } else if ((S.mode == Mode::Title || S.mode == Mode::Paused) && (pressed & (RB_PAD_LEFT | RB_PAD_RIGHT))) {
                 set_volume(std::clamp(S.prefs.volume + ((pressed & RB_PAD_RIGHT) ? 10 : -10), 0, 100));  // the d-pad: the volume
+            } else if (S.mode == Mode::Title && S.title_card == TC_LEVEL && (pressed & (RB_PAD_UP | RB_PAD_DOWN | RB_PAD_B1 | RB_PAD_START))) {
+                if (pressed & (RB_PAD_B1 | RB_PAD_START)) {
+                    pick_level(S.menu_sel);
+                } else {
+                    S.menu_sel = std::clamp(S.menu_sel + ((pressed & RB_PAD_DOWN) ? 1 : -1), 0, 2);
+                }
             } else if (S.mode == Mode::Title && S.title_card != TC_NONE && (pressed & (RB_PAD_B2 | RB_PAD_START | RB_PAD_B1))) {
                 S.title_card = TC_NONE;  // (a card over the title: closed)
             } else if (S.mode == Mode::Title && (pressed & RB_PAD_SELECT)) {
@@ -2047,6 +2145,7 @@ void game_task(void *)
             if (pause_tap && !S.menu.open) {
                 S.mode = Mode::Paused;
                 keep_save();
+                games::ridgeback_goal(*S.game, S.goal, sizeof(S.goal));
                 break;
             }
             if (S.scanning) {  // the scan's card takes the taps (and a controller's B1, B2): the colour, or put away
@@ -2228,6 +2327,17 @@ void game_task(void *)
                 if (S.cfg.want_prefs) {
                     S.cfg.want_prefs(&S.prefs);
                 }
+            }
+            char beaten[RB_DRIVERS][48];  // (another driver's time beaten on this run: a line for their title)
+            const int whose = games::ridgeback_beaten(*S.game, beaten);
+            for (int k = 0; k < RB_DRIVERS; ++k) {
+                if (whose >> k & 1) {
+                    memcpy(S.prefs.news[k], beaten[k], sizeof(S.prefs.news[k]));
+                    S.prefs.news[k][sizeof(S.prefs.news[k]) - 1] = 0;
+                }
+            }
+            if (whose && S.cfg.want_prefs) {
+                S.cfg.want_prefs(&S.prefs);
             }
         }
         const bool drew = update_hud(now);

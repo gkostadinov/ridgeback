@@ -155,7 +155,7 @@ void Ridgeback::button(int b)
         }
         break;
     case 2:
-        air_down_ = !air_down_;
+        air_down_ = !air_down_, auto_air_ = false;  // (the driver's own: low range going out by itself leaves them be)
         toast(air_down_ ? "Letting the tyres down: grip on mud, sand and snow" : "Pumping the tyres up (the compressor takes a while)");
         break;
     case 3:
@@ -928,9 +928,11 @@ void Ridgeback::open_menu(MenuKind k)
         snprintf(menu_.body, sizeof(menu_.body), "A new land to cross: new places, trails, crates and cabins, the passes closed again.");
         menu_.title_icon = ICON_FLAG;
         row(0, true, "", "A new land, same trucks");
-        deco(0, ICON_PEAK, "Rougher: more mud, rock and ravines");
+        deco(0, ICON_PEAK, "Rougher; the family's next, their times shared");
         row(1, true, "", "Start over from scratch");
         deco(1, ICON_CLOSE, "The trucks and Marks go too");
+        row(2, true, "", "A land of your own");
+        deco(2, ICON_PIN, "Same trucks, rougher; no one else drives it");
         snprintf(menu_.close, sizeof(menu_.close), "Not now");  // (short: the band's button holds ~10 letters)
         break;
     default:
@@ -1215,9 +1217,9 @@ void Ridgeback::choose(int c)
             return;
         }
         confirm_menu_ = -1;
-        if (c == 0) {
+        if (c == 0 || c == 2) {  // (the family's next land; a land of your own)
             ended_ = true;
-            new_land();
+            new_land(c == 2);
         } else if (c == 1) {
             ended_ = true;
             new_expedition(FIRST_LAND ^ (uint32_t(jobs_done_ + 1) * 2654435761u) ^ uint32_t(lifetime_));
@@ -1489,6 +1491,22 @@ void Ridgeback::refresh_hud_line()
             snprintf(line_, sizeof(line_), "%s to %s · %d m", job_.kind == J_DELIVER ? "Deliver" : "Scout", site_name(to.name), d);
         }
         return;
+    }
+    {
+        // idle at a camp with nothing in hand: its job board (as action() has it: a trail's sign nearer starts the trail;
+        // worded short as the menu's below, so the longest camp names fit)
+        const int b = nearest_base(truck_.p);
+        const float bd = b >= 0 ? flat_dist(world_.site(b).p, truck_.p) : 1e9f;
+        bool sign = false;
+        for (int t = 0; t < world_.challenge_count() && !sign; ++t) {
+            const float sd = flat_dist(world_.challenge(t).flag[0], truck_.p);
+            sign = world_.challenge(t).region < world_.open_regions && sd < 8 && sd < bd;
+        }
+        if (bd < 18 && fabsf(truck_.speed()) < 3 && !sign && !demo_) {
+            snprintf(line_, sizeof(line_), "%s · %s", site_name(world_.site(b).name),
+                     pad_ ? "R1 for the job board" : tilt_ ? "tap for the job board" : "tap up top: job board");
+            return;
+        }
     }
     int m = GROUND;
     bool water = false;

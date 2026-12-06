@@ -36,6 +36,7 @@ static const char *TAG = "ridgeback";
 #define CAMERA_KEY "rb_cam"
 #define LEVELS_KEY "rb_levels"  // (each driver's level: a byte each)
 #define BOARD_KEY "rb_board"    // (the trail board the drivers share)
+#define NEWS_KEY "rb_news"      // (a line for each driver's title: another beat their time)
 static const char *const PHOTO_KEYS[RB_DRIVERS] = {"rb_photo1", "rb_photo2", "rb_photo3", "rb_photo4"};
 static const char *const SAVE_KEYS[RB_DRIVERS] = {"save9", "rb_save2", "rb_save3", "rb_save4"};
 // (each driver's last expedition, kept as they end it for a new one; and a save this build couldn't read, copied
@@ -113,6 +114,14 @@ static void load_saved(rb_prefs_t *prefs)
     }
     if (nvs_get_u32(h, BEST_KEY, &best) == ESP_OK) {
         prefs->best = best;
+    }
+    char news[RB_DRIVERS][48];
+    size_t news_len = sizeof(news);
+    if (nvs_get_blob(h, NEWS_KEY, news, &news_len) == ESP_OK && news_len == sizeof(news)) {
+        for (int d = 0; d < RB_DRIVERS; ++d) {
+            news[d][sizeof(news[d]) - 1] = 0;
+        }
+        memcpy(prefs->news, news, sizeof(news));
     }
     for (int d = 0; d < RB_DRIVERS; ++d) {
         // (its size first: one too long to read here is a later build's, never taken for none and written over)
@@ -326,6 +335,7 @@ static void write_prefs(void)
         nvs_set_u8(h, DRIVER_KEY, p.driver);
         nvs_set_u32(h, BEST_KEY, p.best);
         nvs_set_blob(h, LEVELS_KEY, p.level, sizeof(p.level));
+        nvs_set_blob(h, NEWS_KEY, p.news, sizeof(p.news));
         nvs_commit(h);
         nvs_close(h);
     }
