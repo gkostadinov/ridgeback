@@ -865,7 +865,9 @@ void Ridgeback::passer_by(const TowQuote &q)
     if (!near) {
         rep_ = std::max(0, rep_ - SEARCH_REP);
     }
-    truck_.place({at.x, world_.ground(at.x, at.z) + 1.2f, at.z}, atan2f(way.x, way.z));
+    // (set down on the nearest spot by it where it stands, as at a flag: dropped level on the trail itself, on a steep
+    // stretch of a climb it was thrown over or slid away)
+    set_down_near(at, atan2f(way.x, way.z), 16, false);
     truck_.winch_on = false;
     for (VehicleWheel &w : truck_.wheel) {
         w.sink = 0;

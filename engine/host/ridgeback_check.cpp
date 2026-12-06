@@ -6021,6 +6021,38 @@ void parked_on_slopes()
     check(std::min(loaded.up, later.up) > 0.7f && loaded.up < 0.82f && off(later, spot) < 1, "a truck saved on a 40 deg hillside loads on its wheels, where it stood");
 }
 
+// The help that costs nothing (a broke driver waiting, on the tow card) leaves the truck on its wheels: from five
+// spots of the first land near steep stretches of trail, where it was set down level and thrown, on its roof from one
+// or another of them; now on the nearest spot by the trail where it stands, as at a flag.
+void passer_by_on_wheels()
+{
+    constexpr int AT_SPOT_X = 522, AT_SPOT_Z = 526, AT_SPOT_YAW = 530;  // (SAVE_VERSION 15's)
+    constexpr float SPOTS[5][2] = {{-240, 40}, {40, 320}, {-140, 320}, {320, 340}, {-380, 340}};
+    int helped = 0, stood = 0;
+    float least = 1, most = 0;
+    for (const auto &xz : SPOTS) {
+        Scene s;
+        poke<float>(s.blob, AT_SPOT_X, xz[0]), poke<float>(s.blob, AT_SPOT_Z, xz[1]), poke<float>(s.blob, AT_SPOT_YAW, 0);
+        poke<int32_t>(s.blob, AT_MARKS, 0);
+        s.load();
+        s.g->debug(7, 17);  // the tow card (M_TOW)
+        Input wait;
+        wait.choice = 3;
+        s.step(wait);
+        helped += strstr(s.hud().toast, " comes by ") != nullptr;
+        const Where at = where(*s.g);
+        for (int i = 0; i < 90; ++i) {
+            s.step();
+        }
+        const Where later = where(*s.g);
+        const float on = sqrtf((later.x - at.x) * (later.x - at.x) + (later.z - at.z) * (later.z - at.z));
+        stood += std::min(at.up, later.up) > 0.7071f && on < 1;
+        least = std::min(least, later.up), most = std::max(most, on);
+    }
+    printf("    helped from %d spots: %d on its wheels and still 3 s on (the least up %.2f, the most %.1f m on)\n", helped, stood, double(least), double(most));
+    check(helped == 5 && stood == 5, "a passer-by's help leaves the truck on its wheels, where it is set down");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -6121,6 +6153,7 @@ int main()
     trail_ends_past_passes();
     set_downs_short_of_passes();
     parked_on_slopes();
+    passer_by_on_wheels();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
