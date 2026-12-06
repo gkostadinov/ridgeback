@@ -259,14 +259,26 @@ void Ridgeback::draw_minimap(uint16_t *fb) const
             px(fb, int(ox), int(oz) + e, c);
         }
     }
-    // grip: a dot a wheel, green holding, amber near the limit, red slipping (in the air: grey)
+    // grip: a dot a wheel on a dark tab, said by its shape and its blink as well as its colour: filled holding (green),
+    // hollow near the limit (amber), blinking slipping (red), a speck in the air (grey)
+    constexpr int GX = CX + R + 6, GY = CY - R + 4;
+    for (int y = GY - 1; y < GY + 13; ++y) {
+        for (int x = GX - 1; x < GX + 11; ++x) {
+            tint_px(fb, x, y, rgb(8, 10, 14), 26);
+        }
+    }
+    const bool blink = fmodf(time_, 0.4f) < 0.25f;  // (as the tilt gauge's red)
     for (int k = 0; k < 4; ++k) {
         const VehicleWheel &w = truck_.wheel[k];
-        const uint16_t c = !w.contact ? rgb(90, 90, 90) : w.slip < 0.75f ? rgb(90, 210, 90) : w.slip < 1.f ? rgb(240, 190, 60) : rgb(240, 70, 50);
-        const int gx = CX + R + 6 + (k & 1) * 6, gy = CY - R + 4 + (k >> 1) * 8;
+        const int how = !w.contact ? 0 : w.slip < 0.75f ? 1 : w.slip < 1.f ? 2 : 3;
+        const uint16_t c = how == 0 ? rgb(90, 90, 90) : how == 1 ? rgb(90, 210, 90) : how == 2 ? rgb(240, 190, 60) : rgb(240, 70, 50);
+        const int gx = GX + (k & 1) * 6, gy = GY + (k >> 1) * 8;
         for (int e = 0; e < 4; ++e) {
             for (int q = 0; q < 4; ++q) {
-                px(fb, gx + e, gy + q, c);
+                const bool rim = e == 0 || e == 3 || q == 0 || q == 3;
+                if (how == 1 || (how == 2 && rim) || (how == 3 && blink) || (how == 0 && !rim)) {
+                    px(fb, gx + e, gy + q, c);
+                }
             }
         }
     }

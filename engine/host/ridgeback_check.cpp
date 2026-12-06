@@ -3411,6 +3411,49 @@ void counted_one()
     check(offers, "the logbook's last row says what the new expedition card offers");
 }
 
+// The grip dots say how each wheel holds by their shape as well as their colour (red, amber and green alone left some
+// drivers guessing): standing at the camp all four filled; dropped from 8 m, in the air, each a speck. (Hollow near the
+// limit and blinking when slipping: the probe's.)
+void grip_dots()
+{
+    using games::rb::MINI_CX, games::rb::MINI_CY, games::rb::MINI_R;
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    for (int i = 0; i < 60; ++i) {
+        g->step(DT, {});
+        g->take_events();
+    }
+    static uint16_t fb[games::W * games::H];
+    auto lit = [&](int k, bool middle) {  // (wheel k's dot: its pixels lit, or those of its middle four)
+        const int gx = MINI_CX + MINI_R + 6 + (k & 1) * 6, gy = MINI_CY - MINI_R + 4 + (k >> 1) * 8;
+        int n = 0;
+        for (int q = middle; q < 4 - middle; ++q) {
+            for (int e = middle; e < 4 - middle; ++e) {
+                const uint16_t c = fb[(gy + q) * games::W + gx + e];
+                n += ((c >> 11) << 3) + (((c >> 5) & 63) << 2) + ((c & 31) << 3) > 200;
+            }
+        }
+        return n;
+    };
+    g->render(fb);
+    int filled = 0, specks = 0;
+    for (int k = 0; k < 4; ++k) {
+        filled += lit(k, false) == 16;
+    }
+    g->debug(94, 80);
+    for (int i = 0; i < 9; ++i) {
+        g->step(DT, {});
+        g->take_events();
+    }
+    g->render(fb);
+    for (int k = 0; k < 4; ++k) {
+        specks += lit(k, false) == 4 && lit(k, true) == 4;
+    }
+    printf("    standing: %d of 4 dots filled; in the air: %d of 4 a speck\n", filled, specks);
+    check(filled == 4 && specks == 4, "the grip dots say it by their shape: filled holding, a speck in the air");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3472,6 +3515,7 @@ int main()
     damaged_numbers();
     tow_parts_said();
     counted_one();
+    grip_dots();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
