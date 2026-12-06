@@ -537,6 +537,7 @@ struct TruckLook {
     float cut_y = -1e9f;  // wading (or sunk in snow): the surface's height, world
     bool cut_snow = false;
     float wear = 0;  // the knocks it has taken (1 - its condition): dents from 0.25, a cracked lamp from 0.5, the bumper hanging from 0.7
+    uint32_t pennant = 0xFF6A2B;  // the aerial's little flag
 };
 
 class TruckModel {

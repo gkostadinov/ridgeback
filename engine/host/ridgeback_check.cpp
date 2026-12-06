@@ -6,6 +6,7 @@
 // and the title keeps the land. 30 steps a second with fixed seeds; exits non-zero when a check fails.
 //   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <chrono>
@@ -222,6 +223,393 @@ void records()
     check(loaded && na == n && nb == n && !memcmp(plain, skipped, size_t(n)), "a save's records: one from a later build is skipped, the rest kept");
 }
 
+// ---- jobs, tows and rewards: a save's fields where SAVE_VERSION 15 put them (they stay put), changed to set a scene
+
+constexpr int AT_MARKS = 12, AT_REP = 20, AT_TIERS = 24, AT_FOUND = 38, AT_DISTANCE = 472, AT_JOBS = 476, AT_OPENED = 515, AT_OWED = 517;
+constexpr int AT_CH_FOUND = 505, AT_JACKS = 590, AT_ROLLED = 591, AT_FEATS = 677, AT_TOWS = 689, AT_RECORDS = 721;  // (the records: after the fields)
+constexpr int AT_CH_DONE = 507, F_CLEAN = 7, F_SELF = 18, TAG_SINCE_TOW = 30, TAG_TRAIL_PAY = 31, TAG_PENNANT = 32;  // (the game's Feats and SaveTags)
+constexpr int M_PAINT3 = 20;  // (the game's MenuKind: the paint shop's last page)
+
+template <class T>
+void poke(uint8_t *b, int at, T v)
+{
+    memcpy(b + at, &v, sizeof(T));
+}
+template <class T>
+T peek(const uint8_t *b, int at)
+{
+    T v;
+    memcpy(&v, b + at, sizeof(T));
+    return v;
+}
+
+// Where a record's bytes start in a save (-1: none of that tag), and the save without it (as a build before it wrote it).
+int record_at(const uint8_t *b, int n, int tag)
+{
+    for (int at = AT_RECORDS; at + 3 <= n && b[at] != 0; at += 3 + peek<uint16_t>(b, at + 1)) {
+        if (b[at] == tag) {
+            return at + 3;
+        }
+    }
+    return -1;
+}
+int strip_record(uint8_t *b, int n, int tag)
+{
+    const int at = record_at(b, n, tag);
+    if (at < 0) {
+        return n;
+    }
+    const int len = 3 + peek<uint16_t>(b, at - 2);
+    memmove(b + at - 3, b + at - 3 + len, size_t(n - (at - 3 + len)));
+    return n - len;
+}
+
+// A run at the first camp, its save (to change), and a game that loads it (afresh: what the load said is the message).
+struct Scene {
+    uint8_t blob[2048];
+    int n = 0;
+    std::unique_ptr<games::Game> g;
+    Scene()
+    {
+        auto a = games::make_ridgeback();
+        a->reset(1, false);
+        for (int i = 0; i < 30; ++i) {
+            a->step(DT, {});
+            a->take_events();
+        }
+        n = a->save(blob, sizeof(blob));
+    }
+    bool load()
+    {
+        g = games::make_ridgeback();
+        g->reset(2, false);
+        return g->load(blob, n);
+    }
+    void step(Input in = {})
+    {
+        g->step(DT, in);
+        g->take_events();
+    }
+    Hud hud() const
+    {
+        Hud h;
+        g->hud(&h);
+        return h;
+    }
+    int save(uint8_t *out)
+    {
+        return g->save(out, 2048);
+    }
+};
+
+// A storm's bonus is pay like any other: half of it goes to the slate while there is one.
+void storm_pay()
+{
+    Scene s;
+    poke<int32_t>(s.blob, AT_OWED, 400);
+    s.load();
+    s.g->set_bot(true);   // (driven on the trails through it)
+    s.g->debug(5, 12);  // a storm now, four minutes long
+    static uint8_t was[2048], now[2048];
+    struct Paid {
+        int marks, slate;
+    } paid[64] = {};  // (each step's pay: Marks and the slate paid off; its message may wait behind others)
+    int n_paid = 0, pay = 0, slate = -1;
+    uint32_t seq = 0;
+    s.save(was);
+    for (int i = 0; i < 30 * 300 && !pay; ++i) {
+        s.step();
+        s.save(now);
+        const int marks = peek<int32_t>(now, AT_MARKS) - peek<int32_t>(was, AT_MARKS), off = peek<int32_t>(was, AT_OWED) - peek<int32_t>(now, AT_OWED);
+        if (marks + off > 0) {
+            paid[n_paid++ % 64] = {marks, off};
+        }
+        memcpy(was, now, sizeof(was));
+        const Hud h = s.hud();
+        if (h.toast_seq != seq) {
+            seq = h.toast_seq;
+            const char *at = strstr(h.toast, "Weathered");
+            pay = at && strstr(at, ": +") ? atoi(strstr(at, ": +") + 3) : 0;
+        }
+    }
+    for (int k = 0; k < std::min(n_paid, 64) && pay > 0; ++k) {
+        slate = paid[k].marks + paid[k].slate == pay ? paid[k].slate : slate;
+    }
+    printf("    weathered the storm: +%d Marks, %d of them to the slate\n", pay, slate);
+    check(pay > 0 && slate == pay / 2, "a storm's bonus pays the slate first, as other pay does");
+}
+
+// Late in an expedition (every place found, every pass open) every slot on a camp's job board offers work (a quarter
+// said "No work here": a place to scout, with none left to find).
+void job_slots()
+{
+    Scene s;
+    poke<uint64_t>(s.blob, AT_FOUND, ~uint64_t(0));
+    poke<int32_t>(s.blob, AT_REP, 2000);
+    s.blob[AT_OPENED] = 4;
+    int slots = 0, work = 0;
+    for (uint32_t jobs = 0; jobs < 12; ++jobs) {  // (the boards change with the jobs done)
+        poke<uint32_t>(s.blob, AT_JOBS, jobs);
+        s.load();
+        Input tap, pick;
+        tap.action = true, pick.choice = 0;
+        s.step(tap);   // the camp
+        s.step(pick);  // its job board
+        const games::Menu *m = s.g->menu();
+        for (int r = 0; r < 3 && m && m->open; ++r) {
+            ++slots;
+            work += m->enabled[r] && strcmp(m->row[r], "No work here") != 0;
+        }
+    }
+    printf("    %d of %d slots offer work\n", work, slots);
+    check(slots == 36 && work == slots, "late in an expedition, every job slot offers work");
+}
+
+// A tow made as a save is loaded (left on its roof, no jack): it says what it took as a tow in play does (here the
+// slate: no Marks), and counts as a tow: one more, and Self-reliant counts from it.
+void tow_on_load()
+{
+    Scene s;
+    s.blob[AT_ROLLED] = 1, s.blob[AT_JACKS] = 0;
+    poke<int32_t>(s.blob, AT_MARKS, 0);
+    poke<float>(s.blob, AT_DISTANCE, 5000);
+    const bool loaded = s.load();
+    const Hud h = s.hud();
+    static uint8_t b[2048];
+    const int n = s.save(b), since = record_at(b, n, TAG_SINCE_TOW);
+    printf("    \"%s\"\n", h.toast);
+    check(loaded && strstr(h.toast, "Left on its roof. Towed to") && strstr(h.toast, "on your slate") && !strstr(h.toast, "Marks") &&
+          peek<uint16_t>(b, AT_TOWS) == 1 && since > 0 && peek<float>(b, since) < 1,
+          "a tow as a save loads: said as it went (the slate), and counted as a tow");
+}
+
+// A part handed over for a tow, worth more than the tow: the difference back, off the slate first, the rest in Marks.
+void tow_change()
+{
+    Scene s;
+    static const uint8_t TIERS[10] = {3};  // (the turbo V6, worth 1300 handed over; nothing else above stock)
+    memcpy(s.blob + AT_TIERS, TIERS, sizeof(TIERS));
+    poke<int32_t>(s.blob, AT_MARKS, 0);
+    poke<int32_t>(s.blob, AT_OWED, 100);
+    s.load();
+    s.g->debug(7, 17);  // the tow card (M_TOW)
+    const games::Menu *m = s.g->menu();
+    const int cost = atoi(m->note[0]);
+    const bool offered = !strcmp(m->row[2], "Hand over the 4.0 V6 turbo") && strstr(m->sub[2], "change");
+    Input pick;
+    pick.choice = 2;
+    s.step(pick);
+    const Hud h = s.hud();
+    static uint8_t b[2048];
+    s.save(b);
+    printf("    a %d-Mark tow for the 1300 turbo, 100 owed: \"%s\"\n", cost, h.toast);
+    check(offered && cost > 0 && h.score == 1300 - cost - 100 && peek<int32_t>(b, AT_OWED) == 0 && b[AT_TIERS] == 2 && strstr(h.toast, "100 off your slate"),
+          "a part worth more than its tow: the difference back, off the slate first");
+}
+
+// Self-reliant: 30 km since the last tow. A save from before the count: never towed, all its distance counts; towed,
+// from then on. With the count, the title says how far, and the last few metres earn it.
+void self_reliant()
+{
+    static uint8_t b[2048];
+    auto earned = [&](Scene & s) {
+        for (int i = 0; i < 30 * 4; ++i) {  // (achievements are looked at once a second)
+            s.step();
+        }
+        s.save(b);
+        return (peek<uint32_t>(b, AT_FEATS) >> F_SELF & 1) != 0;
+    };
+    Scene never, towed, near;
+    never.n = strip_record(never.blob, never.n, TAG_SINCE_TOW);
+    poke<float>(never.blob, AT_DISTANCE, 31000);
+    never.load();
+    const bool never_earns = earned(never);
+    towed.n = strip_record(towed.blob, towed.n, TAG_SINCE_TOW);
+    poke<float>(towed.blob, AT_DISTANCE, 31000);
+    poke<uint16_t>(towed.blob, AT_TOWS, 1);
+    towed.load();
+    const bool towed_earns = earned(towed);
+    const int since = record_at(b, towed.save(b), TAG_SINCE_TOW);
+    const float from = since > 0 ? peek<float>(b, since) : -1;
+    const int at = record_at(near.blob, near.n, TAG_SINCE_TOW);
+    poke<float>(near.blob, AT_DISTANCE, 40000);
+    poke<uint16_t>(near.blob, AT_TOWS, 2);
+    if (at > 0) {
+        poke<float>(near.blob, at, 29995);  // (5 m to go)
+    }
+    near.load();
+    char notes[3][64] = {};
+    games::ridgeback_notes(b, near.save(b), notes, 3);
+    Input go;
+    go.y = 1;
+    for (int i = 0; i < 30 * 5; ++i) {
+        near.step(go);
+    }
+    const bool near_earns = earned(near);
+    printf("    \"%s\"\n", notes[0]);
+    check(never_earns && !towed_earns && from >= 0 && from < 50, "a save from before the count: never towed, all of it counts; towed, from then");
+    check(at > 0 && strstr(notes[0], "Self-reliant: 29 of 30 km since the last tow") && near_earns, "Self-reliant: 30 km since the last tow");
+}
+
+// Standing (reputation past 750, all of it at 1,500): the job board offers more fragile loads, each paying more, and
+// says so; the trail of the day pays half as much again; a radio call asks for you by name and pays more.
+void standing()
+{
+    struct Board {
+        int fragile = 0, pay[20][3] = {};
+        bool frag[20][3] = {}, says = false;
+    };
+    auto boards = [](int rep) {
+        Board b;
+        Scene s;
+        poke<uint64_t>(s.blob, AT_FOUND, ~uint64_t(0));
+        poke<int32_t>(s.blob, AT_REP, rep);
+        s.blob[AT_OPENED] = 4;
+        for (uint32_t jobs = 0; jobs < 20; ++jobs) {
+            poke<uint32_t>(s.blob, AT_JOBS, jobs);
+            s.load();
+            Input tap, pick;
+            tap.action = true, pick.choice = 0;
+            s.step(tap);
+            s.step(pick);
+            const games::Menu *m = s.g->menu();
+            b.says = b.says || (m && strstr(m->body, "Known as you are, fragile loads pay +70%"));
+            for (int r = 0; r < 3 && m && m->open; ++r) {
+                b.frag[jobs][r] = !strncmp(m->row[r], "Fragile ", 8);
+                b.pay[jobs][r] = atoi(m->note[r] + 1);
+                b.fragile += b.frag[jobs][r];
+            }
+        }
+        return b;
+    };
+    static Board plain, known;  // (750: none yet; 1,500: all of it)
+    plain = boards(750), known = boards(1500);
+    float ratio = 0;
+    int both = 0;
+    for (int j = 0; j < 20; ++j) {
+        for (int r = 0; r < 3; ++r) {
+            if (plain.frag[j][r] && known.frag[j][r] && plain.pay[j][r] > 0) {
+                ratio += float(known.pay[j][r]) / float(plain.pay[j][r]), ++both;
+            }
+        }
+    }
+    ratio /= float(std::max(1, both));
+    printf("    fragile loads on 20 boards: %d at 750 reputation, %d at 1,500, paying %.2f times as much\n", plain.fragile, known.fragile, double(ratio));
+    check(!plain.says && known.says && known.fragile > plain.fragile && both > 0 && fabsf(ratio - 1.7f / 1.3f) < 0.01f,
+          "standing: more fragile loads, paying more, and the job board says so");
+
+    auto daily = [](int rep) {  // (what the trail of the day is said to pay, a few seconds out)
+        Scene s;
+        poke<int32_t>(s.blob, AT_REP, rep);
+        poke<uint16_t>(s.blob, AT_CH_FOUND, 0xFFFF);
+        s.blob[AT_OPENED] = 4;
+        s.load();
+        uint32_t seq = 0;
+        for (int i = 0; i < 30 * 30; ++i) {
+            s.step();
+            const Hud h = s.hud();
+            const char *at = h.toast_seq != seq ? strstr(h.toast, "Run it today for ") : nullptr;
+            seq = h.toast_seq;
+            if (at) {
+                return atoi(at + 17);
+            }
+        }
+        return 0;
+    };
+    const int d0 = daily(750), d1 = daily(1500);
+    printf("    the trail of the day: %d Marks at 750 reputation, %d at 1,500\n", d0, d1);
+    check(d0 > 0 && abs(2 * d1 - 3 * d0) <= 3, "standing: the trail of the day pays half as much again");
+
+    Scene s;  // (the first call comes six minutes in)
+    poke<int32_t>(s.blob, AT_REP, 1500);
+    s.blob[AT_OPENED] = 4;
+    s.load();
+    const games::Menu *m = nullptr;
+    for (int i = 0; i < 30 * 400 && !(m && m->open); ++i) {
+        s.step();
+        m = s.g->menu();
+    }
+    printf("    \"%s\" %s\n", m && m->open ? m->body : "", m && m->open ? m->note[0] : "");
+    check(m && m->open && strstr(m->body, "asks for you by name") && strstr(m->body, "50% more"), "standing: a radio call asks for you by name, for more");
+}
+
+// What finished trails have paid (leaders beaten, clean bonuses, the day of a best's bonus) is kept through a save. A
+// save from before it: no leader beaten; with a clean finish ever made, the trails done count as paid (none twice).
+void trail_pay()
+{
+    static uint8_t b[2048];
+    Scene kept;
+    const int at = record_at(kept.blob, kept.n, TAG_TRAIL_PAY);
+    if (at > 0) {
+        poke<uint16_t>(kept.blob, at, 0x21), poke<uint16_t>(kept.blob, at + 2, 0x05), poke<uint32_t>(kept.blob, at + 4, 0x80000003u);
+    }
+    kept.load();
+    const int k = record_at(b, kept.save(b), TAG_TRAIL_PAY);
+    const bool same = at > 0 && k > 0 && peek<uint16_t>(b, k) == 0x21 && peek<uint16_t>(b, k + 2) == 0x05 && peek<uint32_t>(b, k + 4) == 0x80000003u;
+    uint16_t clean[2] = {};
+    for (int ever = 0; ever < 2; ++ever) {
+        Scene old;
+        old.n = strip_record(old.blob, old.n, TAG_TRAIL_PAY);
+        poke<uint16_t>(old.blob, AT_CH_DONE, 0x0C);
+        const uint32_t feats = peek<uint32_t>(old.blob, AT_FEATS);
+        poke<uint32_t>(old.blob, AT_FEATS, ever ? feats | 1u << F_CLEAN : feats & ~(1u << F_CLEAN));
+        old.load();
+        const int o = record_at(b, old.save(b), TAG_TRAIL_PAY);
+        clean[ever] = o > 0 && peek<uint16_t>(b, o) == 0 ? peek<uint16_t>(b, o + 2) : 0xFFFF;
+    }
+    printf("    an older save's clean bonuses counted paid: %x with no clean finish ever, %x with one (trails done: c)\n", clean[0], clean[1]);
+    check(same && clean[0] == 0 && clean[1] == 0x0C, "what finished trails have paid: kept through a save; an older save's, none paid twice");
+}
+
+// A pennant for the aerial: a driver well known (750 reputation) buys a new colour on the paint shop's last page, and
+// it flies at once (a few pixels of the frame change, nothing else), is kept through a save, and the others are theirs
+// to switch between; a driver not yet known can't buy one.
+void pennant()
+{
+    auto shop = [](int rep, int pick, uint16_t *frame) {
+        static Scene s;
+        s = Scene();
+        poke<int32_t>(s.blob, AT_REP, rep);
+        poke<int32_t>(s.blob, AT_MARKS, 500);
+        s.load();
+        s.g->debug(7, M_PAINT3);
+        Input in;
+        in.choice = pick;
+        s.step(in);
+        if (frame) {
+            s.g->render(frame);
+        }
+        return &s;
+    };
+    static uint16_t orange[480 * 480], red[480 * 480];
+    shop(800, -1, orange);
+    Scene *s = shop(800, 3, red);
+    const games::Menu *m = s->g->menu();
+    const Hud h = s->hud();
+    int changed = 0;
+    for (int i = 0; i < 480 * 480; ++i) {
+        changed += orange[i] != red[i];
+    }
+    static uint8_t b[2048];
+    const int at = record_at(b, s->save(b), TAG_PENNANT);
+    const bool bought = m && !strcmp(m->row[2], "Pennant: Red") && m->enabled[2] && !strcmp(m->row[3], "New pennant: Yellow") && h.score == 380 &&
+                        at > 0 && b[at] == 1 && b[at + 1] == 3;
+    memcpy(s->blob, b, sizeof(b));
+    s->n = s->save(s->blob);
+    s->load();
+    s->g->debug(7, M_PAINT3);
+    const bool kept = !strcmp(s->g->menu()->row[2], "Pennant: Red");
+    Input back;
+    back.choice = 2;
+    s->step(back);
+    const bool switched = !strcmp(s->g->menu()->row[2], "Pennant: Orange") && s->hud().score == 380;
+    s = shop(700, 3, nullptr);
+    m = s->g->menu();
+    const bool unknown = m && !m->enabled[3] && !strcmp(m->note[3], "750 rep") && s->hud().score == 500 && !strcmp(m->row[2], "Pennant: Orange");
+    printf("    a red pennant for 120 Marks: %d pixels of the frame changed\n", changed);
+    check(bought && changed > 0 && changed < 400 && kept && switched && unknown, "a pennant for the aerial: bought when well known, flown, kept, switched");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -230,6 +618,14 @@ int main()
     scanned();
     lands();
     records();
+    storm_pay();
+    job_slots();
+    tow_on_load();
+    tow_change();
+    self_reliant();
+    standing();
+    trail_pay();
+    pennant();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

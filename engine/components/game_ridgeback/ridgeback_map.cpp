@@ -17,6 +17,7 @@ void Ridgeback::fill_look()
     l.reversing = truck_.ctl.throttle < -0.05f;
     l.cargo = job_.kind == J_DELIVER ? job_.crates : demo_ ? 2 : 0;
     l.ant_x = wear_.ant_x, l.ant_z = wear_.ant_z;
+    l.pennant = PENNANT_RGB[pennant_ % NPENNANTS];
     l.time = time_;
     l.wear = demo_ ? 0 : 1 - condition_;
     l.n_spots = wear_.n_spots;

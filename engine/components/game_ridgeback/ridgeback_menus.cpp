@@ -431,6 +431,10 @@ void Ridgeback::open_menu(MenuKind k)
         } else {
             snprintf(menu_.body, sizeof(menu_.body), "Pay grows with the distance and the region. The rack carries %d crate%s.", crates_max(),
                      crates_max() > 1 ? "s" : "");
+            if (standing() > 0) {  // (well known: fragile loads trusted to you more, and for more)
+                snprintf(menu_.body, sizeof(menu_.body), "Pay grows with the distance and the region. The rack carries %d crate%s. Known as you are, fragile loads pay +%d%%.",
+                         crates_max(), crates_max() > 1 ? "s" : "", fragile_pay());
+            }
         }
         for (int i = 0; i < 3; ++i) {
             char d[40], n[20];
@@ -498,7 +502,7 @@ void Ridgeback::open_menu(MenuKind k)
         }
         menu_.title_icon = ICON_PAINT;
         row(5, true, "", "%s", "More colours");
-        deco(5, ICON_NEXT, k == M_PAINT ? "" : "Your own, from the camera");
+        deco(5, ICON_NEXT, k == M_PAINT ? "" : "Your own, from the camera; the pennant");
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;
     }
@@ -508,8 +512,13 @@ void Ridgeback::open_menu(MenuKind k)
         const Site &near = world_.site(call_.to);
         snprintf(menu_.title, sizeof(menu_.title), "A call on the radio");
         menu_.title_icon = ICON_HOOK;
-        snprintf(menu_.body, sizeof(menu_.body), "A driver stuck in the %s near %s, %d m %s of you: pull them free, and they pay what a tow would cost.",
-                 SOFT[std::clamp<int>(near.region, 0, NREGIONS - 1)], site_name(near.name), call_dist_, WAY[call_way_ & 7]);
+        if (call_more_ > 0) {  // (well known: asked for by name, and paid more)
+            snprintf(menu_.body, sizeof(menu_.body), "A driver stuck in the %s near %s, %d m %s of you, asks for you by name: a tow's cost and %d%% more.",
+                     SOFT[std::clamp<int>(near.region, 0, NREGIONS - 1)], site_name(near.name), call_dist_, WAY[call_way_ & 7], call_more_);
+        } else {
+            snprintf(menu_.body, sizeof(menu_.body), "A driver stuck in the %s near %s, %d m %s of you: pull them free, and they pay what a tow would cost.",
+                     SOFT[std::clamp<int>(near.region, 0, NREGIONS - 1)], site_name(near.name), call_dist_, WAY[call_way_ & 7]);
+        }
         snprintf(note, sizeof(note), "+%d", call_.pay);
         row(0, true, note, "Go and help");
         deco(0, ICON_HOOK, "The compass leads there; winch them out");
@@ -532,6 +541,24 @@ void Ridgeback::open_menu(MenuKind k)
             row(1, !on, on ? "wearing" : "yours", "%s", "Your colour");
             deco(1, ICON_PAINT, on ? "On the truck now" : "Scanned for this truck: free to wear");
             menu_.swatch[1] = 0xFF000000u | (custom_[vehicle_] & 0xFFFFFF);
+        }
+        {
+            // the aerial's pennant: the ones bought, in turn; a new one for a driver well known
+            const bool known = rep_ >= REP_GATE[NREGIONS - 1];
+            int fresh = -1, mine = 0;
+            for (int i = NPENNANTS - 1; i >= 0; --i) {
+                fresh = pennants_ >> i & 1 ? fresh : i;
+                mine += pennants_ >> i & 1;
+            }
+            row(2, mine > 1, "flying", "Pennant: %s", PENNANT_NAMES[pennant_ % NPENNANTS]);
+            deco(2, ICON_FLAG, mine > 1 ? "On the aerial: tap for the next of yours" : "On the aerial, as the truck came");
+            menu_.swatch[2] = 0xFF000000u | PENNANT_RGB[pennant_ % NPENNANTS];
+            if (fresh >= 0) {
+                snprintf(note, sizeof(note), known ? "%d" : "%d rep", known ? PENNANT_PRICE : REP_GATE[NREGIONS - 1]);
+                row(3, known && marks_ >= PENNANT_PRICE, note, "New pennant: %s", PENNANT_NAMES[fresh]);
+                deco(3, ICON_FLAG, known ? "Yours to fly on every truck" : "For a driver well known: 750 reputation");
+                menu_.swatch[3] = 0xFF000000u | PENNANT_RGB[fresh];
+            }
         }
         menu_.title_icon = ICON_PAINT;
         row(5, true, "", "%s", "The first colours");
@@ -873,7 +900,11 @@ void Ridgeback::open_menu(MenuKind k)
             snprintf(note, sizeof(note), "worth %d", part_trade(p));
             row(2, q.camp >= 0 && marks_ + part_trade(p) + room >= q.cost, note, "Hand over the %s", tier_name(p, tiers_[p]));
             char sub[48];
-            snprintf(sub, sizeof(sub), "%s back to %s", PARTS[p].name, tier_name(p, tiers_[p] - 1));
+            if (part_trade(p) > q.cost) {  // (worth more than the tow: the difference back, off the slate first)
+                snprintf(sub, sizeof(sub), "%s back to %s, %d change", PARTS[p].name, tier_name(p, tiers_[p] - 1), part_trade(p) - q.cost);
+            } else {
+                snprintf(sub, sizeof(sub), "%s back to %s", PARTS[p].name, tier_name(p, tiers_[p] - 1));
+            }
             deco(2, PART_ICON[p], sub);
         } else {
             row(2, false, "", "Hand over a part");
@@ -1036,6 +1067,22 @@ void Ridgeback::choose(int c)
             toast("Painted in your colour");
             events_ |= EV_POWER | EV_SAVE;
             open_menu(M_PAINT3);
+        } else if (c == 2 || c == 3) {  // the next pennant of yours; a new one bought (well known): flown at once
+            int p = -1;
+            for (int i = 1; i <= NPENNANTS && p < 0; ++i) {
+                const int q = c == 2 ? (pennant_ + i) % NPENNANTS : i - 1;  // (2: the next of yours; 3: the first not yet)
+                p = (pennants_ >> q & 1) == (c == 2) ? q : -1;
+            }
+            if (c == 3 && p >= 0 && rep_ >= REP_GATE[NREGIONS - 1] && marks_ >= PENNANT_PRICE) {
+                marks_ -= PENNANT_PRICE;
+                pennants_ = uint8_t(pennants_ | 1 << p);
+            }
+            if (p >= 0 && p != pennant_ && (pennants_ >> p & 1)) {
+                pennant_ = uint8_t(p);
+                toast("%s pennant on the aerial", PENNANT_NAMES[p]);
+                events_ |= EV_POWER | EV_SAVE;
+            }
+            open_menu(M_PAINT3);
         }
         return;
     case M_PAINT:
@@ -1191,6 +1238,7 @@ void Ridgeback::choose(int c)
             snprintf(part, sizeof(part), "%s", tier_name(p, tiers_[p]));
             const int bill = q.cost - std::min(q.cost, part_trade(p)), paid = std::min(marks_, bill);  // (the part first: the Marks kept)
             marks_ -= paid, owed_ += bill - paid;
+            give_back(part_trade(p) - q.cost);  // (worth more than the tow: the difference back)
             --tiers_[p];
             memcpy(stash_[vehicle_], tiers_, NPARTS);
             apply_parts();

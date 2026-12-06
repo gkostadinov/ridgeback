@@ -114,9 +114,21 @@ void Ridgeback::run_end()
     BoardEntry &b = board_[e];
     b.used = ++board_seq_;
     const uint16_t was = b.best[d];
-    int lead = 65536;
+    int lead = 65536, led = 0;  // (the best of all, and whose)
     for (int k = 0; k < BOARD_DRIVERS; ++k) {
-        lead = b.best[k] ? std::min(lead, int(b.best[k])) : lead;
+        if (b.best[k] && b.best[k] < lead) {
+            lead = b.best[k], led = k;
+        }
+    }
+    // (paid on top: past another driver's lead, once a trail; a best of your own, a little, once a day)
+    const Challenge &c = world_.challenge(ch_);
+    const bool past = tenths < lead && lead < 65536 && (!was || lead < was) && !(beaten_ >> ch_ & 1);
+    const bool best = was && tenths < was && best_day_ != daily_key();
+    const int bonus = int((past ? 60 * float(c.level) : 0) * REGION_PAY[c.region]) + (best ? int(20 * float(c.level) * REGION_PAY[c.region]) + 20 : 0);
+    if (bonus > 0) {
+        earn(bonus);
+        beaten_ = uint16_t(beaten_ | (past ? 1 << ch_ : 0));
+        best_day_ = best ? daily_key() : best_day_;
     }
     char t[16], l[16];
     say_time(t, sizeof(t), tenths);
@@ -127,10 +139,20 @@ void Ridgeback::run_end()
         b.leader = uint8_t(d), b.ghost_n = uint8_t(run_n_), b.shift = uint8_t(run_shift_);
         b.start[0] = run_start_[0], b.start[1] = run_start_[1];
         memcpy(b.ghost, run_, sizeof(run_[0]) * size_t(run_n_));
-        toast(lead < 65536 ? "%s: the best on the board! Your run is the pale truck now" : "%s: the first time on the board", t);
+        if (past) {
+            toast("%s beats %s: the best on the board, +%d Marks! You're the pale truck now", t, driver_names_[led], bonus);
+        } else if (best) {
+            toast("%s: the best on the board and your best: +%d Marks (once a day). You're the pale truck", t, bonus);
+        } else {
+            toast(lead < 65536 ? "%s: the best on the board! Your run is the pale truck now" : "%s: the first time on the board", t);
+        }
     } else if (!was || tenths < was) {
         say_time(l, sizeof(l), lead);
-        toast("%s, your best. %s leads with %s", t, driver_names_[b.leader < BOARD_DRIVERS ? b.leader : 0], l);
+        if (best) {
+            toast("%s, your best: +%d Marks (once a day). %s leads with %s", t, bonus, driver_names_[led], l);
+        } else {
+            toast("%s, your best. %s leads with %s", t, driver_names_[b.leader < BOARD_DRIVERS ? b.leader : 0], l);
+        }
     } else {
         say_time(l, sizeof(l), was);
         toast("%s (your best: %s)", t, l);
@@ -241,7 +263,7 @@ int Ridgeback::daily_trail() const
 int Ridgeback::daily_pay(int t) const
 {
     const Challenge &c = world_.challenge(t);
-    return int(80 * float(std::min<int>(c.level, 3)) * REGION_PAY[c.region]) + 50;
+    return int((80 * float(std::min<int>(c.level, 3)) * REGION_PAY[c.region] + 50) * (1 + 0.5f * standing()));  // (well known: more)
 }
 
 void Ridgeback::daily_tell(float dt)
@@ -288,7 +310,7 @@ uint32_t Ridgeback::feats_met() const
     const bool met[NFEATS] = {
         places > 0, regions > 0, explored * 4 >= EXX * EXZ, world_.open_regions >= 2, world_.open_regions >= 3, world_.open_regions >= 4,
         trails > 0, false, n > 0 && trails >= n, popcount(summits_) >= 5, jobs_done_ >= 10, jobs_done_ >= 50, salvaged_ != 0,
-        restored_ != 0, popcount(vehicles_) >= NTRUCKS, kitted, popcount(photos_) >= NSPECIES, distance_ >= 100000, distance_ >= 30000 && tows_ == 0,
+        restored_ != 0, popcount(vehicles_) >= NTRUCKS, kitted, popcount(photos_) >= NSPECIES, distance_ >= 100000, distance_ - tow_at_ >= 30000,
         night_m_ >= 5000, hooks_ >= 10, flips_ > 0, meteors_got_ > 0, popcount(crates_) >= 10, lifetime_ >= 20000, dailies_ >= 5,
     };
     uint32_t m = 0;
@@ -472,8 +494,9 @@ int Ridgeback::part_for(int bill) const
     return best;
 }
 
-// A bill paid as far as it goes: Marks, then the slate, then a part handed over (parts: allowed to). Returns what
-// was left unpaid (let go), and says how in how (a part's name, when one went).
+// A bill paid as far as it goes: Marks, then the slate, then a part handed over (parts: allowed to; worth more than
+// the rest of the bill, the difference back). Returns what was left unpaid (let go), and says how in how (a part's
+// name, when one went).
 int Ridgeback::settle(int bill, bool parts, char *how, int how_n)
 {
     how[0] = 0;
@@ -485,6 +508,7 @@ int Ridgeback::settle(int bill, bool parts, char *how, int how_n)
         const int p = part_for(bill);
         if (p >= 0) {
             snprintf(how, how_n, "%s", tier_name(p, tiers_[p]));
+            give_back(part_trade(p) - bill);  // (worth more than was left to pay: the difference back)
             bill -= std::min(bill, part_trade(p));
             --tiers_[p];
             memcpy(stash_[vehicle_], tiers_, NPARTS);
@@ -494,23 +518,36 @@ int Ridgeback::settle(int bill, bool parts, char *how, int how_n)
     return bill;
 }
 
-// Towed to the quote's base: paid (Marks, slate) and maybe a part handed over.
-void Ridgeback::towed(const TowQuote &q, int paid, int slated, const char *part)
+// Towed to the quote's base: paid (Marks, slate) and maybe a part handed over (its change: Marks back, or the slate
+// down). Said as it went: what was handed over, the Marks, the slate.
+void Ridgeback::towed(const TowQuote &q, int paid, int slated, const char *part, const char *left)
 {
     if (job_.kind == J_DELIVER && job_.value > 0.5f) {
         job_.value *= 0.5f;  // (the cargo rode on the tow truck: half pay, if it is delivered that way)
     }
-    camp_ = q.camp;
+    if (q.camp >= 0) {  // (always one: the first camp's pass is never closed)
+        camp_ = q.camp;
+        spawn_at_camp(q.camp);
+    }
     fuel_ = std::max(fuel_, 5.f), condition_ = std::max(condition_, 0.1f);
-    spawn_at_camp(q.camp);
     ++tows_;
-    const char *to = site_name(world_.site(q.camp).name);
-    if (part[0]) {
-        toast("Towed to %s: they took your %s%s", to, part, paid > 0 ? " and some Marks" : "");
-    } else if (slated > 0) {
-        toast("Towed to %s: -%d Marks, %d on your slate", to, paid, slated);
+    tow_at_ = distance_;  // (Self-reliant counts from here)
+    char marks[24] = "", slate[32] = "", bill[64];
+    if (paid != 0) {
+        snprintf(marks, sizeof(marks), paid > 0 ? "-%d Marks" : "+%d Marks", abs(paid));
+    }
+    if (slated != 0) {
+        snprintf(slate, sizeof(slate), slated > 0 ? "%d on your slate" : "%d off your slate", abs(slated));
+    }
+    // (the slate down: a part's change, which goes there first; then any Marks back)
+    snprintf(bill, sizeof(bill), "%s%s%s", slated < 0 ? slate : marks, marks[0] && slate[0] ? ", " : "", slated < 0 ? marks : slate);
+    const char *to = site_name(world_.site(camp_).name);
+    if (left && part[0]) {  // (on load, why first; with a part, the camp's name left out for room: the truck stands at it)
+        toast("%s. Towed in for your %s%s%s", left, part, bill[0] ? ": " : "", bill);
+    } else if (part[0]) {
+        toast("Towed to %s for your %s%s%s", to, part, bill[0] ? ": " : "", bill);
     } else {
-        toast("Towed to %s: -%d Marks", to, paid);
+        toast("%s%sTowed to %s: %s", left ? left : "", left ? ". " : "", to, bill[0] ? bill : "the bill let go");
     }
     events_ |= EV_SAVE;
 }
@@ -637,7 +674,7 @@ void Ridgeback::make_offers(int camp)
         r.next();
         Job j;
         j.from = uint8_t(camp);
-        const int type = k == 0 ? J_DELIVER : k == 1 ? (r.f() < 0.6f ? J_SCOUT : J_DELIVER) : (r.f() < 0.55f ? J_RECOVER : r.f() < 0.5f ? J_SCOUT : J_DELIVER);
+        int type = k == 0 ? J_DELIVER : k == 1 ? (r.f() < 0.6f ? J_SCOUT : J_DELIVER) : (r.f() < 0.55f ? J_RECOVER : r.f() < 0.5f ? J_SCOUT : J_DELIVER);
         const Site &from = world_.site(camp);
         // a target in an open region (the same one, mostly); first, a cabin that wants supplies
         int best = -1;
@@ -651,10 +688,13 @@ void Ridgeback::make_offers(int camp)
                 }
             }
         }
-        for (int tries = 0; tries < 40 && best < 0; ++tries) {
+        for (int tries = 0; tries < 120 && best < 0; ++tries) {
+            if (tries == 40 || tries == 80) {  // none of its kind to be had (no place left to scout): other work, so no
+                type = (tries == 40) == (k == 2) ? J_RECOVER : J_DELIVER;  // slot is empty (the last slot's mostly recoveries)
+            }
             const int t = r.below(world_.site_count());
             const Site &to = world_.site(t);
-            if (t == camp || to.region >= open || (r.f() < 0.7f && to.region != from.region && tries < 20)) {
+            if (t == camp || to.region >= open || (r.f() < 0.7f && to.region != from.region && tries % 40 < 20)) {
                 continue;
             }
             const float d = flat_dist(to.p, from.p);
@@ -688,8 +728,8 @@ void Ridgeback::make_offers(int camp)
         switch (type) {
         case J_DELIVER:
             j.crates = uint8_t(1 + r.below(std::min(4, crates_max())));
-            j.fragile = r.f() < 0.3f;
-            j.pay = int((50 + 0.78f * d) * (1 + 0.3f * float(j.crates - 1)) * mult * (j.fragile ? 1.3f : 1));
+            j.fragile = r.f() < 0.3f + 0.2f * standing();  // (well known: trusted with more of them)
+            j.pay = int((50 + 0.78f * d) * (1 + 0.3f * float(j.crates - 1)) * mult * (j.fragile ? 1 + 0.01f * float(fragile_pay()) : 1));
             j.rep = int(6 + d / 40 + float(j.crates) * 2);
             break;
         case J_RECOVER:
@@ -729,20 +769,22 @@ void Ridgeback::describe(const Job &j, char *out, int cap, char *note, int ncap)
 }
 
 // A call on the radio: every 6-12 minutes of driving with no job, no trail and nothing wrong, a driver stuck near a
-// place 250-900 m off (in an open region) asks for a pull; they pay what a tow out to them would cost.
+// place 250-900 m off (in an open region) asks for a pull; they pay what a tow out to them would cost. Well known
+// (standing), you are called oftener (4-8 minutes at the most), from farther (to 1,400 m), for up to half as much again.
 void Ridgeback::radio_call(float dt)
 {
     if (demo_ || bot_ || job_.kind != J_NONE || ch_ >= 0 || menu_.open || map_open_ || tow_ >= 0 || stranded_leave_ > 0 || stuck_t_ > 0.5f ||
             fuel_ < 8 || condition_ < 0.3f || (call_wait_ -= dt) > 0) {
         return;
     }
-    call_wait_ = 360 + 360 * rng_.f();
+    const float known = standing();
+    call_wait_ = (360 + 360 * rng_.f()) * (1 - 0.35f * known);
     const int open = open_regions();
     int pick = -1, seen = 0;
     for (int s = 0; s < world_.site_count(); ++s) {  // (one of the places in range, at random)
         const Site &site = world_.site(s);
         const float d = flat_dist(site.p, truck_.p);
-        if (site.kind != CAMP && site.region < open && d > 250 && d < 900 && rng_.below(++seen) == 0) {
+        if (site.kind != CAMP && site.region < open && d > 250 && d < 900 + 500 * known && rng_.below(++seen) == 0) {
             pick = s;
         }
     }
@@ -757,6 +799,8 @@ void Ridgeback::radio_call(float dt)
     job_ = Job{};
     TowQuote q = tow_quote(stranded_, false, 0.35f);
     j.pay = std::max(150, level_ == 0 ? q.cost * 2 : q.cost);  // (what it would cost them: Easy's tows are half price only for you)
+    call_more_ = int(50 * known);                               // (and more, asked for by name)
+    j.pay += j.pay * call_more_ / 100;
     j.rep = int(10 + flat_dist(stranded_, truck_.p) / 40);
     call_ = j;
     const V3 dir = norm(V3{stranded_.x - truck_.p.x, 0, stranded_.z - truck_.p.z});

@@ -62,7 +62,8 @@ void Ridgeback::storm_step(float dt)
         weather_goal_ = Weather{}, weather_wait_ = rng_.range(120, 240);  // (it clears)
         if (storm_run_ >= 300) {
             const int pay = std::min(260, 60 + int(storm_run_ / 10));
-            marks_ += pay, lifetime_ += pay, rep_ += 8;
+            earn(pay);  // (as all pay: half to the slate while there is one)
+            rep_ += 8;
             toast("Weathered the %s: +%d Marks, +8 reputation", storm_name(), pay);
             events_ |= EV_LEVEL | EV_SAVE;
         } else {
@@ -1717,16 +1718,19 @@ void Ridgeback::challenges(float dt)
     const bool last = ch_next_ + 1 >= c.n;
     if (d < (c.level >= 4 ? (last ? 4.5f : 3.f) : last ? 7.5f : 5.5f)) {
         if (++ch_next_ >= c.n) {
-            const bool first = !(ch_done_ >> ch_ & 1);
-            const int pay = first ? int(120 * float(c.level) * REGION_PAY[c.region] * (ch_clean_ ? 1.5f : 1.f)) : 25, rep = first ? 12 * c.level : 1;
+            const bool first = !(ch_done_ >> ch_ & 1), clean = ch_clean_ && !(clean_paid_ >> ch_ & 1);  // (its clean bonus: once, on the first clean finish)
+            const float base = 120 * float(c.level) * REGION_PAY[c.region];
+            const int pay = first ? int(base * (clean ? 1.5f : 1.f)) : 25 + (clean ? int(base * 0.5f) : 0), rep = first ? 12 * c.level : 1;
+            const bool today = ch_ == daily_trail() && daily_done_ != daily_key();
+            const int extra = today ? daily_pay(ch_) : 0;  // (before this run's rep: what its sign said)
             earn(pay);
             rep_ += rep;
             ch_done_ = uint16_t(ch_done_ | 1 << ch_);
+            clean_paid_ = uint16_t(clean_paid_ | (clean ? 1 << ch_ : 0));
             feats_due_ |= ch_clean_ ? 1u << F_CLEAN : 0u;
-            toast("%s done%s +%d Marks, +%d rep", trail_name(ch_), first && ch_clean_ ? ", clean!" : "!", pay, rep);
+            toast("%s done%s +%d Marks, +%d rep", trail_name(ch_), clean ? ", clean!" : "!", pay, rep);
             run_end();
-            if (ch_ == daily_trail() && daily_done_ != daily_key()) {
-                const int extra = daily_pay(ch_);
+            if (today) {
                 earn(extra);
                 daily_done_ = daily_key(), daily_told_ = daily_done_, ++dailies_;
                 toast("The trail of the day: +%d Marks more. Another %s", extra, day_in_ ? "tomorrow" : "with the next day");

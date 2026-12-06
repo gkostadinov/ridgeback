@@ -41,6 +41,10 @@ constexpr uint8_t PART_ICON[NPARTS] = {ICON_ENGINE, ICON_TYRE, ICON_SPRING, ICON
 constexpr int REP_GATE[NREGIONS] = {0, 120, 400, 750};  // reputation that opens each region (with a deed in the one before: region_done)
 constexpr float REGION_PAY[NREGIONS] = {1, 1.3f, 1.6f, 1.95f};
 constexpr int LIVERY_PRICE = 150, SCAN_PRICE = 150;  // a colour from the shop; one taken with the camera
+// The aerial's pennant: orange as every truck comes, the others for a driver well known (750 reputation), each bought once
+constexpr int NPENNANTS = 5, PENNANT_PRICE = 120;
+constexpr const char *PENNANT_NAMES[NPENNANTS] = {"Orange", "Red", "Yellow", "Green", "Blue"};
+constexpr uint32_t PENNANT_RGB[NPENNANTS] = {0xFF6A2B, 0xD8282E, 0xF2C230, 0x3FA34D, 0x2F6FD0};
 constexpr const char *SURFACE_NAMES[NMATS][NREGIONS] = {
     {"Grass", "Meadow", "Sand", "Snow"},       {"Trail", "Trail", "Trail", "Snow trail"}, {"Mud", "Mud", "Soft sand", "Deep snow"},
     {"Rock", "Rock", "Slickrock", "Rock"},     {"Bank", "Bank", "Wash", "Bank"},          {"Ice", "Ice", "Ice", "Ice"},
@@ -141,7 +145,7 @@ constexpr FeatInfo FEATS[NFEATS] = {
     {"Fully kitted", "Fit the best of every part to a truck", ICON_COG},
     {"Wildlife album", "Photograph every kind of animal", ICON_CAMERA},
     {"Long haul", "Drive 100 km", ICON_TRUCK},
-    {"Self-reliant", "Drive 30 km with no tow", ICON_STAKE},
+    {"Self-reliant", "Drive 30 km since your last tow", ICON_STAKE},
     {"Night owl", "Drive 5 km by night", ICON_MOON},
     {"Winch hand", "Winch the truck 10 times", ICON_HOOK},
     {"Back on its wheels", "Right a truck that rolled", ICON_WRENCH},
@@ -234,6 +238,9 @@ enum SaveTag : uint8_t {
     // the land and its trails (10-19)
     // driving (20-29)
     // jobs, tows and rewards (30-39)
+    TAG_SINCE_TOW = 30,  // the distance driven since the last tow (m, float)
+    TAG_TRAIL_PAY = 31,  // what finished trails have paid: beaten_, clean_paid_ (u16 each), best_day_ (u32)
+    TAG_PENNANT = 32,    // the aerial's pennant: pennant_, pennants_ (u8 each)
     // the save itself (40-49)
     // a driver's first steps, the family's lands (50-59)
     // drawing (60-69)
@@ -359,9 +366,11 @@ private:
     uint64_t found_ = 0;
     uint8_t explored_[EXPLORED_BYTES] = {};
     float distance_ = 0;
-    int tows_ = 0;  // tows called (an achievement's: never once)
+    int tows_ = 0;       // tows called
+    float tow_at_ = 0;  // the distance driven when the last one came (Self-reliant counts 30 km from it)
     uint8_t paint_[NTRUCKS] = {0, 3, 5, 1, 6};  // each truck's paint (livery_ is the one driven)
     uint32_t custom_[NTRUCKS] = {};             // and its own colour, from the camera (0xFFRRGGBB; 0: none taken)
+    uint8_t pennant_ = 0, pennants_ = 1;        // the aerial's pennant (PENNANT_NAMES), on every truck; those bought (a bit each)
     bool camera_ = false, scan_ = false;         // the app has a camera; the paint shop waits for a colour from it
     // achievements, and what some of them count (kept across expeditions)
     uint32_t feats_ = 0, feats_due_ = 0;
@@ -376,7 +385,7 @@ private:
     // a call on the radio now and then: another driver stuck near by, a recovery job (paid what a tow would cost them)
     float call_wait_ = 360;
     Job call_;
-    int call_dist_ = 0, call_way_ = 0;
+    int call_dist_ = 0, call_way_ = 0, call_more_ = 0;  // (more: what standing adds to the pay, %)
     Job job_, offers_[3];
     // the run
     float time_ = 0, tod_ = 0.3f, fuel_ = 40, condition_ = 1;
@@ -467,6 +476,10 @@ private:
     uint16_t ch_found_ = 0, ch_done_ = 0, crates_ = 0;
     int ch_ = -1, ch_next_ = 0;
     bool ch_clean_ = true;  // no righting, no going back to a flag, no tow on this run
+    // what finished trails have paid: this land's trails where another driver's lead was beaten (a bonus once a trail)
+    // and the clean bonus came (on the first clean finish); the day a best of your own last paid (once a day)
+    uint16_t beaten_ = 0, clean_paid_ = 0;
+    uint32_t best_day_ = 0;
     // ---- the trail board: every driver's best time on each trail of a land, and the leader's ghost (the run that set
     // the best of all, a sample a second). The app keeps it (one for all the drivers) and gives it back at the start.
     static constexpr int BOARD_ENTRIES = 16, GHOST_MAX = 240, BOARD_DRIVERS = 4;
@@ -844,8 +857,15 @@ private:
         return p == P_ENGINE ? ENGINES[vehicle_][t] : PARTS[p].what[t];
     }
     int settle(int bill, bool parts, char *how, int how_n);
+    // Change for a part handed over that was worth more than its bill: off the slate first, the rest in Marks.
+    void give_back(int change)
+    {
+        const int off = std::min(owed_, std::max(0, change));
+        owed_ -= off, marks_ += std::max(0, change) - off;
+    }
 
-    void towed(const TowQuote &q, int paid, int slated, const char *part);
+    // (left: why a tow came as the save was loaded, said before what it cost)
+    void towed(const TowQuote &q, int paid, int slated, const char *part, const char *left = nullptr);
     void passer_by(const TowQuote &q);
 
     void service();
@@ -863,6 +883,17 @@ private:
     void region_complete(int reg);
 
     // ---- jobs --------------------------------------------------------------------------------------
+    // Standing: reputation past what opens the last pass, 0 at 750 to 1 at 1,500 (no more past it). Known that well,
+    // radio calls come oftener, from farther, for more; fragile loads are offered more and pay more; the trail of the
+    // day pays more.
+    float standing() const
+    {
+        return std::clamp(float(rep_ - REP_GATE[NREGIONS - 1]) / 750.f, 0.f, 1.f);
+    }
+    int fragile_pay() const  // what a fragile load pays over a plain one (%)
+    {
+        return 30 + int(40 * standing());
+    }
     void make_offers(int camp);
 
     void describe(const Job &j, char *out, int cap, char *note, int ncap) const;
