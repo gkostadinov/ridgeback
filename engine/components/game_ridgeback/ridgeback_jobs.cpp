@@ -118,6 +118,12 @@ void Ridgeback::run_end()
     for (int k = 0; k < BOARD_DRIVERS; ++k) {
         lead = b.best[k] ? std::min(lead, int(b.best[k])) : lead;
     }
+    for (int k = 0; k < BOARD_DRIVERS; ++k) {  // another's time beaten now, not before: a line for their title (said once)
+        if (k != d && b.best[k] && tenths < b.best[k] && (!was || was >= b.best[k])) {
+            snprintf(beaten_[k], sizeof(beaten_[k]), "%s beat your time on %s", driver_names_[d], trail_name(ch_));
+            beaten_mask_ = uint8_t(beaten_mask_ | 1 << k);
+        }
+    }
     char t[16], l[16];
     say_time(t, sizeof(t), tenths);
     if (!was || tenths < was) {

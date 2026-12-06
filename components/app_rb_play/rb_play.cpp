@@ -195,6 +195,8 @@ struct {
     int bat_soc = -1, bat_ma = 0;
     char hot_note[96] = "";                 // the board too hot (BAT_ALARM_C): said on the title's ribbon and the pause card
     char goal[64] = "";                     // the expedition's nearest goal as the game says it, on the pause card
+    int news_for = -1;                      // the driver whose news (S.prefs.news) the title's ribbon says now, since when
+    int64_t news_at = 0;
     uint8_t *board = nullptr;               // the trail board the drivers share (PSRAM), its length, and the game's seq of it
     int board_len = 0;
     uint32_t board_seq = 0;
@@ -815,6 +817,9 @@ void badge(rb_overlay_t *o, int cx, int cy, int r, int d)
 const char *ribbon_line()
 {
     const int d = S.prefs.driver, n = S.notes_n[d];
+    if (S.prefs.news[d][0]) {  // (another driver beat their time: said first, once)
+        return S.prefs.news[d];
+    }
     if (S.hot_note[0] && S.ribbon % 2 == 0) {  // (the board too hot: every other line)
         return S.hot_note;
     }
@@ -1147,6 +1152,19 @@ bool update_hud(int64_t now)
     const games::Hud &h = S.hud;
     const games::Menu &m = S.menu;
     S.ribbon = S.mode == Mode::Title && !S.asleep ? int(now / NOTE_US) : S.ribbon;  // (the title's ribbon: its next line in turn)
+    {
+        // the driver's news on the ribbon (another beat their time): a line's time in sight (no card over it), then gone
+        const int d = S.prefs.driver;
+        const bool saying = S.mode == Mode::Title && !S.asleep && S.title_card == TC_NONE && !S.busy && S.prefs.news[d][0];
+        if (!saying || S.news_for != d) {
+            S.news_for = saying ? d : -1, S.news_at = now;
+        } else if (now - S.news_at > NOTE_US) {
+            S.prefs.news[d][0] = 0, S.news_for = -1;
+            if (S.cfg.want_prefs) {
+                S.cfg.want_prefs(&S.prefs);
+            }
+        }
+    }
     if (h.toast_seq != S.toast_seq) {
         S.toast_seq = h.toast_seq;
         S.toast_until = now + 2000000 + 35000 * int64_t(strlen(h.toast));  // (as long as it takes to read, as the game times it)
@@ -1184,7 +1202,8 @@ bool update_hud(int64_t now)
              unsigned(S.mode == Mode::Ready ? int(S.ready_left / (COUNTDOWN / 3)) : 0), int(h.meter2_color) + S.menu_sel * 7 + S.pad_on * 1000,
              int(h.cinematic * 10) + int(h.cargo * 50) * 10000000 + (S.press_row + 3) * 100 + (S.press_button + 1) * 1000 + int(h.map) * 10000 + int(h.night * 4) * 100000 +
              int(h.quiet) * 1000000, h.title,
-             h.subtitle, S.ribbon, cam, S.heat + (S.hot_note[0] ? 10 : 0) + 100 * (S.prefs.level[0] + 3 * S.prefs.level[1] + 9 * S.prefs.level[2] + 27 * S.prefs.level[3]));  // (a bare view: its fade in steps, its words; what is pressed in)
+             h.subtitle, S.ribbon, cam, S.heat + (S.hot_note[0] ? 10 : 0) + 100 * (S.prefs.level[0] + 3 * S.prefs.level[1] + 9 * S.prefs.level[2] + 27 * S.prefs.level[3]) +
+             100000 * (S.prefs.news[S.prefs.driver][0] != 0));  // (a bare view: its fade in steps, its words; what is pressed in)
     if (!strcmp(key, S.drawn)) {
         return false;
     }
@@ -2091,6 +2110,17 @@ void game_task(void *)
                 if (S.cfg.want_prefs) {
                     S.cfg.want_prefs(&S.prefs);
                 }
+            }
+            char beaten[RB_DRIVERS][48];  // (another driver's time beaten on this run: a line for their title)
+            const int whose = games::ridgeback_beaten(*S.game, beaten);
+            for (int k = 0; k < RB_DRIVERS; ++k) {
+                if (whose >> k & 1) {
+                    memcpy(S.prefs.news[k], beaten[k], sizeof(S.prefs.news[k]));
+                    S.prefs.news[k][sizeof(S.prefs.news[k]) - 1] = 0;
+                }
+            }
+            if (whose && S.cfg.want_prefs) {
+                S.cfg.want_prefs(&S.prefs);
             }
         }
         const bool drew = update_hud(now);

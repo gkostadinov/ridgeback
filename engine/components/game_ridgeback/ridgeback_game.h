@@ -273,6 +273,18 @@ public:
         }
         return board_seq_;
     }
+    // The lines for the drivers whose time another just beat, taken (each driver's bit in the result: theirs new).
+    int take_beaten(char lines[][48])
+    {
+        const int m = beaten_mask_;
+        for (int d = 0; d < BOARD_DRIVERS; ++d) {
+            if (m >> d & 1) {
+                memcpy(lines[d], beaten_[d], sizeof(beaten_[d]));
+            }
+        }
+        beaten_mask_ = 0;
+        return m;
+    }
     int get_board(uint8_t *out, int cap, uint32_t *seq) const
     {
         if (board_seq_ == *seq) {
@@ -513,6 +525,8 @@ private:
     uint32_t board_seq_ = 0;  // changed (the app saves it)
     int driver_ = 0;          // the app's driver: whose runs these are
     char driver_names_[BOARD_DRIVERS][12] = {"Fox", "Hawk", "Bear", "Elk"};
+    char beaten_[BOARD_DRIVERS][48] = {};  // a driver's time just beaten by another ("Hawk beat your time on Red Steps"), for their title
+    uint8_t beaten_mask_ = 0;              // whose lines are new (the app takes them: ridgeback_beaten)
     float ch_time_ = 0, run_sample_t_ = 0;  // this run's clock; to its next sample
     int8_t run_[GHOST_MAX][2] = {}, run_start_[2] = {};
     int run_n_ = 0, run_shift_ = 0;  // (this run's samples: 1 << run_shift_ s apart, doubled as the run fills)

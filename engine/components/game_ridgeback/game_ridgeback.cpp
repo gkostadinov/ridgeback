@@ -1081,6 +1081,12 @@ bool Ridgeback::debug(int op, int arg)
         open_menu(MenuKind(arg));
         return true;
     }
+    if (op == 8 && world_.challenge_count() > 0) {  // a trail run's end, as on the board (arg: its time in tenths times 16, plus the trail)
+        ch_ = std::min(arg & 15, world_.challenge_count() - 1), ch_time_ = float(arg >> 4) / 10, run_n_ = 0;
+        run_end();
+        ch_ = -1;
+        return true;
+    }
     if (op == 5) {  // a storm now (arg: how long it rages, in tens of seconds; 0 as it would)
         storm_wait_ = 0, storm_t_ = -1;
         storm_step(0);
@@ -1476,6 +1482,11 @@ uint32_t ridgeback_board_set(Game &g, const uint8_t *board, int len, int driver,
 int ridgeback_board_get(Game &g, uint8_t *out, int cap, uint32_t *seq)
 {
     return static_cast<rb::Ridgeback &>(g).get_board(out, cap, seq);
+}
+
+int ridgeback_beaten(Game &g, char lines[4][48])
+{
+    return static_cast<rb::Ridgeback &>(g).take_beaten(lines);
 }
 
 void ridgeback_goal(Game &g, char *out, int cap)

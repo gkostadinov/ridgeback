@@ -6,7 +6,8 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
 - **Screens:** the title (the game drives itself behind it to its own music:
   every region's tunes in turn, round their keys; a ribbon that says what the
   game is to a new driver and is otherwise a message board, a line every six
-  seconds: the achievement nearest, the next truck or pass, where the expedition
+  seconds: first, once, another driver beating this one's time on a trail
+  (`ridgeback_beaten`, kept till then in NVS `games/rb_news`), then the achievement nearest, the next truck or pass, where the expedition
   was left (notes the game keeps at the save's end), and a tip; the driver, their
   level and how far their expedition is, Play or Continue, Settings), its cards (the drivers: four,
   each with an expedition of their own, a tap picks who drives, the camera's

@@ -590,6 +590,33 @@ void family_lands()
     check(a && b && next * 3 < first, "from one driver's run to another's on the same land: none made");
 }
 
+// A driver's best time on a trail beaten by another: a line for the one beaten ("Hawk beat your time on ..."), once for
+// each time beaten (faster again says nothing more; beaten back, the other hears). The board passed between the
+// drivers' runs as the app keeps it.
+void beaten()
+{
+    static const char *const names[4] = {"Fox", "Hawk", "Bear", "Elk"};
+    static uint8_t board[games::RIDGEBACK_BOARD_CAP];
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    int len = 0, got[4] = {};
+    char lines[4][48], first[48] = "", back[48] = "";
+    const int runs[4][2] = {{0, 1200}, {1, 1100}, {1, 1000}, {0, 900}};  // (whose, in tenths: Fox, Hawk faster, Hawk faster still, Fox fastest)
+    for (int i = 0; i < 4; ++i) {
+        games::ridgeback_board_set(*g, board, len, runs[i][0], names);
+        g->debug(8, runs[i][1] * 16);  // (the first trail's run ends)
+        got[i] = games::ridgeback_beaten(*g, lines);
+        if (got[i] && (i == 1 || i == 3)) {
+            snprintf(i == 1 ? first : back, 48, "%s", lines[__builtin_ctz(unsigned(got[i]))]);
+        }
+        uint32_t seq = 0;
+        len = games::ridgeback_board_get(*g, board, sizeof(board), &seq);
+    }
+    printf("    times beaten: \"%s\" for Fox, \"%s\" for Hawk (whose: %d %d %d %d)\n", first, back, got[0], got[1], got[2], got[3]);
+    check(got[0] == 0 && got[1] == 1 && got[2] == 0 && got[3] == 2 && !strncmp(first, "Hawk beat your time on ", 23) && !strncmp(back, "Fox beat your time on ", 22),
+          "a time beaten by another driver: a line for the one beaten, once");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -607,6 +634,7 @@ int main()
     easy_way();
     easy_air();
     family_lands();
+    beaten();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
