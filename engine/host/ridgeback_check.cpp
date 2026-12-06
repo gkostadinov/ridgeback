@@ -5,7 +5,8 @@
 // for paint; a save in a new land goes on from the title (resume) as reset() and load() have it, its land made once,
 // and the title keeps the land. Its sound, rendered as the board's audio task would: what a small speaker gives back of
 // the low sounds, the effects by weight, thunder near and far, a falling star's and a radio call's own sounds, sand,
-// rain and the tyres' air each its own. 30 steps a second with fixed seeds; exits non-zero when a check fails.
+// rain and the tyres' air each its own, the winch's clicks and creak. 30 steps a second with fixed seeds; exits non-zero
+// when a check fails.
 //   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
 #include <math.h>
 #include <stdio.h>
@@ -243,6 +244,28 @@ double above(const int16_t *x, int n, double hz = 300)
     return all > 0 ? high / all : 0;
 }
 
+// The mixer held at a state (handed it every 256 samples, as the board's audio task does) for n samples, from its start.
+games::Mixer mixer;
+int16_t sound[96000];
+void render(const games::AudioState &st, int n = 96000)
+{
+    mixer = games::Mixer{};
+    mixer.init(18000);
+    for (int at = 0; at < n; at += 256) {
+        mixer.set(st);
+        mixer.mix(sound + at, std::min(256, n - at));
+    }
+}
+
+double rms(const int16_t *x, int n)
+{
+    double e = 0;
+    for (int i = 0; i < n; ++i) {
+        e += double(x[i]) * x[i];
+    }
+    return n > 0 ? sqrt(e / n) : 0;
+}
+
 // The sounds heard most sit low (a landing, a knock, the mud's suck at 100-150 Hz): each rings through its harmonics
 // too, so a good share of it is where the board's small speaker plays.
 void low_sounds()
@@ -367,27 +390,10 @@ void star_and_radio()
 // light rain separate drops (quiet between them; a hiss only in a downpour), the air let out still a high hiss.
 void hisses()
 {
-    static games::Mixer m;
-    static int16_t buf[96000];
-    auto render = [&](const games::AudioState & st) {
-        m = games::Mixer{};
-        m.init(18000);
-        for (int at = 0; at < 96000; at += 256) {
-            m.set(st);
-            m.mix(buf + at, 256);
-        }
-    };
-    auto rms = [&](int from, int n) {
-        double e = 0;
-        for (int i = from; i < from + n; ++i) {
-            e += double(buf[i]) * buf[i];
-        }
-        return sqrt(e / n);
-    };
     auto quiet = [&]() {  // the share of 5 ms spans under a tenth of the loudest one (after the first half second)
         double loud = 0, level[300];
         for (int w = 0; w < 300; ++w) {
-            level[w] = rms(24000 + w * 240, 240), loud = std::max(loud, level[w]);
+            level[w] = rms(sound + 24000 + w * 240, 240), loud = std::max(loud, level[w]);
         }
         return double(std::count_if(level, level + 300, [&](double l) {
             return l < loud / 10;
@@ -396,10 +402,10 @@ void hisses()
     games::AudioState sand;
     sand.crunch = 0.8f, sand.ground = 4;
     render(sand);
-    const double shush = above(buf + 24000, 72000, 500) - above(buf + 24000, 72000, 2400), rolling = rms(24000, 72000);
+    const double shush = above(sound + 24000, 72000, 500) - above(sound + 24000, 72000, 2400), rolling = rms(sound + 24000, 72000);
     sand.slip = 1;
     render(sand);
-    const double spinning = rms(24000, 72000);
+    const double spinning = rms(sound + 24000, 72000);
     games::AudioState rain;
     rain.bed = true, rain.rain = 0.3f;
     render(rain);
@@ -410,11 +416,50 @@ void hisses()
     games::AudioState air;
     air.hiss = 0.55f;
     render(air);
-    const double high = above(buf + 24000, 72000, 5000);
+    const double high = above(sound + 24000, 72000, 5000);
     printf("    sand: %.0f%% at 0.5-2.4 kHz, %.1fx as loud spinning; rain quiet between drops %.0f%% of the time, in a downpour %.0f%%; "
            "the air %.0f%% over 5 kHz\n", shush * 100, spinning / rolling, light * 100, pour * 100, high * 100);
     check(shush > 0.5 && spinning > 1.8 * rolling && light > 0.4 && pour < 0.1 && high > 0.7,
           "sand shushes (more as the wheels spin), rain falls in drops, the tyres' air hisses: each its own");
+}
+
+// The winch: its ratchet's clicks a pawl's clack (~6 ms each, not a 2 ms tick); a strained cable's creak heard over
+// the motor's whine (which sits back a little as it strains), none while the pull is light.
+void winch()
+{
+    int clicks = 0, long_ms = 0;
+    {
+        games::AudioState reel;
+        reel.reel = 0.5f;
+        render(reel);
+        double env[1500], peak = 0;  // (1 ms spans, after the first half second)
+        for (int w = 0; w < 1500; ++w) {
+            env[w] = rms(sound + 24000 + w * 48, 48), peak = std::max(peak, env[w]);
+        }
+        for (int w = 0, run = 0; w < 1500; ++w) {
+            run = env[w] > peak / 10 ? run + 1 : 0;
+            clicks += run == 1, long_ms += run > 0;
+        }
+    }
+    auto spread = [&](float strain, double * median) { // the loudest 50 ms of a pull over its median (creaks stand out)
+        games::AudioState pull;
+        pull.engine = true, pull.revs = 0.6f, pull.load = 0.5f, pull.whine = 1, pull.reel = 0.4f, pull.strain = strain;
+        render(pull);
+        double level[36];
+        for (int w = 0; w < 36; ++w) {
+            level[w] = rms(sound + 24000 + w * 2000, 2000);
+        }
+        std::sort(level, level + 36);
+        *median = level[18];
+        return level[35] / level[18];
+    };
+    double light_median = 0, strained_median = 0;
+    const double light = spread(0.3f, &light_median), strained = spread(1, &strained_median);
+    const double each = clicks ? double(long_ms) / clicks : 0;
+    printf("    the winch: %d clicks, %.1f ms each; its loudest over its median, a light pull %.2f, strained %.2f (the whine %.0f%% as loud)\n",
+           clicks, each, light, strained, 100 * strained_median / light_median);
+    check(clicks > 0 && each > 5 && light < 1.1 && strained > 1.3 && strained_median < light_median,
+          "the winch's clicks clack, a strained cable creaks over the whine");
 }
 
 int main()
@@ -430,6 +475,7 @@ int main()
     thunder();
     star_and_radio();
     hisses();
+    winch();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

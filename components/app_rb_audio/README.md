@@ -19,8 +19,9 @@ mixer (`games_audio.h`, `games::Mixer`). The mixer does the following:
 - **Under the tyres:** a crunch for each surface (stones, dirt, mud with its
   sucks, snow, ice, grass; sand a soft shush that swells as the wheels spin)
   and a slosh in water. The tyres' air let out is a high hiss.
-- **Winch:** the ratchet clicks while it reels, and the cable creaks as it
-  strains.
+- **Winch:** the ratchet clacks while it reels (~6 ms a click), and the
+  cable creaks as it strains, higher than the motor's whine and over it (the
+  whine sits back a little as the cable strains).
 - **Sound bed:** wind with gusts, rain falling in separate drops (a light
   hiss under them only in a downpour), birds and crickets.
 - **Music:** sparse plucked phrases on each region's pentatonic scale. Camps
