@@ -6,6 +6,7 @@
 // and the title keeps the land. 30 steps a second with fixed seeds; exits non-zero when a check fails.
 //   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <chrono>
@@ -277,6 +278,43 @@ struct Scene {
     }
 };
 
+// A storm's bonus is pay like any other: half of it goes to the slate while there is one.
+void storm_pay()
+{
+    Scene s;
+    poke<int32_t>(s.blob, AT_OWED, 400);
+    s.load();
+    s.g->set_bot(true);   // (driven on the trails through it)
+    s.g->debug(5, 12);  // a storm now, four minutes long
+    static uint8_t was[2048], now[2048];
+    struct Paid {
+        int marks, slate;
+    } paid[64] = {};  // (each step's pay: Marks and the slate paid off; its message may wait behind others)
+    int n_paid = 0, pay = 0, slate = -1;
+    uint32_t seq = 0;
+    s.save(was);
+    for (int i = 0; i < 30 * 300 && !pay; ++i) {
+        s.step();
+        s.save(now);
+        const int marks = peek<int32_t>(now, AT_MARKS) - peek<int32_t>(was, AT_MARKS), off = peek<int32_t>(was, AT_OWED) - peek<int32_t>(now, AT_OWED);
+        if (marks + off > 0) {
+            paid[n_paid++ % 64] = {marks, off};
+        }
+        memcpy(was, now, sizeof(was));
+        const Hud h = s.hud();
+        if (h.toast_seq != seq) {
+            seq = h.toast_seq;
+            const char *at = strstr(h.toast, "Weathered");
+            pay = at && strstr(at, ": +") ? atoi(strstr(at, ": +") + 3) : 0;
+        }
+    }
+    for (int k = 0; k < std::min(n_paid, 64) && pay > 0; ++k) {
+        slate = paid[k].marks + paid[k].slate == pay ? paid[k].slate : slate;
+    }
+    printf("    weathered the storm: +%d Marks, %d of them to the slate\n", pay, slate);
+    check(pay > 0 && slate == pay / 2, "a storm's bonus pays the slate first, as other pay does");
+}
+
 // Late in an expedition (every place found, every pass open) every slot on a camp's job board offers work (a quarter
 // said "No work here": a place to scout, with none left to find).
 void job_slots()
@@ -311,6 +349,7 @@ int main()
     scanned();
     lands();
     records();
+    storm_pay();
     job_slots();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;

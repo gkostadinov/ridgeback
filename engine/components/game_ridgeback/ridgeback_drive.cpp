@@ -62,7 +62,8 @@ void Ridgeback::storm_step(float dt)
         weather_goal_ = Weather{}, weather_wait_ = rng_.range(120, 240);  // (it clears)
         if (storm_run_ >= 300) {
             const int pay = std::min(260, 60 + int(storm_run_ / 10));
-            marks_ += pay, lifetime_ += pay, rep_ += 8;
+            earn(pay);  // (as all pay: half to the slate while there is one)
+            rep_ += 8;
             toast("Weathered the %s: +%d Marks, +8 reputation", storm_name(), pay);
             events_ |= EV_LEVEL | EV_SAVE;
         } else {
