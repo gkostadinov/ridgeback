@@ -449,7 +449,7 @@ void Ridgeback::open_map()
     map_clamp();
     if (map_hints_ < 2) {
         ++map_hints_;
-        toast("Zoom: the buttons%s. Drag to move it; tap a place: its name", pad_ ? " or the stick" : tilt_ ? " or a lean" : "");
+        toast("Tap a place to pin it: the compass leads there. Zoom: the buttons%s, drag to move", pad_ ? " or the stick" : tilt_ ? " or a lean" : "");
     }
 }
 

@@ -54,6 +54,7 @@ void Ridgeback::start(bool demo, bool keep_land)
 {
     demo_ = demo, over_ = false, events_ = 0;
     reveal_t_ = 0;  // (a part's reveal ends with its run: not on into the title or the next driver's)
+    welcome_ = !demo;
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
     days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
@@ -217,6 +218,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
     feats_ = feats, night_m_ = std::max(0.f, night_m), hooks_ = hooks, flips_ = flips, tows_ = tows, feat_wait_ = 3;
     days_ = days, daily_done_ = daily_done, dailies_ = dailies, daily_told_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
+    welcome_ = false;
     if (world_.build(seed, land_rough())) {  // (another land than the one there)
         scenery_.build(world_);
         index_lines();
@@ -612,6 +614,12 @@ void Ridgeback::step(float dt, const Input &input_in)
     }
     static const Input RESTING{};
     const Input &input = reveal_t_ > 0 || swallow ? RESTING : input_in;
+    if (welcome_ && !demo_ && !bot_ && !menu_.open) {  // a new driver's first steps: the camp's card, and where to start
+        welcome_ = false;
+        open_menu(M_CAMP);
+        snprintf(menu_.body, sizeof(menu_.body), "Start here: take a job. It pays, and the compass leads there.\n%s  ·  %d Marks  ·  Fuel %d of %d L",
+                 region_name(world_.site(camp_).region), marks_, int(fuel_), int(tank()));
+    }
     // the player's buttons and menu, first
     if (!demo_) {
         if (input.choice != -1 && menu_.open) {

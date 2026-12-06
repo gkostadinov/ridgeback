@@ -1427,6 +1427,20 @@ void Ridgeback::refresh_hud_line()
         }
         return;
     }
+    {
+        // idle at a camp with nothing in hand: its job board (as action() has it: a trail's sign nearer starts the trail)
+        const int b = nearest_base(truck_.p);
+        const float bd = b >= 0 ? flat_dist(world_.site(b).p, truck_.p) : 1e9f;
+        bool sign = false;
+        for (int t = 0; t < world_.challenge_count() && !sign; ++t) {
+            const float sd = flat_dist(world_.challenge(t).flag[0], truck_.p);
+            sign = world_.challenge(t).region < world_.open_regions && sd < 8 && sd < bd;
+        }
+        if (bd < 18 && fabsf(truck_.speed()) < 3 && !sign && !demo_) {
+            snprintf(line_, sizeof(line_), "%s · %s for the job board", site_name(world_.site(b).name), act(false));
+            return;
+        }
+    }
     int m = GROUND;
     bool water = false;
     for (const VehicleWheel &w : truck_.wheel) {

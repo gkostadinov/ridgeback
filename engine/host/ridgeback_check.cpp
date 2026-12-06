@@ -308,6 +308,46 @@ void daily_held()
     check(held == days && moved > 0, "the trail of the day told stays the day's, through a save and a load");
 }
 
+// A new driver's first steps: the camp's card as the run starts, saying to take a job (none for a save gone on with);
+// closed, the status line at the camp says how to open the job board; the map's first hint teaches the pin.
+void first_steps()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    g->step(DT, {});
+    const games::Menu *m = g->menu();
+    printf("    the first card: \"%s\", \"%s\"\n", m ? m->title : "", m ? m->body : "");
+    const bool welcomed = m && m->open && !strncmp(m->body, "Start here: take a job", 22);
+    Input close;
+    close.choice = -2;
+    g->step(DT, close);
+    for (int i = 0; i < 10; ++i) {
+        g->step(DT, {});
+    }
+    Hud h;
+    g->hud(&h);
+    printf("    closed, at the camp: \"%s\"\n", h.line);
+    check(welcomed && !m->open && strstr(h.line, "for the job board"), "a new driver's run opens the camp's card, to take a job; then the line says how");
+    Input mini;
+    mini.tap_x = 31, mini.tap_y = 179;  // (the minimap: the map)
+    g->step(DT, mini);
+    bool pin = false;
+    for (int i = 0; i < 30 * 10 && !pin; ++i) {  // (after the message before it)
+        g->step(DT, {});
+        h = Hud{};
+        g->hud(&h);
+        pin = strstr(h.toast, "Tap a place to pin it: the compass leads there") != nullptr;
+    }
+    check(pin, "the map's first hint: a tap pins a place for the compass");
+    static uint8_t blob[2048];
+    const int n = g->save(blob, sizeof(blob));
+    auto g2 = games::make_ridgeback();
+    g2->reset(1, true);
+    const bool on = g2->resume(1, blob, n);
+    g2->step(DT, {});
+    check(on && !g2->menu()->open, "a save gone on with: no first card");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -318,6 +358,7 @@ int main()
     records();
     reveal();
     daily_held();
+    first_steps();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

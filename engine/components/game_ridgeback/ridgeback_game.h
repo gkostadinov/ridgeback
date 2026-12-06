@@ -374,6 +374,9 @@ private:
     int daily_pick_ = -1;                                               // the one told today (held till the day turns)
     uint32_t daily_pick_key_ = 0;
     float daily_wait_ = 8;
+    // a new driver's first steps: the camp's card once, as the run starts, saying where to start (a save gone on with:
+    // none)
+    bool welcome_ = false;
     // a call on the radio now and then: another driver stuck near by, a recovery job (paid what a tow would cost them)
     float call_wait_ = 360;
     Job call_;
