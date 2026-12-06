@@ -42,10 +42,10 @@ It also prints the game's and the speaker's log lines. It exports no headers.
   aside and a last expedition before the save that would write over them,
   the saves, the settings (each value, then the commit), the photos, the
   trail board. What each came to goes back to the game (`rb_play_written`,
-  `rb_play_photo_written`: the pause card says one that didn't go through; a
-  photo, only to its driver). A save, a last expedition, a copy, the settings
-  or a photo that didn't go through waits and is tried again with the next
-  save.
+  `rb_play_photo_written`: the pause card says one that didn't go through,
+  the title's ribbon a save set aside; a photo, only to its driver). A save,
+  a last expedition, a copy, the settings or a photo that didn't go through
+  waits and is tried again with the next save.
 - **Another build's save:** one this build can't read (a newer build's, or
   damaged) is kept as it is, never written over, until the game asks to set
   it aside (`want_aside`: copied to `rb_asideN` first). An older build's, as
@@ -64,9 +64,9 @@ It also prints the game's and the speaker's log lines. It exports no headers.
   app_main prints them, oldest first, first thing each time it wakes. So
   neither waits on the console (UART0 at 115,200 baud: the game's line every
   ten seconds, about 450 bytes, held its task about a frame). A line with no
-  room is dropped and counted (app_main says how many); one over 768 bytes is
-  cut; lines said just before a crash may not get out. Without the memory,
-  they print as they are said.
+  room is dropped and counted (app_main says how many); one of 768 bytes or
+  more is cut; lines said just before a crash may not get out. Without the
+  memory, they print as they are said.
 - **Test mode** (the game's `debug 50`, until `debug 51` or a restart): what
   the game asks to have written is dropped (never queued; each kind said once
   in the log), what was asked before still goes through, and leaving for

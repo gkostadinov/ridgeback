@@ -31,7 +31,7 @@ a change goes in both.
 - When the board's storage runs short, the saves keep their room first: the
   copy aside, a photo or the trail board may not be kept, and the pause card
   says so (for a photo, only its driver is told, on the title and their photo
-  card too).
+  card too). A photo not kept is tried again with each save instead of lost.
 - Going back to 0.3.0 keeps every driver's expedition (the truck at its camp
   each way), but 0.3.0 lays the lands out its own way and drops what only
   0.4.0 keeps. Back on 0.4.0, the pennants, the postcards, the passport and a
@@ -41,7 +41,8 @@ a change goes in both.
   afresh, the trail of the day is picked afresh, beating another driver's
   time may pay once more, a land already crossed is stamped again, a land of
   your own or from scratch comes back with its places and trails moved, and
-  on a later land a trail you ran may show as not run, and another as run.
+  on a later land a trail you ran may show as not run, and another as run,
+  and a summit reached on 0.3.0 may show on another peak.
 - On 0.3.0 the trail board shows none of the runs set on 0.4.0, and may not
   show older ones. Once 0.3.0 has written it, it keeps the best times only of
   trails with a ghost (12 at most); a board grown big (long runs on many
@@ -128,9 +129,9 @@ a change goes in both.
   ten kinds, from any land), and marks what this land still needs
   photographed.
 - Animals ahead are drawn whole, no longer half hidden by the land behind
-  them, and one is hinted at ("A deer ahead! Centre it and tap for a photo"),
-  counted as seen and photographed only as the view shows it: not before it
-  is drawn, nor behind the truck, a tree or a rock.
+  them, and one is hinted at ("A red deer ahead! Centre it and tap for a
+  photo"), counted as seen and photographed only once it is drawn and not
+  behind the truck, a tree or a rock.
 - Postcards: stop by a place you found at its moment (dusk at an arch, dawn
   at a cairn, night at a lookout, rain at the falls) and tap for its
   postcard, once a land, for Marks and reputation.

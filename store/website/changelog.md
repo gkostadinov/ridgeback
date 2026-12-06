@@ -66,10 +66,10 @@
   passport, in gold once everything in it is found.
 - Elk at dawn, a lynx by night, a tortoise after rain, and an album kept from
   land to land (Wildlife album wants all ten). Animals are drawn whole, and
-  hinted at and photographed only as the view shows them, not behind the
-  truck, a tree or a rock. Postcards: a place you found, at its moment (dusk
-  at an arch, rain at the falls). After an autumn gale, a tree across a
-  woodland trail to winch off by the next morning.
+  hinted at and photographed only once drawn and not behind the truck, a tree
+  or a rock. Postcards: a place you found, at its moment (dusk at an arch,
+  rain at the falls). After an autumn gale, a tree across a woodland trail to
+  winch off by the next morning.
 - A storm's front darkens the sky upwind before it breaks; a falls faces its
   river, with a pool, white water and its roar; many places look as their
   names say; one sun crosses the whole land, east to west.

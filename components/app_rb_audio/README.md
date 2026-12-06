@@ -70,9 +70,12 @@ The mixer's sample loop runs from internal RAM (`app_rb_play/linker.lf`) and
 costs a few percent of a core.
 
 - **Contract:**
-  - Call `rb_audio_start(volume)` once, with Glimdock's sound volume (0..100).
-    Call it before the radios and the panel start: its DMA and task need
-    internal RAM, which Bluetooth, Wi-Fi and the internal frame take a lot of.
+  - Call `rb_audio_start(volume)` once, with the volume to start at (0..100;
+    main.c gives the game's own once set, else Glimdock's sound volume). Call
+    it before the radios and the panel start: its DMA and task need internal
+    RAM, which Bluetooth, Wi-Fi and the internal frame take a lot of.
+  - `rb_audio_volume()` sets a new volume (0..100) while it plays, from the
+    next block on.
   - `rb_audio_effect()` can be called from any task. It queues the sound and
     never blocks.
   - Call `rb_audio_engine()`, `rb_audio_ambient()` and `rb_audio_world()`
