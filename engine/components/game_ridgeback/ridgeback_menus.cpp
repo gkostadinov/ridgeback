@@ -502,7 +502,7 @@ void Ridgeback::open_menu(MenuKind k)
         }
         menu_.title_icon = ICON_PAINT;
         row(5, true, "", "%s", "More colours");
-        deco(5, ICON_NEXT, k == M_PAINT ? "" : "Your own, from the camera");
+        deco(5, ICON_NEXT, k == M_PAINT ? "" : "Your own, from the camera; the pennant");
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;
     }
@@ -541,6 +541,24 @@ void Ridgeback::open_menu(MenuKind k)
             row(1, !on, on ? "wearing" : "yours", "%s", "Your colour");
             deco(1, ICON_PAINT, on ? "On the truck now" : "Scanned for this truck: free to wear");
             menu_.swatch[1] = 0xFF000000u | (custom_[vehicle_] & 0xFFFFFF);
+        }
+        {
+            // the aerial's pennant: the ones bought, in turn; a new one for a driver well known
+            const bool known = rep_ >= REP_GATE[NREGIONS - 1];
+            int fresh = -1, mine = 0;
+            for (int i = NPENNANTS - 1; i >= 0; --i) {
+                fresh = pennants_ >> i & 1 ? fresh : i;
+                mine += pennants_ >> i & 1;
+            }
+            row(2, mine > 1, "flying", "Pennant: %s", PENNANT_NAMES[pennant_ % NPENNANTS]);
+            deco(2, ICON_FLAG, mine > 1 ? "On the aerial: tap for the next of yours" : "On the aerial, as the truck came");
+            menu_.swatch[2] = 0xFF000000u | PENNANT_RGB[pennant_ % NPENNANTS];
+            if (fresh >= 0) {
+                snprintf(note, sizeof(note), known ? "%d" : "%d rep", known ? PENNANT_PRICE : REP_GATE[NREGIONS - 1]);
+                row(3, known && marks_ >= PENNANT_PRICE, note, "New pennant: %s", PENNANT_NAMES[fresh]);
+                deco(3, ICON_FLAG, known ? "Yours to fly on every truck" : "For a driver well known: 750 reputation");
+                menu_.swatch[3] = 0xFF000000u | PENNANT_RGB[fresh];
+            }
         }
         menu_.title_icon = ICON_PAINT;
         row(5, true, "", "%s", "The first colours");
@@ -1048,6 +1066,22 @@ void Ridgeback::choose(int c)
             apply_parts();
             toast("Painted in your colour");
             events_ |= EV_POWER | EV_SAVE;
+            open_menu(M_PAINT3);
+        } else if (c == 2 || c == 3) {  // the next pennant of yours; a new one bought (well known): flown at once
+            int p = -1;
+            for (int i = 1; i <= NPENNANTS && p < 0; ++i) {
+                const int q = c == 2 ? (pennant_ + i) % NPENNANTS : i - 1;  // (2: the next of yours; 3: the first not yet)
+                p = (pennants_ >> q & 1) == (c == 2) ? q : -1;
+            }
+            if (c == 3 && p >= 0 && rep_ >= REP_GATE[NREGIONS - 1] && marks_ >= PENNANT_PRICE) {
+                marks_ -= PENNANT_PRICE;
+                pennants_ = uint8_t(pennants_ | 1 << p);
+            }
+            if (p >= 0 && p != pennant_ && (pennants_ >> p & 1)) {
+                pennant_ = uint8_t(p);
+                toast("%s pennant on the aerial", PENNANT_NAMES[p]);
+                events_ |= EV_SAVE;
+            }
             open_menu(M_PAINT3);
         }
         return;

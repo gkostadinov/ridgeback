@@ -950,10 +950,10 @@ void TruckModel::special(void *ctx, int id, uint16_t *fb, const Camera &cam)
         cam.edge_world(fb, prev, p, to565(mixc(c3(0x8A8780), c3(l.haze), l.fog(length(p - cam.pos)))));
         prev = p;
     }
-    const V3 tip = base + V3{t.ant_x, L, -0.12f + t.ant_z};  // a little flag, streaming back
+    const V3 tip = base + V3{t.ant_x, L, -0.12f + t.ant_z};  // a little flag, streaming back and out (seen from behind too)
     const float flap = 0.04f * sinf(t.time * 13);
-    V3 tri[3] = {v.at(tip), v.at(tip + V3{flap, -0.12f, -0.26f}), v.at(tip + V3{0, -0.2f, 0})};
-    cam.poly_world(fb, tri, 3, to565(mixc(c3(0xFF6A2B), c3(l.haze), l.fog(length(tri[0] - cam.pos)))));
+    V3 tri[3] = {v.at(tip), v.at(tip + V3{flap - 0.16f, -0.12f, -0.21f}), v.at(tip + V3{0, -0.2f, 0})};
+    cam.poly_world(fb, tri, 3, to565(mixc(c3(t.pennant), c3(l.haze), l.fog(length(tri[0] - cam.pos)))));
 }
 
 namespace {

@@ -531,6 +531,10 @@ void Ridgeback::save_records(Writer &w) const
         rec.put(clean_paid_);
         rec.put(best_day_);
     });
+    put_record(w, TAG_PENNANT, [&](Writer & rec) {
+        rec.put(pennant_);
+        rec.put(pennants_);
+    });
     // the save itself
     // a driver's first steps, the family's lands
     // drawing
@@ -563,6 +567,13 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
         }
         break;
     }
+    case TAG_PENNANT: {
+        const uint8_t flown = r.get<uint8_t>(), bought = r.get<uint8_t>();
+        if (r.ok) {
+            pennants_ = uint8_t((bought | 1) & ((1 << NPENNANTS) - 1)), pennant_ = flown < NPENNANTS && (pennants_ >> flown & 1) ? flown : 0;
+        }
+        break;
+    }
     // the save itself
     // a driver's first steps, the family's lands
     // drawing
@@ -584,6 +595,7 @@ void Ridgeback::reset_records()
     tow_at_ = tows_ ? distance_ : 0;  // (never towed: all of it counts; towed: from here, when is not known)
     // (no leader beaten yet; a clean finish ever made: its trail not known, so none done pays it again)
     beaten_ = 0, clean_paid_ = feats_ >> F_CLEAN & 1 ? ch_done_ : 0, best_day_ = 0;
+    pennant_ = 0, pennants_ = 1;
     // the save itself
     // a driver's first steps, the family's lands
     // drawing
@@ -1136,6 +1148,7 @@ void Ridgeback::new_expedition(uint32_t land,  float rough)
     memcpy(paint_, FACTORY_PAINT, NTRUCKS);
     memset(custom_, 0, sizeof(custom_));
     scan_ = false;
+    pennant_ = 0, pennants_ = 1;
     memset(tiers_, 0, sizeof(tiers_));
     memset(stash_, 0, sizeof(stash_));
     // the truck as it comes: an electric winch, a snorkel, a light bar and a rack (the rest is the garage's)

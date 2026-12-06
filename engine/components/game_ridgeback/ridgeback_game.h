@@ -41,6 +41,10 @@ constexpr uint8_t PART_ICON[NPARTS] = {ICON_ENGINE, ICON_TYRE, ICON_SPRING, ICON
 constexpr int REP_GATE[NREGIONS] = {0, 120, 400, 750};  // reputation that opens each region (with a deed in the one before: region_done)
 constexpr float REGION_PAY[NREGIONS] = {1, 1.3f, 1.6f, 1.95f};
 constexpr int LIVERY_PRICE = 150, SCAN_PRICE = 150;  // a colour from the shop; one taken with the camera
+// The aerial's pennant: orange as every truck comes, the others for a driver well known (750 reputation), each bought once
+constexpr int NPENNANTS = 5, PENNANT_PRICE = 120;
+constexpr const char *PENNANT_NAMES[NPENNANTS] = {"Orange", "Red", "Yellow", "Green", "Blue"};
+constexpr uint32_t PENNANT_RGB[NPENNANTS] = {0xFF6A2B, 0xD8282E, 0xF2C230, 0x3FA34D, 0x2F6FD0};
 constexpr const char *SURFACE_NAMES[NMATS][NREGIONS] = {
     {"Grass", "Meadow", "Sand", "Snow"},       {"Trail", "Trail", "Trail", "Snow trail"}, {"Mud", "Mud", "Soft sand", "Deep snow"},
     {"Rock", "Rock", "Slickrock", "Rock"},     {"Bank", "Bank", "Wash", "Bank"},          {"Ice", "Ice", "Ice", "Ice"},
@@ -236,6 +240,7 @@ enum SaveTag : uint8_t {
     // jobs, tows and rewards (30-39)
     TAG_SINCE_TOW = 30,  // the distance driven since the last tow (m, float)
     TAG_TRAIL_PAY = 31,  // what finished trails have paid: beaten_, clean_paid_ (u16 each), best_day_ (u32)
+    TAG_PENNANT = 32,    // the aerial's pennant: pennant_, pennants_ (u8 each)
     // the save itself (40-49)
     // a driver's first steps, the family's lands (50-59)
     // drawing (60-69)
@@ -365,6 +370,7 @@ private:
     float tow_at_ = 0;  // the distance driven when the last one came (Self-reliant counts 30 km from it)
     uint8_t paint_[NTRUCKS] = {0, 3, 5, 1, 6};  // each truck's paint (livery_ is the one driven)
     uint32_t custom_[NTRUCKS] = {};             // and its own colour, from the camera (0xFFRRGGBB; 0: none taken)
+    uint8_t pennant_ = 0, pennants_ = 1;        // the aerial's pennant (PENNANT_NAMES), on every truck; those bought (a bit each)
     bool camera_ = false, scan_ = false;         // the app has a camera; the paint shop waits for a colour from it
     // achievements, and what some of them count (kept across expeditions)
     uint32_t feats_ = 0, feats_due_ = 0;

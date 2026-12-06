@@ -227,7 +227,8 @@ void records()
 
 constexpr int AT_MARKS = 12, AT_REP = 20, AT_TIERS = 24, AT_FOUND = 38, AT_DISTANCE = 472, AT_JOBS = 476, AT_OPENED = 515, AT_OWED = 517;
 constexpr int AT_CH_FOUND = 505, AT_JACKS = 590, AT_ROLLED = 591, AT_FEATS = 677, AT_TOWS = 689, AT_RECORDS = 721;  // (the records: after the fields)
-constexpr int AT_CH_DONE = 507, F_CLEAN = 7, F_SELF = 18, TAG_SINCE_TOW = 30, TAG_TRAIL_PAY = 31;  // (the game's Feats and SaveTags)
+constexpr int AT_CH_DONE = 507, F_CLEAN = 7, F_SELF = 18, TAG_SINCE_TOW = 30, TAG_TRAIL_PAY = 31, TAG_PENNANT = 32;  // (the game's Feats and SaveTags)
+constexpr int M_PAINT3 = 20;  // (the game's MenuKind: the paint shop's last page)
 
 template <class T>
 void poke(uint8_t *b, int at, T v)
@@ -560,6 +561,55 @@ void trail_pay()
     check(same && clean[0] == 0 && clean[1] == 0x0C, "what finished trails have paid: kept through a save; an older save's, none paid twice");
 }
 
+// A pennant for the aerial: a driver well known (750 reputation) buys a new colour on the paint shop's last page, and
+// it flies at once (a few pixels of the frame change, nothing else), is kept through a save, and the others are theirs
+// to switch between; a driver not yet known can't buy one.
+void pennant()
+{
+    auto shop = [](int rep, int pick, uint16_t *frame) {
+        static Scene s;
+        s = Scene();
+        poke<int32_t>(s.blob, AT_REP, rep);
+        poke<int32_t>(s.blob, AT_MARKS, 500);
+        s.load();
+        s.g->debug(7, M_PAINT3);
+        Input in;
+        in.choice = pick;
+        s.step(in);
+        if (frame) {
+            s.g->render(frame);
+        }
+        return &s;
+    };
+    static uint16_t orange[480 * 480], red[480 * 480];
+    shop(800, -1, orange);
+    Scene *s = shop(800, 3, red);
+    const games::Menu *m = s->g->menu();
+    const Hud h = s->hud();
+    int changed = 0;
+    for (int i = 0; i < 480 * 480; ++i) {
+        changed += orange[i] != red[i];
+    }
+    static uint8_t b[2048];
+    const int at = record_at(b, s->save(b), TAG_PENNANT);
+    const bool bought = m && !strcmp(m->row[2], "Pennant: Red") && m->enabled[2] && !strcmp(m->row[3], "New pennant: Yellow") && h.score == 380 &&
+                        at > 0 && b[at] == 1 && b[at + 1] == 3;
+    memcpy(s->blob, b, sizeof(b));
+    s->n = s->save(s->blob);
+    s->load();
+    s->g->debug(7, M_PAINT3);
+    const bool kept = !strcmp(s->g->menu()->row[2], "Pennant: Red");
+    Input back;
+    back.choice = 2;
+    s->step(back);
+    const bool switched = !strcmp(s->g->menu()->row[2], "Pennant: Orange") && s->hud().score == 380;
+    s = shop(700, 3, nullptr);
+    m = s->g->menu();
+    const bool unknown = m && !m->enabled[3] && !strcmp(m->note[3], "750 rep") && s->hud().score == 500 && !strcmp(m->row[2], "Pennant: Orange");
+    printf("    a red pennant for 120 Marks: %d pixels of the frame changed\n", changed);
+    check(bought && changed > 0 && changed < 400 && kept && switched && unknown, "a pennant for the aerial: bought when well known, flown, kept, switched");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -575,6 +625,7 @@ int main()
     self_reliant();
     standing();
     trail_pay();
+    pennant();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
