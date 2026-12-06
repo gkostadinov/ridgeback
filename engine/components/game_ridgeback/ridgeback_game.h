@@ -1172,9 +1172,10 @@ private:
     {
         return std::clamp(float(rep_ - REP_GATE[NREGIONS - 1]) / 750.f, 0.f, 1.f);
     }
-    int fragile_pay() const  // what a fragile load pays over a plain one (%)
+    static constexpr int FRAGILE_PAY = 30;  // what a fragile load pays anyone over a plain one (%)
+    int fragile_pay() const  // what it pays you (%)
     {
-        return 30 + int(40 * standing());
+        return FRAGILE_PAY + int(40 * standing());
     }
     void make_offers(int camp);
 

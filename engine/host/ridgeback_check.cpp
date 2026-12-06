@@ -564,7 +564,7 @@ void standing()
             s.step(tap);
             s.step(pick);
             const games::Menu *m = s.g->menu();
-            b.says = b.says || (m && strstr(m->body, "Known as you are, fragile loads pay +70%"));
+            b.says = b.says || (m && strstr(m->body, "Known as you are, fragile loads pay +70%, not the usual +30%."));
             for (int r = 0; r < 3 && m && m->open; ++r) {
                 b.frag[jobs][r] = strstr(m->sub[r], " fragile crate") != nullptr;  // (the row is the place; the load under it)
                 b.pay[jobs][r] = atoi(m->note[r] + 1);
@@ -5083,6 +5083,31 @@ void postcards_taken()
           "land, in the album; kept, a new land's afresh");
 }
 
+// The job board speaks of standing once it pays: to 768 reputation a fragile load pays +30%, as it does every driver,
+// and nothing is said; from 769 it pays more, and the board says how much over the usual.
+void standing_said()
+{
+    constexpr int REPS[] = {751, 768, 769, 1500};
+    static char said[4][160];
+    for (int k = 0; k < 4; ++k) {
+        Scene s;
+        poke<int32_t>(s.blob, AT_REP, REPS[k]);
+        s.blob[AT_OPENED] = 4;
+        s.load();
+        Input tap, pick;
+        tap.action = true, pick.choice = 0;
+        s.step(tap);
+        s.step(pick);
+        const games::Menu *m = s.g->menu();
+        snprintf(said[k], sizeof(said[k]), "%s", m && m->open && !strcmp(m->title, "Job board") ? m->body : "");
+        printf("    %d: \"%s\"\n", REPS[k], said[k]);
+    }
+    check(said[0][0] && said[1][0] && !strstr(said[0], "Known") && !strstr(said[1], "Known") &&
+          strstr(said[2], " Known as you are, fragile loads pay +31%, not the usual +30%.") &&
+          strstr(said[3], " Known as you are, fragile loads pay +70%, not the usual +30%."),
+          "the job board names what standing adds to fragile pay, and says nothing while it adds none");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -5168,6 +5193,7 @@ int main()
     land_card_back();
     outlines_go_first();
     settings_note();
+    standing_said();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

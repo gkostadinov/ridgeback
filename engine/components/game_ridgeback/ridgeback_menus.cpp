@@ -575,9 +575,9 @@ void Ridgeback::open_menu(MenuKind k)
         } else {
             snprintf(menu_.body, sizeof(menu_.body), "Pay grows with the distance and the region. The rack carries %d crate%s.", crates_max(),
                      crates_max() > 1 ? "s" : "");
-            if (standing() > 0) {  // (well known: fragile loads trusted to you more, and for more)
-                snprintf(menu_.body, sizeof(menu_.body), "Pay grows with the distance and the region. The rack carries %d crate%s. Known as you are, fragile loads pay +%d%%.",
-                         crates_max(), crates_max() > 1 ? "s" : "", fragile_pay());
+            if (fragile_pay() > FRAGILE_PAY) {  // (well known: fragile loads trusted to you more, and for more; said once it pays)
+                snprintf(menu_.body, sizeof(menu_.body), "Pay grows with the distance and the region. The rack carries %d crate%s. Known as you are, fragile loads pay +%d%%, not the usual +%d%%.",
+                         crates_max(), crates_max() > 1 ? "s" : "", fragile_pay(), FRAGILE_PAY);
             }
         }
         for (int i = 0; i < 3; ++i) {
