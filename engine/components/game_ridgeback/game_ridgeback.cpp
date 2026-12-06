@@ -67,8 +67,9 @@ void Ridgeback::start(bool demo, bool keep_land)
     way_n_ = way_n_open_ = 0;  // (Easy's way along the trails: the last driver's no more)
     engine_on_ = true, stall_t_ = 0;
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
-    album_seen_ = album_photos_ = 0;  // (nor an animal in the album)
-    stamps_n_ = stamped_ = golds_ = 0, end_land_ = 0;  // (nor a land in the passport; this one's counts from its start)
+    album_seen_ = album_photos_ = 0, album_later_[0] = album_later_[1] = 0;  // (nor an animal in the album)
+    stamps_n_ = stamped_ = golds_ = 0;  // (nor a land in the passport; this one's counts from its start)
+    end_land_ = 0, end_days0_ = 0, end_m0_ = end_wait_ = 0, end_tows0_ = 0, end_state_ = 0;
     cards_ = card_told_ = 0, postcards_ = 0;  // (nor a postcard)
     days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
@@ -631,10 +632,10 @@ void Ridgeback::save_records(Writer &w) const
     });
     // albums and the expedition's end
     put_record(w, TAG_ALBUM, [&](Writer & rec) {
-        rec.put(album_seen_);
-        rec.put(album_photos_);
-        rec.put(species_);
-        rec.put(photos_);
+        rec.put(uint16_t(album_seen_ | album_later_[0]));
+        rec.put(uint16_t(album_photos_ | album_later_[1]));
+        rec.put(uint16_t(species_ | album_later_[2]));
+        rec.put(uint16_t(photos_ | album_later_[3]));
     });
     put_record(w, TAG_LAND_END, [&](Writer & rec) {
         rec.put(end_land_);
@@ -735,10 +736,12 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
     // albums and the expedition's end
     case TAG_ALBUM: {
         const uint16_t seen = r.get<uint16_t>(), shot = r.get<uint16_t>(), here = r.get<uint16_t>(), here_shot = r.get<uint16_t>();
-        const int all = (1 << NSPECIES) - 1;  // (a later build's kinds: not this one's)
+        const int all = (1 << NSPECIES) - 1;  // (a later build's kinds: not this one's, kept for it)
         if (r.ok) {
             album_seen_ = uint16_t((album_seen_ | seen) & all), album_photos_ = uint16_t((album_photos_ | shot) & all);
             species_ = uint16_t((species_ | here) & all), photos_ = uint16_t((photos_ | here_shot) & all);
+            album_later_[0] = uint16_t(seen & ~all), album_later_[1] = uint16_t(shot & ~all);
+            album_later_[2] = uint16_t(here & ~all), album_later_[3] = uint16_t(here_shot & ~all);
         }
         break;
     }
@@ -805,6 +808,7 @@ void Ridgeback::reset_records()
     save_build_ = 0;  // (none: a build from before it)
     // albums and the expedition's end
     album_seen_ = species_, album_photos_ = photos_;  // (none kept: the land's own)
+    memset(album_later_, 0, sizeof(album_later_));
     // (none: the land counted from the expedition's start, its ending to come; no stamp kept)
     end_land_ = world_.seed(), end_days0_ = 0, end_m0_ = 0, end_tows0_ = 0, end_state_ = 0;
     stamps_n_ = stamped_ = golds_ = 0;
@@ -1856,6 +1860,7 @@ void Ridgeback::new_expedition(uint32_t land, float rough, bool mixed)
     job_ = Job{};
     pin_on_ = false;
     ch_found_ = ch_done_ = crates_ = summits_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
+    album_later_[2] = album_later_[3] = 0;  // (a later build's kinds seen in the last land)
     beaten_ = clean_paid_ = 0, best_day_ = 0;
     restored_ = 0;
     memset(supplies_, 0, sizeof(supplies_));
@@ -1918,6 +1923,7 @@ void Ridgeback::new_land(bool own)
     pin_on_ = false;
     salvaged_ = 0, tow_ = -1, tow_free_ = false;
     ch_found_ = ch_done_ = crates_ = summits_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, opened_ = 1, rep_ = 0;
+    album_later_[2] = album_later_[3] = 0;  // (a later build's kinds seen in the last land)
     beaten_ = clean_paid_ = 0;  // (this land's trails; a best's day goes on)
     restored_ = 0;
     memset(supplies_, 0, sizeof(supplies_));

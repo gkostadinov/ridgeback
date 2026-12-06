@@ -951,6 +951,9 @@ private:
     // ---- albums and the expedition's end -------------------------------------------------------------
     // the album, kept from land to land (a new driver's afresh): every kind seen and photographed (by Species)
     uint16_t album_seen_ = 0, album_photos_ = 0;
+    // a later build's kinds in its save (the album's seen and photographed, the land's seen and photographed): never
+    // shown here, written back as they came, so its album goes through this build whole
+    uint16_t album_later_[4] = {};
     // a shower over the desert now and then (its own: the woods' rain stops at its edge), and how long since rain fell
     // on the desert (s): its tortoises come out after rain
     bool desert_shower_ = false;

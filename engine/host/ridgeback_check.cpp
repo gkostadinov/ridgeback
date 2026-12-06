@@ -4147,6 +4147,44 @@ void trunk_stays_behind()
     check(felled == 3 && left == 3, "a gale's tree down stays in its own land: none in the next one, nor in its save");
 }
 
+// A later build's animals (kinds this one hasn't, in its save's album record) go through this build: never shown or
+// counted here, written back as they came; a new land here leaves behind only the last land's, the album keeps them.
+void album_later_kinds()
+{
+    using namespace games::rb;
+    constexpr uint16_t LATER = 0xFC00;  // (kinds 10-15)
+    Scene s;
+    s.load();
+    static uint8_t b[2048], again[2048];
+    int n = s.save(b), at = 0;
+    const bool had = save_record(b, n, TAG_ALBUM, &at) != nullptr;
+    for (int k = 0; had && k < 4; ++k) {  // (the album's seen and photographed, the land's)
+        poke<uint16_t>(b, at + 3 + 2 * k, uint16_t(peek<uint16_t>(b, at + 3 + 2 * k) | LATER));
+    }
+    auto later = [&](int n2, int k) {  // (the later kinds in the save's record: field k)
+        int a = 0;
+        return save_record(again, n2, TAG_ALBUM, &a) ? peek<uint16_t>(again, a + 3 + 2 * k) & LATER : -1;
+    };
+    auto g = games::make_ridgeback();
+    g->reset(2, false);
+    const bool loaded = g->load(b, n);
+    g->debug(7, M_RECORDS);
+    const int shown = atoi(g->menu()->note[1]);  // (the album's row: "0 of 10")
+    n = g->save(again, sizeof(again));
+    const bool kept = later(n, 0) == LATER && later(n, 1) == LATER && later(n, 2) == LATER && later(n, 3) == LATER;
+    Input pick;
+    pick.choice = 0;
+    g->debug(7, M_CONFIRM);  // (a new land, the family's next: two taps)
+    g->step(DT, pick);
+    g->step(DT, pick);
+    g->take_events();
+    n = g->save(again, sizeof(again));
+    const bool next = later(n, 0) == LATER && later(n, 1) == LATER && later(n, 2) == 0 && later(n, 3) == 0;
+    printf("    a later build's six kinds in the album: %d shown here; saved again %s; after a new land here %s\n", shown, kept ? "all kept" : "lost",
+           next ? "the album's kept, the last land's left" : "wrong");
+    check(had && loaded && shown == 0 && kept && next, "a later build's animals go through this build in the album, never shown here");
+}
+
 // Places that look as their names say: The Snowcat, The Lost Bus and The Hay Wain each their own (all three were the
 // same teal pickup), Old Windpump a windpump (a fire lookout), Ivy Bridge its own bridge (the desert's red arch), a
 // lookout still a lookout; every look some name's. In the first land and 24 more (half of mixed places) each place's
@@ -4874,6 +4912,7 @@ int main()
     expedition_complete();
     postcards_taken();
     trunk_stays_behind();
+    album_later_kinds();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
