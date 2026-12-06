@@ -91,7 +91,8 @@ void rb_input_haptic_level(int level);
 // A buzz (strong: a knock, else a tick).
 void rb_input_haptic(bool strong);
 // A developer's command from the RPC 0x4744/49 (two bytes: op, arg), for the game's debug(); true once per
-// command (then it is cleared).
+// command (then it is cleared). One at a time: one sent while another waits is refused (the RPC answers
+// ESP_ERR_INVALID_STATE), so take it each frame.
 bool rb_input_dev(int *op, int *arg);
 
 #ifdef __cplusplus

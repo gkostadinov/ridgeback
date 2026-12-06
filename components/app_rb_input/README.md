@@ -17,6 +17,9 @@ publishes snapshots under a spinlock.
 - **Scripted touch:** ESP-Iris RPC 0x4744/48, the format Glimdock's shell uses
   (keyframes of 11 bytes: ms u16, fingers u8, x/y i16 for two points), replaces
   the panel's fingers while it plays. For tests without a finger on the glass.
+- **A developer's command:** ESP-Iris RPC 0x4744/49, two bytes (op, arg), for
+  the game (`rb_input_dev()`, once each). One at a time: one sent while another
+  still waits is refused (`ESP_ERR_INVALID_STATE`), never put over it.
 - **Interaction module:** a second task (`rb_module`, priority 4) looks for the
   module in either slot (a short look every 5 s), then reads its buttons every
   15 ms; `rb_input_buttons()` gives them (the game's pedals). Pulled out, it is

@@ -45,6 +45,11 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   condition in percent (0: wrecked), and `debug 94 N` drops the truck from N
   tenths of a metre where it stands: a landing to feel, the motor as hard as
   the fall (`Hud::thud`).
+- **Debug ops:** the dev RPC's (`debug N A`) are taken as each frame begins, in
+  any mode, one at a time: one sent while another waits is refused with an
+  error, and each taken is answered by its log line (`debug N ...`). The app's
+  own (50, 51, 90, 91) act in any mode; the game's (`Game::debug`, 92 to 94
+  and the rest) only while driving, else `debug N A: not taken: drive first`.
 - **The battery:** its charge (the gauge's) on the title and the pause card.
   At 15% they say it is low; at 5% while playing, the game is saved and
   paused (once, until it charges).
@@ -101,8 +106,10 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   pause card while they drive); one refused for room is tried again only once
   more room is free, and the log says so once for each change in the room.
   The saves go ahead while a copy waits: until it is kept, it is only in RAM.
-- **Test mode:** `debug 50` (the dev RPC, while driving) keeps the game as it
-  is, then nothing at all is written: main.c's `want_` callbacks drop what is
+- **Test mode:** `debug 50` (in any mode) keeps the driver's game as it
+  stands (their expedition while it is up: driving, counting in or paused; on
+  the title, whose land isn't theirs, their save as it was last kept), then
+  nothing at all is written: main.c's `want_` callbacks drop what is
   asked for (never queued, nor tried again later; each kind said once in the
   log), what was asked for before still goes through, the controllers' bonds
   are held (`rb_pad_keep_bonds`) and Vibe Mode doesn't leave (it writes the
@@ -113,8 +120,9 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   (`want_reload`, after the writes asked for before the test; one of those
   that didn't go through is given as it waits, and still tried again with the
   next save) and the game takes them in place of all the tests changed, made
-  anew, the expedition going on from the driver's save as Play has it (a land
-  made: seconds); then writes go on. A restart ends it too. ESP-Iris's own
+  anew: an expedition up (or Play pressed) goes on from the driver's save as
+  Play has it (a land made: seconds), the title (or leaving for it) is the
+  title; then writes go on. A restart ends it too. ESP-Iris's own
   writes (the install accepted at start, its crash-loop count, the
   installer's calls) aren't the game's and go on.
 - **Dependencies:** app_rb_engine, app_rb_display, app_rb_hud, app_rb_input,

@@ -2578,6 +2578,45 @@ void update_brightness(int64_t now)
     rb_display_brightness(S.bright_now);
 }
 
+// A developer's op (the dev RPC: one at a time, each answered by its log line), taken as each frame begins, in every
+// mode, so none waits in its place: the app's own (test mode, the heat's test, the speaker's sweep) act anywhere; the
+// game's (Game::debug) only while driving (not under the scan's card), else dropped with a word.
+void take_dev()
+{
+    int op, arg;
+    if (!rb_input_dev(&op, &arg)) {
+        return;
+    }
+    if (op == 90) {  // (a test of the heat: these degrees added to the chip's from now; 0 ends it)
+        S.heat_test = std::clamp(arg, 0, 60), S.heat_at = 0;
+        ESP_LOGI(TAG, "debug 90: the chip read %d C warmer", S.heat_test);
+    } else if (op == 91) {  // (the speaker's low end: a sweep, 60 Hz to 2 kHz over 16 s; again stops it)
+        rb_audio_sweep();
+        ESP_LOGI(TAG, "debug 91: the speaker's sweep");
+    } else if (op == 50 && !testing.load()) {  // (test mode: the driver's game kept as it stands, then nothing written until 51)
+        // (their expedition, while it is up: driving, counting in, paused. On the title the game is the title's land,
+        // never theirs: their save is as it was last kept, asked for as it was made)
+        const bool theirs = S.mode != Mode::Title;
+        if (theirs) {
+            keep_save();
+        }
+        testing.store(++S.tests);
+        rb_pad_keep_bonds(false);  // (a controller paired meanwhile: not remembered)
+        ESP_LOGI(TAG, "debug 50: test mode %u on: %s, then nothing written until debug 51 or a restart", unsigned(S.tests),
+                 theirs ? "the game kept as it is" : "the driver's save as last kept (the title's land isn't theirs)");
+    } else if (op == 51 && testing.load() && !S.test_leaving && S.cfg.want_reload) {  // (its end: what is kept, read again)
+        S.test_leaving = true;
+        S.cfg.want_reload();
+        ESP_LOGI(TAG, "debug 51: test mode %u ending: what is kept read again", unsigned(testing.load()));
+    } else if (op == 50 || op == 51) {
+        ESP_LOGI(TAG, "debug %d: test mode %s", op, !testing.load() ? "isn't on" : op == 50 ? "is on already" : "is ending already");
+    } else if (S.mode != Mode::Play || S.scanning) {
+        ESP_LOGI(TAG, "debug %d %d: not taken: drive first", op, arg);
+    } else {
+        ESP_LOGI(TAG, "debug %d %d: %s", op, arg, S.game->debug(op, arg) ? "done" : "not known");
+    }
+}
+
 void game_task(void *)
 {
     S.game = games::make_ridgeback();
@@ -2594,6 +2633,7 @@ void game_task(void *)
         const int64_t now = esp_timer_get_time();
         const float dt = std::min(0.1f, float(now - last) / 1e6f);
         last = now;
+        take_dev();  // (a developer's op: in every mode, as the frame begins)
         rb_touch_t touch;
         rb_motion_t motion;
         rb_input_touch(&touch);
@@ -2807,28 +2847,6 @@ void game_task(void *)
                     } else if (pressed & (RB_PAD_B2 | RB_PAD_START)) {
                         in.choice = -2;
                     }
-                }
-            }
-            if (int op, arg; rb_input_dev(&op, &arg)) {
-                if (op == 90) {  // (a test of the heat: these degrees added to the chip's from now; 0 ends it)
-                    S.heat_test = std::clamp(arg, 0, 60), S.heat_at = 0;
-                    ESP_LOGI(TAG, "debug 90: the chip read %d C warmer", S.heat_test);
-                } else if (op == 91) {  // (the speaker's low end: a sweep, 60 Hz to 2 kHz over 16 s; again stops it)
-                    rb_audio_sweep();
-                    ESP_LOGI(TAG, "debug 91: the speaker's sweep");
-                } else if (op == 50 && !testing.load()) {  // (test mode: the game kept as it is, then nothing written until 51)
-                    keep_save();
-                    testing.store(++S.tests);
-                    rb_pad_keep_bonds(false);  // (a controller paired meanwhile: not remembered)
-                    ESP_LOGI(TAG, "debug 50: test mode %u on: the game kept as it is, then nothing written until debug 51 or a restart", unsigned(S.tests));
-                } else if (op == 51 && testing.load() && !S.test_leaving && S.cfg.want_reload) {  // (its end: what is kept, read again)
-                    S.test_leaving = true;
-                    S.cfg.want_reload();
-                    ESP_LOGI(TAG, "debug 51: test mode %u ending: what is kept read again", unsigned(testing.load()));
-                } else if (op == 50 || op == 51) {
-                    ESP_LOGI(TAG, "debug %d: test mode %s", op, !testing.load() ? "isn't on" : op == 50 ? "is on already" : "is ending already");
-                } else {
-                    ESP_LOGI(TAG, "debug %d %d: %s", op, arg, S.game->debug(op, arg) ? "done" : "not known");
                 }
             }
             in.camera = rb_camera_fitted();  // (the paint shop can scan a colour)
