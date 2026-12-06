@@ -997,6 +997,7 @@ void Ridgeback::open_menu(MenuKind k)
             if (!(vehicles_ >> truck_peek_ & 1) && own >= 0 && len > 0) {  // (not yours yet: its own part, which it comes with)
                 char with[48];
                 const int n = snprintf(with, sizeof(with), " Comes with %s: %s.", PARTS[own].name, PARTS[own].what[2]);
+                with[12] = char(tolower(with[12]));  // (the part's name mid-sentence: "Comes with tyres")
                 if (n > 0 && len + n < int(sizeof(menu_.body))) {
                     memcpy(menu_.body + len, with, size_t(n) + 1);
                     len += n;

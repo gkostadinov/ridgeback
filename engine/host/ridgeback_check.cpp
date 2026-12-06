@@ -2280,7 +2280,7 @@ void trucks()
     Input pick;
     pick.choice = 1;
     g->step(DT, pick);  // its card
-    const bool told = strstr(m->body, "Comes with Tyres: Mud 33") != nullptr;
+    const bool told = strstr(m->body, "Comes with tyres: Mud 33.") != nullptr;
     for (int i = 0; i < 3; ++i) {
         g->step(DT, pick);  // bought; its card again; driven
         g->take_events();
