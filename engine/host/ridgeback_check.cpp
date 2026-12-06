@@ -3052,11 +3052,13 @@ void land_weather_and_places()
     const int n2 = g2->save(again, sizeof(again));
     const uint8_t *made2 = save_record(again, n2, games::rb::TAG_LAND, &at);
     bool mixed_again = kept && made2 && made2[0] == 1;
-    save_record(reach[0], reach_n[0], games::rb::TAG_LAND, &at);
-    memmove(reach[0] + at, reach[0] + at + 4, size_t(reach_n[0] - at - 4));  // (the record taken out: a save from before it)
+    // (a save from before the record: one of your own land's. The family's are made one way only: one of theirs
+    // without it went through an older build, and comes back as it was, older_build()'s)
+    const uint8_t *own_made = save_record(reach[2], reach_n[2], games::rb::TAG_LAND, &at);
+    memmove(reach[2] + at, reach[2] + at + 4, size_t(reach_n[2] - at - 4));  // (the record taken out: a save from before it)
     auto g3 = games::make_ridgeback();
     g3->reset(2, false);
-    const bool older = made && g3->load(reach[0], reach_n[0] - 4);
+    const bool older = own_made && g3->load(reach[2], reach_n[2] - 4);
     const int n3 = g3->save(again, sizeof(again));
     const uint8_t *made3 = save_record(again, n3, games::rb::TAG_LAND, &at);
     const bool as_then = older && made3 && made3[0] == 0;
@@ -3109,6 +3111,50 @@ void land_weather_and_places()
            unlike, twice, no_cabin);
     check(mixed_again && as_then && first && unlike == 0 && twice == 0 && no_cabin == 0 && lookouts == 0 && own * 4 >= regions * 3,
           "a new land's places mixed, each name its own kind, kept so in a save; a save from before and the first land as made then");
+}
+
+// The family's later land through an older build (0.3.0, or another app on the same save): it keeps the save's fields
+// but none of its records, how the land was made among them. The family's lands are made one way only, so it comes
+// back the same land, its trails as they were (their names in order, in the save again), and every driver's times
+// on them kept on the board (another land's trails would have them gone, as of another shape).
+void older_build()
+{
+    static uint8_t blob[2048], old[2048], again[2048], board[games::RIDGEBACK_BOARD_CAP], after[games::RIDGEBACK_BOARD_CAP];
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    g->debug(7, 8);  // the new expedition card (M_CONFIRM)
+    Input pick;
+    pick.choice = 0;  // a new land, same trucks: the family's next
+    g->step(DT, pick);
+    g->step(DT, pick);  // (tapped again: it ends this expedition)
+    g->take_events();
+    for (int t = 0; t < 3; ++t) {
+        g->debug(10, (600 + 50 * t) * 16 + t);  // (a run on each of its first three trails: a minute and more)
+    }
+    uint32_t seq = 0;
+    const int bn = games::ridgeback_board_get(*g, board, sizeof(board), &seq);
+    const int n = g->save(blob, sizeof(blob)), notes_at = n > 5 ? n - 5 - blob[n - 5] : 0;
+    int at = 0;
+    const uint8_t *made = save_record(blob, n, games::rb::TAG_LAND, &at), *names = save_record(blob, n, games::rb::TAG_TRAILS, &at);
+    const bool family = made && made[0] == 1 && names && blob[SAVE_GEN + 2] == 1 && notes_at > RECORDS && bn > 0;
+    // as an older build keeps it: its fields and the title's notes, no records, laid out by its rules (gen 20)
+    memcpy(old, blob, RECORDS);
+    memcpy(old + RECORDS, blob + notes_at, size_t(n - notes_at));
+    const int on = RECORDS + n - notes_at;
+    set16(old, SAVE_GEN, 20);
+    auto h = games::make_ridgeback();
+    const bool loaded = family && h->resume(1, old, on);
+    static const char *const DRIVERS[4] = {"Fox", "Hawk", "Owl", "Wolf"};
+    uint32_t seen = ~games::ridgeback_board_set(*h, board, bn, 0, DRIVERS);  // (the board given as the app gives it, after the load)
+    const int an = games::ridgeback_board_get(*h, after, sizeof(after), &seen);
+    const int n2 = h->save(again, sizeof(again));
+    const uint8_t *made2 = save_record(again, n2, games::rb::TAG_LAND, &at), *names2 = save_record(again, n2, games::rb::TAG_TRAILS, &at);
+    const bool same = loaded && made2 && made2[0] == 1 && names2 && names2[0] == names[0] && !memcmp(names2, names, size_t(names[0]) + 1);
+    const bool kept = an == bn && !memcmp(after, board, size_t(bn));
+    printf("    the family's first later land, its records gone (gen 20): %s, its %d trails %s; the board %d of %d bytes kept\n", same ? "made mixed" : "made otherwise",
+           names ? names[0] : 0, same ? "the same" : "not the same", kept ? an : 0, bn);
+    check(family && same && kept, "the family's later land through an older build: the same land, its trails' times kept on the board");
 }
 
 int main()
@@ -3168,6 +3214,7 @@ int main()
     one_sun();
     salvage();
     family_end();
+    older_build();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

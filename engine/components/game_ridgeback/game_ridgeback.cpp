@@ -228,7 +228,10 @@ bool Ridgeback::load(const uint8_t *d, int size)
     days_ = days, daily_done_ = daily_done, dailies_ = dailies, daily_told_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
     welcome_ = false;
-    bool mixed = false;  // (how the land was made, read before it is made again: a save without it, as made then)
+    // how the land was made, read before it is made again: a save without it, as made then. But the family's lands
+    // are made only with their places mixed, so one of theirs without it went through an older build (which keeps no
+    // record it doesn't know): made as it was, its trails and their times on the board with it
+    bool mixed = lands >= 1 && lands < 200 && seed == family_land(lands);
     for (int i = 0; i < n_records; ++i) {
         if (records[i].tag == TAG_LAND && records[i].len >= 1) {
             mixed = (records[i].d[0] & 1) != 0;
