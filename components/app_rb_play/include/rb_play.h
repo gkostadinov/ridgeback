@@ -81,7 +81,8 @@ typedef struct {
     void (*want_copy)(int driver, const uint8_t *data, int len);
     void (*want_last)(int driver, const uint8_t *data, int len);  // keep this as the driver's last expedition (NULL: none)
     // Test mode ended (the game's debug 51): read what is kept again, as for rb_play_start, and give it to
-    // rb_play_reload once the writes asked for before the test began are done.
+    // rb_play_reload once the writes asked for before the test began are done (one that didn't go through: as it
+    // waits to be tried again).
     void (*want_reload)(void);
 } rb_play_config_t;
 

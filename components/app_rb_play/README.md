@@ -104,11 +104,12 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   nothing is saved"; the game's own debug ops then work on a copy that is
   thrown away. `debug 51` ends it: app_main reads the saves, the last
   expeditions, the photos, the trail board and the settings again
-  (`want_reload`, after the writes asked for before the test) and the game
-  takes them in place of all the tests changed, made anew, the expedition
-  going on from the driver's save as Play has it (a land made: seconds); then
-  writes go on. A restart ends it too. ESP-Iris's own writes (the install
-  accepted at start, its crash-loop count, the installer's calls) aren't the
-  game's and go on.
+  (`want_reload`, after the writes asked for before the test; one of those
+  that didn't go through is given as it waits, and still tried again with the
+  next save) and the game takes them in place of all the tests changed, made
+  anew, the expedition going on from the driver's save as Play has it (a land
+  made: seconds); then writes go on. A restart ends it too. ESP-Iris's own
+  writes (the install accepted at start, its crash-loop count, the
+  installer's calls) aren't the game's and go on.
 - **Dependencies:** app_rb_engine, app_rb_display, app_rb_hud, app_rb_input,
   app_rb_camera.

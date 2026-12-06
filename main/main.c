@@ -626,10 +626,46 @@ static void give_kept(rb_play_config_t *c)
     c->board_locked = M.board_locked;
 }
 
+// What was asked for before test mode began and still waits to be tried again (a save, a last expedition or a photo that
+// didn't go through; the trail board as the game last gave it), put in place of what reload() read: the game goes on
+// as it was kept, as it would have without the test, and they are written with the next save. How many.
+static int as_kept(void)
+{
+    int n = 0;
+    for (int d = 0; d < RB_DRIVERS; ++d) {
+        taskENTER_CRITICAL(&M.lock);
+        if (M.save_len[d] > 0 && !M.locked[d]) {
+            memcpy(M.loaded[d], M.save[d], (size_t)M.save_len[d]);
+            M.loaded_len[d] = M.save_len[d], ++n;
+        }
+        if (M.last_new_len[d] >= 0) {  // (0: none kept, its key to be erased)
+            if (M.last_new_len[d] > 0) {
+                memcpy(M.last[d], M.last_new[d], (size_t)M.last_new_len[d]);
+            }
+            M.last_len[d] = M.last_new_len[d], ++n;
+        }
+        if ((M.photo_want >> d & 1) && M.photo[d]) {
+            M.has_photo[d] = !(M.photo_gone >> d & 1);
+            if (M.has_photo[d]) {
+                memcpy(M.photo[d], M.photo_new[d], RB_PHOTO_BYTES);
+            }
+            ++n;
+        }
+        taskEXIT_CRITICAL(&M.lock);
+    }
+    taskENTER_CRITICAL(&M.lock);
+    if (M.board_new_len > 0 && M.board && !M.board_locked) {  // (the one in flash, or newer: its write didn't go through)
+        memcpy(M.board, M.board_new, (size_t)M.board_new_len);
+        M.board_len = M.board_new_len;
+    }
+    taskEXIT_CRITICAL(&M.lock);
+    return n;
+}
+
 // Test mode's end (the game's debug 51): the saves, the last expeditions, the photos, the trail board and the
 // settings read again as at start, and given to the game in place of all the tests changed. Last in app_main's round:
-// what was asked for before the test began is in flash first. Not read (no memory, or NVS not open): the game stays
-// in test mode, and debug 51 tries again.
+// what was asked for before the test began is in flash first, and one that didn't go through is given as it waits
+// (as_kept). Not read (no memory, or NVS not open): the game stays in test mode, and debug 51 tries again.
 static void reload(void)
 {
     nvs_handle_t h;
@@ -652,9 +688,10 @@ static void reload(void)
         kept.prefs.volume = (uint8_t)M.volume;
         load_saved(&kept.prefs);
         load_board();
+        const int waiting = as_kept();
         give_kept(&kept);
-        ESP_LOGI(TAG, "test mode's end: saved games read again: %d, %d, %d, %d bytes; driver %d", M.loaded_len[0], M.loaded_len[1], M.loaded_len[2],
-                 M.loaded_len[3], kept.prefs.driver + 1);
+        ESP_LOGI(TAG, "test mode's end: saved games read again: %d, %d, %d, %d bytes; driver %d; %d still to be written, given as kept", M.loaded_len[0],
+                 M.loaded_len[1], M.loaded_len[2], M.loaded_len[3], kept.prefs.driver + 1, waiting);
     } else {
         ESP_LOGW(TAG, "test mode's end: the saved games weren't read again (%s)", esp_err_to_name(err));
     }
