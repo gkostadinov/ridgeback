@@ -14,7 +14,7 @@ components and on a desktop (tests, screenshots).
 | Component | What it is |
 | --- | --- |
 | `components/games_engine` | The engine: `games_3d` (camera, projection, clipped polygon and span fillers, glows), `games_light` (sun, sky light, fog), `games_sky` (gradients, clouds, a horizon the land covers), `games_terrain` (a cached height field, per-cell caches, a far-to-near scene), `games_model` (convex parts with decals, ordered by separating planes; a wheel builder), `games_fx` (dust, spray, chunks, splats, tracks, ripples, weather motes), `games_vehicle` (a 4x4 on springs, dampers and anti-roll bars, rim-sampled wheels, open or locked diffs, low range, aired tyres, tyres that dig into soft ground, a winch) and `games_vehicle_fx` (what tyres throw up and what a body wears), and `games_audio` (a 48 kHz sound mixer: two effect voices, an engine, tyre crunch by surface, water, a winch's ratchet and creak, a sound bed of wind, rain, birds, crickets and a falls' roar, and a sparse generative music; integer maths in the sample loop). `games_engine.h` is the game interface. |
-| `components/game_ridgeback` | Ridgeback: an off-road expedition across four regions (jobs, challenge trails, meteorites, crates, cabins, three trucks, a garage, saves). Every land is generated from a seed (its ground, mud, rocks, woods, places and names); a far land shows the view from the hilltops when the frame time allows. |
+| `components/game_ridgeback` | Ridgeback: an off-road expedition across four regions (jobs, challenge trails, meteorites, crates, cabins, five trucks, a garage, saves). Every land is generated from a seed (its ground, mud, rocks, woods, places and names); a far land shows the view from the hilltops when the frame time allows. |
 
 ## The game interface
 

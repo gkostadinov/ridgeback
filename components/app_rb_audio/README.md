@@ -55,10 +55,13 @@ mixer (`games_audio.h`, `games::Mixer`). The mixer does the following:
   the music off, the title's and the run's pulse with it; everything else
   plays on.
 
-A worker task (`rb_audio`, priority 5, core 0) owns the mixer. The game's calls
+A worker task (`rb_audio`, priority 9, core 0) owns the mixer: over the panel's
+sender (`rb_send`, 8, on the same core), whose blends under a card over the
+whole screen are long enough to starve a lower task (the engine's note broke
+up). A block's mix is short and the DMA holds about 30 ms. The game's calls
 pack their levels into atomics and return at once. The worker:
 
-- hands the mixer the current state every 256 samples (about 5 ms);
+- hands the mixer the current state every 128 samples (about 2.7 ms);
 - writes the output as stereo;
 - keeps the speaker open while anything sounds, and closes it after about
   0.6 s of quiet.

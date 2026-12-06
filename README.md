@@ -42,9 +42,10 @@ python ../../mosaico.py iris app-update --project . --skip-build --timeout 300
 
 | Path | Purpose |
 | --- | --- |
-| `main/main.c` | Start-up order; the saved games, settings and badge photos (written on its internal stack); the game's and the speaker's log lines (printed on its task) |
+| `main/main.c` | Start-up order and the install's healthy mark; the saved games, settings, badge photos and trail board the game asks for (written on its internal stack), and leaving for Vibe Mode; the game's and the speaker's log lines (printed on its task) |
 | `components/app_rb_display` | The panel: sender, doubling, screenshots |
 | `components/app_rb_input` | Touch, IMU, scripted touch; the Interaction module (buttons, LEDs, light and motion sensors); the Joystick module |
+| `components/app_rb_pad` | A Bluetooth LE game controller (NimBLE, ESP-IDF's HID host) |
 | `components/app_rb_camera` | The camera module: its view as a small picture, open only while a card wants it |
 | `components/app_rb_net` | Wi-Fi (Vibe Mode's network) |
 | `components/app_rb_play` | The game's loop, controls, title, pause, HUD and menus |
