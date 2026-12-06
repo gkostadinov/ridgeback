@@ -25,8 +25,7 @@ const char *region_name(int r);
 
 struct Palette {
     uint32_t zenith, haze, far_hills, near_hills, cloud;
-    V3 sun;
-    uint32_t sun_col, amb_col;
+    uint32_t sun_col, amb_col;  // (the sun's way across the sky is the whole land's: Ridgeback::set_light)
     float sun_k, amb_k, fog0, fog1;
     uint32_t ground[3], high[2], tuft, flower, trail[2], soft[2], stone[2], strata, bank[2], water, rock[2], track;
 };
@@ -149,9 +148,12 @@ struct TreeSlot {
 class World : public VehicleWorld, public WheelFxWorld {
 public:
     // A land from its seed. rough (0..1) grows with each new land the garage crosses to: more mud and rock on
-    // the trails, softer mud (0, the first land, as it always was). The land already built: nothing to do (false),
-    // as all of it follows from these two (on the board, making one takes seconds).
-    bool build(uint32_t seed, float rough = 0);
+    // the trails, softer mud (0, the first land, as it always was). mixed: each region's places drawn from all its
+    // names, so it holds a mix of kinds of its own (each new land now; false: a place to each name's slot, as every
+    // land had before, so a land kept in a save stays as it was). The land already built: nothing to do (false),
+    // as all of it follows from these (on the board, making one takes seconds).
+    bool build(uint32_t seed, float rough = 0, bool mixed = false);
+    uint64_t digest();  // the land in one number (not const: the caches answer, as they do for the game)
     bool built() const
     {
         return built_;
@@ -163,6 +165,10 @@ public:
     uint32_t seed() const
     {
         return seed_;
+    }
+    bool mixed() const
+    {
+        return mixed_;
     }
     // land
     float height_fn(float x, float z) const;  // the costly one (the cache's source)
@@ -417,6 +423,7 @@ private:
     uint32_t seed_ = 1;
     uint32_t salt_ = 0;
     float rough_ = 0;
+    bool mixed_ = false;
     bool built_ = false;
     Landform landforms_[MAX_LANDFORMS];
     // which landforms reach into each band of the land along z (32 m deep), for landform_h: worked out again whenever

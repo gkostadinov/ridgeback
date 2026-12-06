@@ -7,19 +7,17 @@ namespace rb {
 
 // ---- the player's taps -------------------------------------------------------------------------
 
-// A roll righted with a jack: the nearest level, dry spot within 16 m (see action()), set down there and settled.
-void Ridgeback::right_with_jack()
+// Where the truck can stand near p: a spot within reach (facing yaw0 or across it; or toward *to, keep_off from it)
+// whose ground under all of the truck, rocks included, is level enough and dry (above the river: water() answers for
+// its dry banks too), the nearest and most level, about as high as at p (never up a bank, a free climb, nor down a
+// cliff), clear of trunks, no steeper than the tyres hold it braked on that ground (on ice, snow or mud a slope it
+// would stand on on rock slides it away: any such only when nothing else is in reach, s.holds false), short of a
+// closed pass, and not by a spot it slid from (n_slid of them). s.level false: none.
+Ridgeback::SetDown Ridgeback::set_down_spot(V3 p, float yaw0, float reach, bool across, const V3 *to, float keep_off, const V3 *slid, int n_slid)
 {
-    --jacks_;
-    flips_ = std::min(flips_ + 1, 9999);
-    // where it can stand: a spot within 16 m (facing as it lay or across) whose ground under all of the
-    // truck, rocks included, is level enough and dry, the nearest and most level, about as high as where it
-    // lies (never up a bank, a free climb, nor down a cliff) and clear of trunks; set down above the highest
-    // of it and settled (never into a bank or a rock: the body would be thrown out of it)
-    const float yaw0 = atan2f(truck_.bz.x, truck_.bz.z);
-    V3 at = truck_.p;
-    float yaw = yaw0, top = world_.ground(at.x, at.z), best = 1e9f;
-    const float g0 = top;
+    SetDown s{p, yaw0, world_.ground(p.x, p.z), false, false};
+    float best = 1e9f;
+    const float g0 = s.top, zmax = world_.open_regions < NREGIONS ? BAND * float(world_.open_regions) - 5 : 1e9f;  // (short of a closed pass's bar)
     auto trunk = [&](float x, float z) {
         const int bi = int(floorf(x / (CELL * 3))), bj = int(floorf(z / (CELL * 3)));
         for (int j = bj - 1; j <= bj + 1; ++j)
@@ -32,40 +30,120 @@ void Ridgeback::right_with_jack()
         return false;
     };
     for (int a = -1; a < 16; ++a) {
-        for (float r = (a < 0 ? 0.f : 1.5f); r <= (a < 0 ? 0.f : 16.f); r += 1.5f) {
-            const float x = truck_.p.x + (a < 0 ? 0 : sinf(float(a) * TAU / 16) * r), z = truck_.p.z + (a < 0 ? 0 : cosf(float(a) * TAU / 16) * r);
-            float lv;
-            if (r >= best || world_.water(x, z, &lv)) {
+        for (float r = (a < 0 ? 0.f : 1.5f); r <= (a < 0 ? 0.f : reach); r += 1.5f) {
+            const float x = p.x + (a < 0 ? 0 : sinf(float(a) * TAU / 16) * r), z = p.z + (a < 0 ? 0 : cosf(float(a) * TAU / 16) * r);
+            bool off = r >= best || (to && sq(to->x - x) + sq(to->z - z) < keep_off * keep_off) || z > zmax;
+            for (int k = 0; k < n_slid && !off; ++k) {
+                off = sq(slid[k].x - x) + sq(slid[k].z - z) < 4.5f * 4.5f;
+            }
+            if (off) {
                 continue;
             }
+            float lv = -1e9f;
+            world_.water(x, z, &lv);
             const float near = r + (trunk(x, z) ? 12.f : 0.f);
-            for (int turn = 0; turn < 2; ++turn) {
-                const float y = yaw0 + float(turn) * PI / 2, cy = cosf(y), sy = sinf(y);
-                float lo = 1e9f, hi = -1e9f;
+            for (int turn = 0; turn < (across ? 2 : 1); ++turn) {
+                const float y = to ? atan2f(to->x - x, to->z - z) : yaw0 + float(turn) * PI / 2, cy = cosf(y), sy = sinf(y);
+                float lo = 1e9f, hi = -1e9f, wh[4], wg[4], grip = 1;
                 for (int k = 0; k < 8; ++k) {  // its four wheels and the four corners of its body
                     const float fx = (k & 1) ? 1.f : -1.f, fz = k < 4 ? ((k & 2) ? 1.45f : -1.45f) : ((k & 2) ? 2.3f : -2.3f);
-                    const float h = world_.touch(x + fx * cy + fz * sy, z + fz * cy - fx * sy).h;
-                    lo = std::min(lo, h), hi = std::max(hi, h);
+                    const float px = x + fx * cy + fz * sy, pz = z + fz * cy - fx * sy;
+                    const Contact c = world_.touch(px, pz);
+                    lo = std::min(lo, c.h), hi = std::max(hi, c.h);
+                    if (k < 4) {
+                        wh[k] = c.h, wg[k] = c.rock ? world_.ground(px, pz) : c.h, grip = std::min(grip, world_.grip(c.surface, aired_));
+                    }
                 }
-                const float cost = near + (hi - lo > 0.85f ? 6.f : 0.f) + 10 * std::max(0.f, hi - g0 - 1) + 1.5f * std::max(0.f, g0 - hi - 2);
-                if (hi - lo < 1.3f && cost < best) {
-                    best = cost, at = {x, 0, z}, yaw = y, top = hi;
+                // (the slope under its wheels, on the rocks and on the ground beside them, as a wheel up on a rock soon
+                // drops off it: braked, it holds on one well inside the tyres' grip)
+                float steep = 0;
+                for (int q = 0; q < 2; ++q) {
+                    const float *h = q ? wg : wh;
+                    steep = std::max(steep, sqrtf(sq((h[2] + h[3] - h[0] - h[1]) / (2 * 2.9f)) + sq((h[1] + h[3] - h[0] - h[2]) / (2 * 2.f))));
+                }
+                const float slip = std::max(0.f, steep - 0.6f * grip);
+                const float cost = near + (hi - lo > 0.85f ? 6.f : 0.f) + 10 * std::max(0.f, hi - g0 - 1) + 1.5f * std::max(0.f, g0 - hi - 2) + (slip > 0 ? 100 + 60 * slip : 0.f);
+                if (hi - lo < 1.3f && lv < lo - 0.05f && cost < best) {
+                    best = cost, s = {{x, 0, z}, y, hi, true, slip <= 0};
                 }
             }
         }
     }
-    if (best > 1e8f) {  // (nowhere near level enough: where it lies, set down high and let it settle)
-        top = world_.ground(at.x, at.z) + 0.6f;
-    }
-    truck_.place({at.x, top + 1.1f, at.z}, yaw);
-    truck_.v = truck_.w = V3{0, 0, 0};
-    for (int k = 0; k < 90; ++k) {
+    return s;
+}
+
+// The truck set down at s, above the highest ground under it (never into a bank or a rock: the body would be thrown
+// out of it), and settled there braked, stepped as drive() steps it (out of the trees and buildings it was set down
+// in, too); whether it then stands still on its wheels (a second more, still for the last half of it: else it is
+// sliding or rolling away).
+bool Ridgeback::set_down(const SetDown &s)
+{
+    truck_.place({s.at.x, s.top + 1.1f, s.at.z}, s.yaw);
+    truck_.ctl.steer = truck_.ctl.throttle = 0, truck_.ctl.brake = 1;
+    V3 half{0, 0, 0};
+    for (int k = 0; k < 90 + 120; ++k) {
         truck_.step(STEP, world_);
+        if (k % 4 == 3) {
+            collide();
+        }
+        if (k == 89) {
+            truck_.v = truck_.w = V3{0, 0, 0};
+        } else if (k == 90 + 59) {
+            half = truck_.p;
+        }
     }
+    const bool still = flat_dist(truck_.p, half) < 0.04f && truck_.by.y > 0.6f;
     truck_.v = truck_.w = V3{0, 0, 0};
+    return still;
+}
+
+// The truck set down near p (as set_down_spot), on the best spot where it then stands still: four tried at most,
+// each under two seconds of the physics (about 0.5 ms on a desktop), and further out (twice the reach) when there is
+// nowhere it would hold within reach. Nowhere near level enough even there: at p, set down high and let it settle.
+void Ridgeback::set_down_near(V3 p, float yaw0, float reach, bool across, const V3 *to, float keep_off)
+{
+    V3 slid[3];
+    float r = reach;
+    for (int n = 0;;) {
+        SetDown s = set_down_spot(p, yaw0, r, across, to, keep_off, slid, n);
+        if (!s.holds && r == reach) {
+            r = 2 * reach;
+            continue;
+        }
+        if (!s.level) {
+            s.top = world_.ground(p.x, p.z) + 0.6f;
+        }
+        if (set_down(s) || !s.level || n == 3) {
+            return;
+        }
+        slid[n++] = s.at;
+    }
+}
+
+// A roll righted with a jack: on the nearest level, dry spot within 16 m where it stands (32 m when nothing nearer
+// holds it), facing as it lay or across (see action()).
+void Ridgeback::right_with_jack()
+{
+    --jacks_;
+    flips_ = std::min(flips_ + 1, 9999);
+    set_down_near(truck_.p, atan2f(truck_.bz.x, truck_.bz.z), 16, true);
     wear(0.05f * armour());
     rolled_ = false;
     ch_clean_ = false;
+}
+
+// Back to the last flag passed, to try the stretch again: on the nearest level, dry spot within 24 m of it where it
+// stands (48 m when nothing nearer holds it; short of the next flag's ring), facing on along the trail to the next.
+// (Dropped on the flag itself, it rolled or slid away from a steep one.)
+void Ridgeback::back_to_flag()
+{
+    const Challenge &ch = world_.challenge(ch_);
+    const V3 a = ch.flag[ch_next_ - 1], b = ch.flag[ch_next_];
+    set_down_near(a, atan2f(b.x - a.x, b.z - a.z), 24, false, &b, ch.level >= 4 ? 6.f : 9.f);
+    truck_.winch_on = false;
+    eye_set_ = false;
+    ch_clean_ = false;
+    last_top_ = -1, crest_wait_ = crest_t_ = crest_ = 0;  // (set down again: no crest held off)
 }
 
 void Ridgeback::action()
@@ -983,18 +1061,29 @@ void Ridgeback::open_menu(MenuKind k)
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;
     }
-    case M_CONFIRM:
+    case M_CONFIRM: {
         snprintf(menu_.title, sizeof(menu_.title), "A new expedition?");
         snprintf(menu_.body, sizeof(menu_.body), "A new land to cross: new places, trails, crates and cabins, the passes closed again.");
         menu_.title_icon = ICON_FLAG;
+        // (the land each row makes, the family's next or one of your own: from the fourth new land on its weather
+        // named, as rough as it gets; before, rougher)
+        const Temper *fam = land_temper(next_land(false), lands_ + 1), *own = land_temper(next_land(true), lands_ + 1);
+        char sub[48];
         row(0, true, "", "A new land, same trucks");
-        deco(0, ICON_PEAK, "Rougher; the family's next, their times shared");
+        if (fam) {
+            snprintf(sub, sizeof(sub), "%c%s weather; the family's, times shared", toupper(fam->name[0]), fam->name + 1);
+        }
+        deco(0, fam ? ICON_WATER : ICON_PEAK, fam ? sub : "Rougher; the family's next, their times shared");
         row(1, true, "", "Start over from scratch");
         deco(1, ICON_CLOSE, "The trucks and Marks go too");
         row(2, true, "", "A land of your own");
-        deco(2, ICON_PIN, "Same trucks, rougher; no one else drives it");
+        if (own) {
+            snprintf(sub, sizeof(sub), "Same trucks, %s weather; no one else's", own->name);
+        }
+        deco(2, ICON_PIN, own ? sub : "Same trucks, rougher; no one else drives it");
         snprintf(menu_.close, sizeof(menu_.close), "Not now");  // (short: the band's button holds ~10 letters)
         break;
+    }
     default:
         break;
     }
@@ -1282,7 +1371,7 @@ void Ridgeback::choose(int c)
             new_land(c == 2);
         } else if (c == 1) {
             ended_ = true;
-            new_expedition(FIRST_LAND ^ (uint32_t(jobs_done_ + 1) * 2654435761u) ^ uint32_t(lifetime_));
+            new_expedition(FIRST_LAND ^ (uint32_t(jobs_done_ + 1) * 2654435761u) ^ uint32_t(lifetime_), 0, true);
             toast("A new expedition: a new land awaits");
             events_ |= EV_SAVE;
         }
@@ -1377,13 +1466,7 @@ void Ridgeback::choose(int c)
                 toast("Patched up: truck %d%% (%d kit%s left)", int(condition_ * 100 + 0.5f), kits_, kits_ == 1 ? "" : "s");
                 events_ |= EV_CLUNK;
             } else if (ch_ >= 0 && ch_next_ > 1) {
-                const Challenge &ch = world_.challenge(ch_);
-                const V3 a = ch.flag[ch_next_ - 1], b = ch.flag[ch_next_];
-                truck_.place({a.x, world_.ground(a.x, a.z) + 1.2f, a.z}, atan2f(b.x - a.x, b.z - a.z));
-                truck_.winch_on = false;
-                eye_set_ = false;
-                ch_clean_ = false;
-                last_top_ = -1, crest_wait_ = crest_t_ = crest_ = 0;  // (set down again: no crest held off)
+                back_to_flag();
                 toast("Back at flag %d", ch_next_ - 1);
             }
             break;

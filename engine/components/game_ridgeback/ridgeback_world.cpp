@@ -25,25 +25,25 @@ const char *const REGION_NAMES[NREGIONS] = {"Pine Ridge", "Birch Hollow", "Red M
 const Palette PALS[NREGIONS] = {
     // Pine Ridge
     {
-        0x5A8FD6, 0xE4DCC6, 0xAFC0D2, 0x8FA6BE, 0xFFFFFF, {0.55f, 0.78f, -0.42f}, 0xFFF1DC, 0xC4D6EE, 0.62f, 0.58f, 16, 46,
+        0x5A8FD6, 0xE4DCC6, 0xAFC0D2, 0x8FA6BE, 0xFFFFFF, 0xFFF1DC, 0xC4D6EE, 0.62f, 0.58f, 16, 46,
         {0x7FA34A, 0x8CAD4F, 0x76994A}, {0xB3AA62, 0xA5A25E}, 0x9CC05A, 0xF6EEF8, {0xD4B27C, 0xC8A670}, {0x725238, 0x7E5C40},
         {0x8D8A80, 0x7F7D75}, 0x8D8A80, {0xC2AE84, 0xB7A27A}, 0x3F86B8, {0x908A7E, 0x7E7A72}, 0x3A2A1C
     },
     // Birch Hollow
     {
-        0x6C8FCB, 0xF1D2A6, 0xC9B6A6, 0xA98F80, 0xFFF4E4, {-0.78f, 0.42f, 0.1f}, 0xFFD9A8, 0xD8C8C0, 0.72f, 0.58f, 18, 46,
+        0x6C8FCB, 0xF1D2A6, 0xC9B6A6, 0xA98F80, 0xFFF4E4, 0xFFD9A8, 0xD8C8C0, 0.72f, 0.58f, 18, 46,
         {0xB59A45, 0xC4A24A, 0xA88E40}, {0xC9A85A, 0xBE9C50}, 0xD9B250, 0xC8502E, {0x7A5638, 0x6E4E32}, {0x6C4E34, 0x78583A},
         {0x8A857A, 0x7A766C}, 0x8A857A, {0xB59E78, 0xA8916C}, 0x46708E, {0x8C8676, 0x7A7566}, 0x3A2A1C
     },
     // Red Mesa
     {
-        0x2D3F7A, 0xF09A62, 0xB0708A, 0x8A4E5E, 0xF6A88A, {0.22f, 0.12f, 0.97f}, 0xFFB070, 0xB8A0C8, 0.8f, 0.62f, 20, 48,
+        0x2D3F7A, 0xF09A62, 0xB0708A, 0x8A4E5E, 0xF6A88A, 0xFFB070, 0xB8A0C8, 0.8f, 0.62f, 20, 48,
         {0xD49A5E, 0xCC9058, 0xDDA466}, {0xE0AE70, 0xD8A468}, 0xC7B06A, 0xE8D6A0, {0xF2DCAE, 0xE8CF9C}, {0xF0C890, 0xE8BE84},
         {0xB4563A, 0x9E4A34}, 0xCC7048, {0xD0A070, 0xC89466}, 0xC89466, {0xB05A3E, 0x984A34}, 0x8A5A36
     },
     // Frost Pass
     {
-        0x7F9AC0, 0xD0DAE6, 0xB4C2D4, 0x96A8C0, 0xE6ECF2, {0.45f, 0.62f, 0.4f}, 0xFFF6EC, 0xB8C8E0, 0.58f, 0.62f, 14, 44,
+        0x7F9AC0, 0xD0DAE6, 0xB4C2D4, 0x96A8C0, 0xE6ECF2, 0xFFF6EC, 0xB8C8E0, 0.58f, 0.62f, 14, 44,
         {0xEEF2F7, 0xE2E9F2, 0xF6F9FC}, {0xFFFFFF, 0xF4F8FC}, 0x6A6458, 0xFFFFFF, {0xB2ACA4, 0xA6A098}, {0xFFFFFF, 0xF2F6FA},
         {0x5C6068, 0x50545C}, 0x666A72, {0xE4EAF0, 0xDCE3EA}, 0xA8D4E8, {0x5E626A, 0x54575E}, 0x8A96A4
     },
@@ -290,14 +290,157 @@ void World::index_trails()
     }
 }
 
-bool World::build(uint32_t seed, float rough)
+namespace {
+// FNV-1a, 64 bits, fed a value at a time (World::digest)
+struct Fnv {
+    uint64_t h = 14695981039346656037ull;
+    void bytes(const void *p, size_t n)
+    {
+        for (size_t i = 0; i < n; ++i) {
+            h = (h ^ static_cast<const uint8_t *>(p)[i]) * 1099511628211ull;
+        }
+    }
+    void i(int32_t v)
+    {
+        bytes(&v, 4);
+    }
+    void f(float v)
+    {
+        bytes(&v, 4);
+    }
+    void v3(V3 v)
+    {
+        f(v.x), f(v.y), f(v.z);
+    }
+};
+}  // namespace
+
+// The land in one number: its places, trails, trail flags, landforms, breaks and their crossings, ledges, crawls and
+// their rocks, crates, posts, rivers and its height every 16 m, and what the caches answer: the ground, its cells
+// and trees every 66 m (33 cells, 11 tree blocks: no two of those share a cache slot, so an answer left from the
+// land before is read back here as the game would read it) and a few blocks of the far land. A seed makes the
+// same land fresh or after any other (ridgeback-lands, ridgeback-check).
+uint64_t World::digest()
 {
-    if (built_ && seed == seed_ && clampf(rough, 0, 1) == rough_) {
+    Fnv d;
+    d.i(int32_t(seed_)), d.f(rough_), d.i(int32_t(salt_));
+    for (int k = 0; k < NREGIONS; ++k) {
+        d.f(gate_x_[k]), d.f(water_[k]), d.i(n_knolls_[k]);
+        for (int i = 0; i < n_knolls_[k]; ++i) {
+            d.f(knoll_x_[k][i]), d.f(knoll_z_[k][i]), d.f(knoll_h_[k][i]);
+        }
+        d.bytes(river_lv_[k], sizeof(river_lv_[k]));
+    }
+    d.i(n_sites_);
+    for (int i = 0; i < n_sites_; ++i) {
+        d.v3(sites_[i].p), d.i(sites_[i].kind << 16 | sites_[i].region << 8 | sites_[i].name);
+    }
+    d.i(n_trail_);
+    for (int i = 0; i < n_trail_; ++i) {
+        d.v3(trail_[i]), d.i(trail_link_[i] * 2 + trail_graded_[i]);
+    }
+    d.bytes(joint_a_.data(), joint_a_.size() * 2), d.bytes(joint_b_.data(), joint_b_.size() * 2);
+    d.i(n_landforms_);
+    for (int i = 0; i < n_landforms_; ++i) {
+        const Landform &f = landforms_[i];
+        d.f(f.x), d.f(f.z), d.f(f.h), d.f(f.r), d.f(f.len), d.f(f.ca), d.f(f.sa), d.f(f.top);
+        for (const V3 &w : f.way) {
+            d.v3(w);
+        }
+        d.i(f.track), d.i(f.kind << 16 | f.region << 8 | f.landmark << 1 | f.marked);
+    }
+    d.i(n_breaks_);
+    for (int i = 0; i < n_breaks_; ++i) {
+        const Break &b = breaks_[i];
+        d.i(b.n), d.f(b.len), d.f(b.depth), d.f(b.half), d.i(b.n_notch), d.f(b.x0), d.f(b.z0), d.f(b.x1), d.f(b.z1), d.i(b.kind << 8 | b.region);
+        for (int k = 0; k < b.n; ++k) {
+            d.v3(b.p[k]), d.f(b.s[k]);
+        }
+        d.bytes(b.notch, size_t(b.n_notch) * 4), d.bytes(b.shown, sizeof(b.shown));
+    }
+    d.i(n_crossings_);
+    for (int i = 0; i < n_crossings_; ++i) {
+        const Crossing &c = crossings_[i];
+        d.v3(c.p), d.f(c.dx), d.f(c.dz), d.f(c.span), d.i(c.brk);
+    }
+    d.i(n_ledges_);
+    for (int i = 0; i < n_ledges_; ++i) {
+        const Ledge &l = ledges_[i];
+        d.i(l.n), d.f(l.len), d.f(l.in), d.f(l.out), d.f(l.x0), d.f(l.z0), d.f(l.x1), d.f(l.z1), d.i(l.region);
+        for (int k = 0; k < l.n; ++k) {
+            d.v3(l.p[k]), d.v3(l.up[k]), d.f(l.s[k]);
+        }
+    }
+    d.i(n_crawls_);
+    for (int i = 0; i < n_crawls_; ++i) {
+        d.v3(crawl_a_[i]), d.v3(crawl_b_[i]);
+    }
+    d.i(n_crawl_rocks_);
+    for (int i = 0; i < n_crawl_rocks_; ++i) {
+        const CrawlRock &c = crawl_rocks_[i];
+        d.i(c.key), d.f(c.x), d.f(c.z), d.f(c.r), d.f(c.ry), d.f(c.sink);
+    }
+    d.i(n_challenges_);
+    for (int i = 0; i < n_challenges_; ++i) {
+        const Challenge &c = challenges_[i];
+        d.i(c.n), d.i(c.region << 16 | c.level << 8 | c.name);
+        for (int k = 0; k < c.n; ++k) {
+            d.v3(c.flag[k]);
+        }
+    }
+    for (int i = 0; i < CRATES; ++i) {
+        d.v3(crates_[i]), d.i(crate_up_[i]);
+    }
+    d.i(n_posts_);
+    for (int i = 0; i < n_posts_; ++i) {
+        d.v3(posts_[i]);
+    }
+    d.bytes(coarse_.data(), coarse_.size() * 2);
+    for (float z = 33; z < WORLD_Z; z += 66) {
+        for (float x = 31 - HALF_W; x < HALF_W - 30; x += 66) {
+            const CellInfo &c = cell(int(floorf(x / CELL)), int(floorf(z / CELL)));
+            d.f(c.trail), d.f(c.water), d.bytes(c.col, sizeof(c.col)), d.v3(c.n[0]), d.v3(c.n[1]), d.f(c.tdx), d.f(c.tdz), d.f(c.toff);
+            d.i(c.mat[0] << 24 | c.mat[1] << 16 | c.wet << 8 | c.rock);
+            if (c.rock) {
+                d.v3(c.rk.c), d.f(c.rk.r), d.f(c.rk.ry), d.i(int32_t(c.rk.seed)), d.i(c.rk.region);
+            }
+            const Contact t = touch(x, z);
+            d.f(ground(x, z)), d.f(t.h), d.v3(t.n), d.i(t.surface << 2 | t.rock << 1 | t.ice);
+            const Tree *tr = tree(int(floorf(x / (CELL * 3))), int(floorf(z / (CELL * 3))));
+            d.i(tr != nullptr);
+            if (tr) {
+                d.v3(tr->base), d.f(tr->h), d.i(tr->kind), d.i(int32_t(tr->tone)), d.i(int32_t(tr->seed));
+            }
+        }
+    }
+    const int budget = far_budget;
+    far_budget = 8;
+    for (int b = 0; b < 8; ++b) {
+        const int i0 = (2 + 5 * b % 11) * FAR_B, j0 = (1 + 3 * b) * FAR_B, j1 = std::min(FAR_NZ, j0 + FAR_B);
+        far_ready(i0, j0);
+        for (int j = j0; j <= j1; ++j) {
+            for (int i = i0; i <= i0 + FAR_B; ++i) {
+                d.f(far_h(i, j)), d.i(i < i0 + FAR_B && j < j1 ? int32_t(far_col(i, j)) : 0);
+            }
+        }
+    }
+    far_budget = budget;
+    for (int k = 0; k < 24; ++k) {
+        d.i(int32_t(outer_block_colour(1 + 5 * k % 26, 1 + k * 43 / 24)));
+    }
+    return d.h;
+}
+
+bool World::build(uint32_t seed, float rough, bool mixed)
+{
+    mixed = mixed && seed != FIRST_LAND;  // (the first land: always as it was)
+    if (built_ && seed == seed_ && clampf(rough, 0, 1) == rough_ && mixed == mixed_) {
         return false;  // (this land: it stands as it is, its caches too)
     }
     built_ = true;
     seed_ = seed;
     rough_ = clampf(rough, 0, 1);
+    mixed_ = mixed;
     salt_ = seed == FIRST_LAND ? 0 : (seed * 2654435761u) >> 4 | 1;
     n_breaks_ = n_crossings_ = 0;
     n_ledges_ = 0;
@@ -307,6 +450,7 @@ bool World::build(uint32_t seed, float rough)
     far_done_.assign(size_t(FAR_BX * FAR_BZ), 0);
     outer_col_.assign(size_t(OUTER_NX * OUTER_NZ), 0);
     Rng r(seed), nr(seed ^ 0x5EEDu);  // (the names and the places' order from their own stream: the layout's stays as it was)
+    Rng mr(seed ^ 0x313Du);           // (and a mixed land's mix from one of its own)
     n_sites_ = n_trail_ = 0;
     memset(trail_graded_, 0, sizeof(trail_graded_));
     for (int k = 0; k < NREGIONS; ++k) {
@@ -337,13 +481,36 @@ bool World::build(uint32_t seed, float rough)
                 std::swap(order[k], order[int(nr.f() * float(k + 1)) % (k + 1)]);
             }
         }
+        // a mixed land's eight places: any of the region's three names for each slot (mix: slot + 8 x set), no more
+        // than three of a kind nor more lookouts than knolls, and a cabin among them (its supplies open a base)
+        int mix[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+        if (mixed_) {
+            int pool[24], count[NKINDS] = {}, n = 0;
+            for (int c = 0; c < 24; ++c) {
+                pool[c] = c;
+            }
+            for (int c = 23; c > 0; --c) {
+                std::swap(pool[c], pool[int(mr.f() * float(c + 1)) % (c + 1)]);
+            }
+            for (int c = 0; c < 24 && n < 8; ++c) {
+                const int kind = KINDS[reg][pool[c] % 8];
+                if (count[kind] < 3 && ((kind != OVERLOOK && kind != TOWER) || count[OVERLOOK] + count[TOWER] < MAX_KNOLLS)) {
+                    ++count[kind], mix[n++] = pool[c];
+                }
+            }
+            for (int c = 0; c < 24 && count[CABIN] == 0; ++c) {
+                if (KINDS[reg][pool[c] % 8] == CABIN) {
+                    ++count[CABIN], mix[7] = pool[c];
+                }
+            }
+        }
         sites_[n_sites_++] = {{in_x + r.range(-20, 20), 0, z0 + 34}, CAMP, uint8_t(reg), name_of(0)};
         sites_[n_sites_++] = {{r.range(-220, 220), 0, z0 + 300 + r.range(-12, 12)}, CAMP, uint8_t(reg), name_of(1)};
         // places worth finding: a jittered 4 x 2 grid, away from the river and the camps
         for (int k = 0; k < 8 && n_sites_ < MAX_SITES; ++k) {
             const float gx = -330 + 220 * float(k % 4) + r.range(-60, 60);
             float gz = z0 + (k < 4 ? 95 : 250) + r.range(-30, 30);
-            const int slot = order[k];  // which of the region's places stands in this spot
+            const int slot = mixed_ ? mix[k] % 8 : order[k];  // which of the region's places stands in this spot
             const uint8_t kind = KINDS[reg][slot];
             if (kind == FALLS || kind == SPRING) {
                 gz = river_z(reg, gx) + (r.f() < 0.5f ? -16.f : 16.f);  // by the water
@@ -355,7 +522,7 @@ bool World::build(uint32_t seed, float rough)
                 knoll_x_[reg][n_knolls_[reg]] = gx, knoll_z_[reg][n_knolls_[reg]] = gz, knoll_h_[reg][n_knolls_[reg]] = kind == OVERLOOK ? 14.f : 8.f;
                 ++n_knolls_[reg];
             }
-            sites_[n_sites_++] = {{gx, 0, gz}, kind, uint8_t(reg), name_of(2 + slot)};
+            sites_[n_sites_++] = {{gx, 0, gz}, kind, uint8_t(reg), mixed_ ? uint8_t(mix[k] / 8 * NAMES_PER_SET + reg * 10 + 2 + slot) : name_of(2 + slot)};
         }
         // trails: a tree joining the region's places and gates (Prim), and two loops
         std::vector<V3> nodes;
@@ -2169,7 +2336,10 @@ const char *World::summit_name(int i) const
     for (int k = 0; k < i; ++k) {
         nth += landforms_[k].region == f.region;
     }
-    return NAMES[f.region][(nth + (salt_ % 4)) % 6];
+    // (a later land turns each region's list by bits of its own: the land's low two were all it took before, and
+    // with the salt odd that put Windmill Rise in every land and never a region's first name; the first land: no turn)
+    const int turn = salt_ == 0 ? 0 : int((salt_ >> (8 + 5 * f.region)) % 6);
+    return NAMES[f.region][(nth + turn) % 6];
 }
 
 // ---- land --------------------------------------------------------------------------------------

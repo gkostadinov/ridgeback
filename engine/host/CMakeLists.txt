@@ -1,13 +1,22 @@
 # The engine and the game on a desktop (macOS, Linux): the libraries, a headless
-# run of Ridgeback's demo that writes frames and times them, and its self-check.
+# run of Ridgeback's demo that writes frames and times them, its self-check, and
+# its lands made in bulk (a check before a release).
 #   cmake -S host -B build-host && cmake --build build-host
-#   build-host/ridgeback-check && build-host/ridgeback-demo
+#   build-host/ridgeback-check && build-host/ridgeback-demo && build-host/ridgeback-lands
+# -DRIDGEBACK_SANITIZE=ON builds all of it with AddressSanitizer and
+# UndefinedBehaviorSanitizer: a stray read or write, or undefined behaviour,
+# stops the run (slower; in a build directory of its own).
 cmake_minimum_required(VERSION 3.16)
 project(ridgeback_host CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
+endif()
+option(RIDGEBACK_SANITIZE "build with -fsanitize=address,undefined" OFF)
+if(RIDGEBACK_SANITIZE)
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
+    add_link_options(-fsanitize=address,undefined)
 endif()
 set(E "${CMAKE_CURRENT_LIST_DIR}/../components/games_engine")
 set(R "${CMAKE_CURRENT_LIST_DIR}/../components/game_ridgeback")
@@ -23,3 +32,5 @@ add_executable(ridgeback-demo ridgeback_demo.cpp)
 target_link_libraries(ridgeback-demo PRIVATE game_ridgeback)
 add_executable(ridgeback-check ridgeback_check.cpp)
 target_link_libraries(ridgeback-check PRIVATE game_ridgeback)
+add_executable(ridgeback-lands ridgeback_lands.cpp)
+target_link_libraries(ridgeback-lands PRIVATE game_ridgeback)

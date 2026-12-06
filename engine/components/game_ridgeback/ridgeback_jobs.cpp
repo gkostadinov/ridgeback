@@ -18,17 +18,18 @@ void say_time(char *out, int n, int tenths)
 int Ridgeback::board_find(uint32_t seed, int trail) const
 {
     for (int e = 0; e < BOARD_ENTRIES; ++e) {
-        if (board_[e].used && board_[e].seed == seed && board_[e].trail == trail) {
+        if (board_[e].used && board_[e].seed == seed && board_[e].trail == trail && (seed != world_.seed() || board_[e].stamp == trail_stamp(trail))) {
             return e;
         }
     }
     return -1;
 }
 
-int Ridgeback::times_find(uint32_t seed, int trail) const
+// A trail's best times: on that land, that trail as it was run (its stamp).
+int Ridgeback::times_find(uint32_t seed, int trail, int stamp) const
 {
     for (int i = 0; i < times_n_; ++i) {
-        if (times_[i].seed == seed && times_[i].trail == trail) {
+        if (times_[i].seed == seed && times_[i].trail == trail && times_[i].stamp == stamp) {
             return i;
         }
     }
@@ -37,11 +38,11 @@ int Ridgeback::times_find(uint32_t seed, int trail) const
 
 // A trail's best times brought to the front, as the latest run: a new one there, the oldest going when the table is
 // full (the oldest not of the first land, which other lands' runs never push out).
-Ridgeback::BoardTimes &Ridgeback::times_take(uint32_t seed, int trail)
+Ridgeback::BoardTimes &Ridgeback::times_take(uint32_t seed, int trail, int stamp)
 {
-    int i = times_find(seed, trail);
+    int i = times_find(seed, trail, stamp);
     BoardTimes t;
-    t.seed = seed, t.trail = uint8_t(trail);
+    t.seed = seed, t.trail = uint8_t(trail), t.stamp = uint8_t(stamp);
     if (i >= 0) {
         t = times_[i];
     } else if (times_n_ < BOARD_TIMES) {
@@ -62,6 +63,129 @@ Ridgeback::BoardTimes &Ridgeback::times_take(uint32_t seed, int trail)
     return times_[0];
 }
 
+// A trail's shape as a stamp (1..15): its flags to the metre. A run is kept with its trail's stamp, so one kept before
+// the trail was laid out anew (by another build's rules) is known not to be of it.
+uint8_t Ridgeback::trail_stamp(int t) const
+{
+    const Challenge &c = world_.challenge(std::clamp(t, 0, std::max(0, world_.challenge_count() - 1)));
+    uint32_t h = 2166136261u ^ uint32_t(c.n) ^ uint32_t(c.level) << 8;
+    for (int f = 0; f < c.n; ++f) {
+        h = (h ^ uint32_t(lroundf(c.flag[f].x))) * 16777619u;
+        h = (h ^ uint32_t(lroundf(c.flag[f].z))) * 16777619u;
+    }
+    return uint8_t(1 + h % 15);
+}
+
+// Whether a kept run is of this land's trail as it lies: its ghost comes by every flag in turn, near enough to have
+// counted, and ends at the last, as a run does (one along a longer trail can come by all of a shorter one's flags and
+// go on); the samples' spacing allowed for (the truck turns between them; the run ends between two, after its last
+// sample; a run from before the ghost's spacing grew stops at its last sample, short of the flags after).
+bool Ridgeback::ghost_fits(const BoardEntry &b) const
+{
+    if (b.trail >= world_.challenge_count() || b.ghost_n < 2) {
+        return false;
+    }
+    const Challenge &c = world_.challenge(b.trail);
+    const float T = float(1 << b.shift), slack = 3 + 0.75f * T * T;  // (runs driven on every trail needed 2.5 m at most)
+    auto ring = [&](int k) {  // (as challenges() has it)
+        const bool last = k + 1 >= c.n;
+        return (c.level >= 4 ? (last ? 4.5f : 3.f) : last ? 7.5f : 5.5f) + slack;
+    };
+    auto off = [](V3 f, V3 a, V3 q) {  // a flag's distance off a sample's leg
+        const float dx = q.x - a.x, dz = q.z - a.z, u = clampf(((f.x - a.x) * dx + (f.z - a.z) * dz) / (dx * dx + dz * dz + 1e-6f), 0, 1);
+        return sqrtf(sq(a.x + dx * u - f.x) + sq(a.z + dz * u - f.z));
+    };
+    V3 p{c.flag[0].x + float(b.start[0]) * 0.5f, 0, c.flag[0].z + float(b.start[1]) * 0.5f};
+    int k = 1;  // the next flag to come by
+    for (int i = 0; i < b.ghost_n; ++i) {
+        const V3 q = p + V3{float(b.ghost[i][0]) * 0.5f, 0, float(b.ghost[i][1]) * 0.5f};
+        while (k < c.n && off(c.flag[k], p, q) <= ring(k)) {
+            ++k;
+        }
+        p = q;
+    }
+    if (k + 1 >= c.n && flat_dist(c.flag[c.n - 1], p) <= ring(c.n - 1) + 17 * T) {
+        return true;  // (over at the last flag, perhaps reached after the last sample)
+    }
+    // (a run cut short: on its way to the next flag)
+    return k < c.n && b.ghost_n >= GHOST_MAX && b.shift == 0 && k > 1 && flat_dist(c.flag[k], p) <= flat_dist(c.flag[k], c.flag[k - 1]) + ring(k);
+}
+
+// This land's runs on the board checked against its trails (the land made, the board given): a run kept before its
+// trail was laid out anew (an older build's, or stamped for another shape of the trail) goes, its times with it, unless
+// its ghost still runs the trail as it lies: then it is stamped as the trail's, and its times too. So no time is ever
+// shown or raced on a trail it wasn't run on (times of another shape with no such run go too). A run on a trail that
+// has one kept already (run again on an older build, which couldn't find the stamped one) joins it: each driver's best
+// of the two, and the ghost of the best of all.
+void Ridgeback::board_land()
+{
+    if (!world_.built()) {
+        return;
+    }
+    auto stale = [this](uint32_t seed, int trail, int stamp) {  // (this land's, not of the trail as it lies)
+        return seed == world_.seed() && (trail >= world_.challenge_count() || stamp != trail_stamp(trail));
+    };
+    int lead[BOARD_ENTRIES];  // each run's time (its leader's best on the trail as run), before any times move
+    bool fits[BOARD_ENTRIES];
+    for (int e = 0; e < BOARD_ENTRIES; ++e) {
+        const BoardEntry &b = board_[e];
+        const int ti = b.used ? times_find(b.seed, b.trail, b.stamp) : -1;
+        lead[e] = ti >= 0 && b.leader < BOARD_DRIVERS && times_[ti].best[b.leader] ? times_[ti].best[b.leader] : 65536;
+        fits[e] = b.used && stale(b.seed, b.trail, b.stamp) && ghost_fits(b);
+    }
+    for (int i = 0; i < times_n_;) {
+        BoardTimes &t = times_[i];
+        if (!stale(t.seed, t.trail, t.stamp)) {
+            ++i;
+            continue;
+        }
+        ++board_seq_;  // (changed: the app keeps it so)
+        bool fit = false;  // (a run of theirs still runs the trail)
+        for (int e = 0; e < BOARD_ENTRIES; ++e) {
+            fit = fit || (fits[e] && board_[e].trail == t.trail && board_[e].stamp == t.stamp);
+        }
+        const int to = fit ? times_find(t.seed, t.trail, trail_stamp(t.trail)) : -1;
+        if (fit && to < 0) {  // (stamped as the trail's)
+            t.stamp = trail_stamp(t.trail);
+            ++i;
+            continue;
+        }
+        for (int d = 0; fit && d < BOARD_DRIVERS; ++d) {  // (joined to the trail's: each driver's best of the two)
+            const uint16_t x = times_[to].best[d], y = t.best[d];
+            times_[to].best[d] = x && y ? std::min(x, y) : std::max(x, y);
+        }
+        for (int k = i + 1; k < times_n_; ++k) {  // (gone: the rest kept in their order)
+            times_[k - 1] = times_[k];
+        }
+        --times_n_;
+    }
+    for (int e = 0; e < BOARD_ENTRIES; ++e) {
+        BoardEntry &b = board_[e];
+        if (!b.used || !stale(b.seed, b.trail, b.stamp)) {
+            continue;
+        }
+        ++board_seq_;
+        if (!fits[e]) {
+            b = BoardEntry{};
+            continue;
+        }
+        b.stamp = trail_stamp(b.trail);
+        for (int k = 0; k < BOARD_ENTRIES; ++k) {
+            BoardEntry &o = board_[k];
+            if (k == e || !o.used || o.seed != b.seed || o.trail != b.trail || o.stamp != b.stamp) {
+                continue;
+            }
+            if (lead[e] < lead[k]) {
+                o.leader = b.leader, o.ghost_n = b.ghost_n, o.shift = b.shift, lead[k] = lead[e];
+                memcpy(o.start, b.start, sizeof(o.start)), memcpy(o.ghost, b.ghost, sizeof(o.ghost));
+            }
+            o.used = std::max(o.used, b.used);
+            b = BoardEntry{};
+            break;
+        }
+    }
+}
+
 // A run begins at a trail's sign: the clock from nought, its way kept a sample a second; the board's times for this
 // trail said, and the leader's ghost set going beside it.
 void Ridgeback::run_begin()
@@ -71,7 +195,7 @@ void Ridgeback::run_begin()
     run_start_[0] = int8_t(std::clamp(int(lroundf((truck_.p.x - head.x) * 2)), -127, 127));
     run_start_[1] = int8_t(std::clamp(int(lroundf((truck_.p.z - head.z) * 2)), -127, 127));
     run_last_ = {head.x + float(run_start_[0]) * 0.5f, 0, head.z + float(run_start_[1]) * 0.5f};
-    const int e = board_find(world_.seed(), ch_), ti = times_find(world_.seed(), ch_);
+    const int e = board_find(world_.seed(), ch_), ti = times_find(world_.seed(), ch_, trail_stamp(ch_));
     if (ti < 0 || demo_ || bot_) {  // (never run: nothing on the board; a ghost's times are always kept)
         return;
     }
@@ -139,7 +263,7 @@ void Ridgeback::run_end()
         return;
     }
     const int tenths = std::clamp(int(lroundf(ch_time_ * 10)), 1, 65535), d = std::clamp(driver_, 0, BOARD_DRIVERS - 1);
-    BoardTimes &bt = times_take(world_.seed(), ch_);
+    BoardTimes &bt = times_take(world_.seed(), ch_, trail_stamp(ch_));
     const uint16_t was = bt.best[d];
     int lead = 65536, leader = 0;  // (the best of all, and whose)
     for (int k = 0; k < BOARD_DRIVERS; ++k) {
@@ -176,7 +300,7 @@ void Ridgeback::run_end()
             }
         }
         board_[e] = BoardEntry{};
-        board_[e].seed = world_.seed(), board_[e].trail = uint8_t(ch_);
+        board_[e].seed = world_.seed(), board_[e].trail = uint8_t(ch_), board_[e].stamp = trail_stamp(ch_);
     }
     if (e >= 0) {
         board_[e].used = board_seq_;
@@ -250,11 +374,12 @@ uint32_t Ridgeback::ghost_flag(const V3 &flag, float ring)
     return ch_time_ < at * float(1 << ghost_shift_) ? EV_AHEAD : EV_BEHIND;
 }
 
-// The board as the app keeps it: "RBT1", each ghost in use (its land, trail, leader, the trail's best times, the
-// leader's run), then the best times. They go in chunks shaped as entries an older build takes for empty ones (used 0:
-// never looked up, never written back; 0.3.0 reads at most 12 entries, the ghosts first): seed "RBTT", used 0,
-// trail the times' version (1), leader 0xFF, ghost_n their bytes / 2, then how many and three spare in the four times,
-// start 0; then each trail's (land, trail, the four best: 13 B), the latest run first.
+// The board as the app keeps it: "RBT1", each ghost in use (its land, trail and stamp, leader, the trail's best times,
+// the leader's run), then the best times. An older build finds no trail of its own in a stamped ghost (its trail byte
+// past 15): its trails were laid out by other rules. The times go in chunks shaped as entries an older build takes for
+// empty ones (used 0: never looked up, never written back; 0.3.0 reads at most 12 entries, the ghosts first): seed
+// "RBTT", used 0, trail the times' version (1), leader 0xFF, ghost_n their bytes / 2, then how many and three spare in
+// the four times, start 0; then each trail's (land, trail and stamp, the four best: 13 B), the latest run first.
 constexpr uint32_t BOARD_TAG = 0x31544252, TIMES_TAG = 0x54544252;
 constexpr int TIMES_CHUNK = 36, TIMES_ITEM = 13;  // (36 times: 468 B, within an entry's 240 ghost samples)
 
@@ -268,10 +393,10 @@ int Ridgeback::board_write(uint8_t *out, int cap) const
         if (!b.used) {
             continue;
         }
-        const int ti = times_find(b.seed, b.trail);
+        const int ti = times_find(b.seed, b.trail, b.stamp);
         w.put(b.seed);
         w.put(b.used);
-        w.put(b.trail);
+        w.put(uint8_t(b.trail | b.stamp << 4));
         w.put(uint8_t(b.leader < BOARD_DRIVERS ? b.leader | b.shift << 4 : 0xFF));  // (the ghost's spacing in the high bits)
         w.put(b.ghost_n);
         for (int d = 0; d < BOARD_DRIVERS; ++d) {  // (its trail's times, for a build without the table)
@@ -294,7 +419,7 @@ int Ridgeback::board_write(uint8_t *out, int cap) const
         w.put(uint16_t(0));  // (start)
         for (int i = at; i < at + n; ++i) {
             w.put(times_[i].seed);
-            w.put(times_[i].trail);
+            w.put(uint8_t(times_[i].trail | times_[i].stamp << 4));
             for (const uint16_t t : times_[i].best) {
                 w.put(t);
             }
@@ -323,6 +448,7 @@ void Ridgeback::board_read(const uint8_t *d, int len)
         BoardEntry b;
         uint16_t best[BOARD_DRIVERS];
         b.seed = r.get<uint32_t>(), b.used = r.get<uint32_t>(), b.trail = r.get<uint8_t>(), b.leader = r.get<uint8_t>();
+        b.stamp = uint8_t(b.trail >> 4), b.trail &= 0x0F;
         if (b.leader != 0xFF) {
             b.shift = uint8_t(std::min(b.leader >> 4, 5)), b.leader &= 0x0F;
         }
@@ -340,7 +466,7 @@ void Ridgeback::board_read(const uint8_t *d, int len)
                 const uint8_t *p = ghost + i * TIMES_ITEM;
                 BoardTimes &t = times_[times_n_++];
                 memcpy(&t.seed, p, 4);
-                t.trail = p[4];
+                t.trail = p[4] & 0x0F, t.stamp = uint8_t(p[4] >> 4);
                 memcpy(t.best, p + 5, sizeof(t.best));
             }
             continue;
@@ -366,11 +492,11 @@ void Ridgeback::board_read(const uint8_t *d, int len)
     for (int k = 0; k < ghosts; ++k) {
         const BoardEntry &b = board_[order[k]];
         const uint16_t *g = ghost_best[order[k]];
-        const int ti = times_find(b.seed, b.trail);
+        const int ti = times_find(b.seed, b.trail, b.stamp);
         if (ti < 0 && !(g[0] | g[1] | g[2] | g[3])) {
             continue;  // (none with it, none in the table: none to keep)
         }
-        BoardTimes &t = ti >= 0 ? times_[ti] : times_take(b.seed, b.trail);
+        BoardTimes &t = ti >= 0 ? times_[ti] : times_take(b.seed, b.trail, b.stamp);
         for (int i = 0; i < BOARD_DRIVERS; ++i) {
             const uint16_t a = t.best[i];
             t.best[i] = a && g[i] ? std::min(a, g[i]) : std::max(a, g[i]);

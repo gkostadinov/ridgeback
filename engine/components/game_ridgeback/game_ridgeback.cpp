@@ -74,7 +74,7 @@ void Ridgeback::start(bool demo, bool keep_land)
         call_wait_ = 360;  // (the first radio call a few minutes in, as for the first driver of the day)
     }
     const bool keep = keep_land && world_.built();
-    new_expedition(keep ? world_.seed() : FIRST_LAND, keep ? world_.rough() : 0);
+    new_expedition(keep ? world_.seed() : FIRST_LAND, keep ? world_.rough() : 0, keep && world_.mixed());
     if (demo) {  // the title screen: a kitted truck exploring at a gentle pace
         tiers_[P_TYRES] = tiers_[P_SUSPENSION] = 1;
         livery_ = 0;
@@ -220,14 +220,21 @@ bool Ridgeback::load(const uint8_t *d, int size)
     vehicle_ = vehicle < NTRUCKS && (vehicles_ >> vehicle & 1) ? vehicle : 0;
     lands_ = lands;
     if (storm_in > 0) {
-        storm_wait_ = clampf(storm_in, 60, 3 * DAY);
+        const Temper *t = land_temper(seed, lands);
+        storm_wait_ = clampf(storm_in, 60, 3 * DAY / (t ? t->storms : 1.f));
     }
     salvaged_ = salvaged, tow_ = -1, tow_free_ = false;  // (a tow under way when it was kept: the wreck back where it lay)
     feats_ = feats, night_m_ = std::max(0.f, night_m), hooks_ = hooks, flips_ = flips, tows_ = tows, feat_wait_ = 3;
     days_ = days, daily_done_ = daily_done, dailies_ = dailies, daily_told_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
     welcome_ = false;
-    if (world_.build(seed, land_rough())) {  // (another land than the one there)
+    bool mixed = false;  // (how the land was made, read before it is made again: a save without it, as made then)
+    for (int i = 0; i < n_records; ++i) {
+        if (records[i].tag == TAG_LAND && records[i].len >= 1) {
+            mixed = (records[i].d[0] & 1) != 0;
+        }
+    }
+    if (world_.build(seed, land_rough(), mixed)) {  // (another land than the one there)
         scenery_.build(world_);
         index_lines();
     }
@@ -318,6 +325,9 @@ bool Ridgeback::load(const uint8_t *d, int size)
     }
     if (towed_in) {
         tow_at_ = distance_;  // (Self-reliant from the tow just made: the record was kept before it)
+    }
+    if (!trails_named_) {  // (a save from before the trails' names were kept)
+        trails_unnamed(gen);
     }
     score_ = marks_;
     engine_on_ = fuel_ > 0 && condition_ > 0, stall_t_ = 0;  // (left empty or wrecked: it stays quiet till it can start)
@@ -552,6 +562,15 @@ int Ridgeback::save(uint8_t *out, int cap) const
 void Ridgeback::save_records(Writer &w) const
 {
     // the land and its trails
+    put_record(w, TAG_TRAILS, [this](Writer & o) {
+        o.put(uint8_t(world_.challenge_count()));
+        for (int t = 0; t < world_.challenge_count(); ++t) {
+            o.put(world_.challenge(t).name);
+        }
+    });
+    put_record(w, TAG_LAND, [this](Writer & o) {
+        o.put(uint8_t(world_.mixed() ? 1 : 0));
+    });
     // driving
     // jobs, tows and rewards
     put_record(w, TAG_SINCE_TOW, [&](Writer & rec) {
@@ -584,9 +603,19 @@ void Ridgeback::save_records(Writer &w) const
 void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
 {
     Reader r{d, len};  // (a record shorter than this build writes: what it lacks keeps reset_records()'s)
-    (void)r;
     switch (tag) {
     // the land and its trails
+    case TAG_TRAILS: {
+        uint8_t names[MAX_CHALLENGES];
+        const int n = std::min<int>(r.get<uint8_t>(), MAX_CHALLENGES);
+        r.bytes(names, n);
+        if (r.ok) {
+            trails_by_name(names, n);
+        }
+        break;
+    }
+    case TAG_LAND:  // (read before the land is made: load())
+        break;
     // driving
     // jobs, tows and rewards
     case TAG_SINCE_TOW: {
@@ -633,6 +662,7 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
 void Ridgeback::reset_records()
 {
     // the land and its trails
+    trails_named_ = false;
     // driving
     // jobs, tows and rewards
     tow_at_ = tows_ ? distance_ : 0;  // (never towed: all of it counts; towed: from here, when is not known)
@@ -1135,6 +1165,14 @@ bool Ridgeback::debug(int op, int arg)
                  double(truck_.by.y), double(high_), double(last_x_), double(last_y_), int(last_look_), int(view_off_), int(truck_.winch_on), double(stuck_t_));
         return true;
     }
+    if (op == 9) {  // where the sun stands, as a message: "sun 90 7" (its bearing, clockwise from north, and height, in degrees)
+        View v;
+        set_light(&v);
+        show_toast("");
+        const int bearing = int(floorf(atan2f(v.light.sun.x, v.light.sun.z) * 180 / PI + 360.5f)) % 360;
+        snprintf(toast_, sizeof(toast_), "sun %d %d", bearing, int(floorf(asinf(v.light.sun.y) * 180 / PI + 0.5f)));
+        return true;
+    }
     if (op == 3) {  // the time of day, in hundredths (25 sunrise, 50 noon, 75 sunset, 0 midnight)
         tod_ = float(std::clamp(arg, 0, 99)) / 100;
         return true;
@@ -1156,6 +1194,20 @@ bool Ridgeback::debug(int op, int arg)
     if (op == 7 && arg > M_NONE && arg <= M_PAINT3) {  // a card by its kind (MenuKind), to look at
         menu_ = Menu{}, map_open_ = false;
         open_menu(MenuKind(arg));
+        return true;
+    }
+    if (op == 8) {  // a run on trail arg % 16 (in an open region), back at its flag arg / 16 as "Back to the last flag" has it
+        const int t = arg % 16, k = arg / 16;
+        if (t >= world_.challenge_count() || k < 1 || k + 1 >= world_.challenge(t).n || world_.challenge(t).region >= world_.open_regions) {
+            return false;
+        }
+        menu_ = Menu{}, map_open_ = false;
+        if (ch_ != t) {
+            ch_ = t, ch_clean_ = true;
+            run_begin();
+        }
+        ch_next_ = k + 1;
+        back_to_flag();
         return true;
     }
     if (op == 10 && arg >= 0 && arg % 16 < world_.challenge_count()) {  // a run of trail arg % 16 just ended, in arg / 16 tenths (the trail board)
@@ -1350,10 +1402,10 @@ void Ridgeback::profile(char *out, int capacity)
 // ---- set-up ------------------------------------------------------------------------------------
 
 // A new expedition: the first land (or another, by its seed and roughness), everything from the start.
-void Ridgeback::new_expedition(uint32_t land,  float rough)
+void Ridgeback::new_expedition(uint32_t land, float rough, bool mixed)
 {
     lands_ = 0;
-    if (world_.build(land, rough)) {  // (the land there already: its scenery stands too)
+    if (world_.build(land, rough, mixed)) {  // (the land there already: its scenery stands too)
         scenery_.build(world_);
     }
     index_lines();
@@ -1412,17 +1464,23 @@ void Ridgeback::new_expedition(uint32_t land,  float rough)
     refresh_hud_line();
 }
 
+// The seed new_land(own) makes the next land from: the family's next by the land's number (the same land as every
+// driver's that far on), or one of the driver's own, from their way so far (the count mixed in too: two new lands in a
+// row with no job or distance between would cancel back to the first; past the count's last, each one's own, not that
+// one again).
+uint32_t Ridgeback::next_land(bool own) const
+{
+    const int n = std::min(lands_ + 1, 200);
+    return own || n >= 200 ? world_.seed() ^ (uint32_t(jobs_done_ + 7) * 2654435761u) ^ uint32_t(distance_) ^ (uint32_t(n) * 0x9E3779B9u) : family_land(n);
+}
+
 // A new land with the same garage: the trucks, parts, paint, Marks and slate go along; places, the map,
-// trails, crates, cabins and reputation (so the passes) start over. The family's next by the land's number (the
-// same land as every driver's that far on), or one of the driver's own, from their way so far.
+// trails, crates, cabins and reputation (so the passes) start over. The family's next, or one of the driver's own.
 void Ridgeback::new_land(bool own)
 {
+    const uint32_t land = next_land(own);
     lands_ = std::min(lands_ + 1, 200);
-    // (the count mixed in too: two new lands in a row with no job or distance between would cancel back to the first;
-    // past the count's last, each one's own, not that one again)
-    const uint32_t land = own || lands_ >= 200 ? world_.seed() ^ (uint32_t(jobs_done_ + 7) * 2654435761u) ^ uint32_t(distance_) ^ (uint32_t(lands_) * 0x9E3779B9u)
-                          : family_land(lands_);
-    if (world_.build(land, land_rough())) {
+    if (world_.build(land, land_rough(), true)) {  // (its places mixed: a land made new)
         scenery_.build(world_);
     }
     index_lines();
@@ -1445,10 +1503,12 @@ void Ridgeback::new_land(bool own)
     camp_ = world_.nearest_camp({0, 0, 30}, 0);
     fuel_ = tank(), condition_ = 1;
     spawn_at_camp(camp_);
-    if (lands_ <= 3) {
-        toast(lands_ == 1 ? "A new land, rougher going: %s awaits" : "A rougher land yet: %s awaits", region_name(0));
+    const Temper *t = land_temper(land, lands_);
+    if (t) {
+        storm_wait_ = std::min(storm_wait_, 3 * DAY / t->storms);  // (its storms as often as it has them from now)
+        toast("A new land, %s weather: %s awaits", t->name, region_name(0));
     } else {
-        toast("A new land: %s awaits", region_name(0));
+        toast(lands_ == 1 ? "A new land, rougher going: %s awaits" : "A rougher land yet: %s awaits", region_name(0));
     }
     events_ |= EV_SAVE | EV_LEVEL;
     refresh_hud_line();
@@ -1463,6 +1523,75 @@ void Ridgeback::index_lines()
             ++line;
         }
     }
+    board_land();  // (and the trail board's runs on this land checked against its trails)
+}
+
+int Ridgeback::trail_by_name(int name) const
+{
+    for (int t = 0; t < world_.challenge_count(); ++t) {
+        if (world_.challenge(t).name == name) {
+            return t;
+        }
+    }
+    return -1;
+}
+
+// The save's trail bits by its trails' names, in its order: each put on the trail of that name here (one this land
+// lacks gone with it). A trail run was found.
+void Ridgeback::trails_by_name(const uint8_t *names, int n)
+{
+    trails_named_ = true;
+    uint16_t found = 0, done = 0;
+    for (int i = 0; i < std::min(n, 16); ++i) {
+        const int t = trail_by_name(names[i]);
+        if (t >= 0) {
+            found = uint16_t(found | (ch_found_ >> i & 1) << t);
+            done = uint16_t(done | (ch_done_ >> i & 1) << t);
+        }
+    }
+    ch_found_ = uint16_t(found | done), ch_done_ = done;
+}
+
+// A save from before the trails' names were kept has its trail bits by place in the land's list of trails. Laid out
+// by these rules (WORLD_GEN), the list is the save's own. By older ones, the first land's list has every trail at the
+// same place (the trails reshaped since: one run stays run), but a later land's has about one trail in five at another
+// place, which nothing kept can tell: the bits stay where they are, except one on a trail past a pass never opened (or
+// on none), which was never reached: it goes to the nearest trail with none this side of the passes (a later first).
+void Ridgeback::trails_unnamed(int gen)
+{
+    ch_found_ |= ch_done_;
+    if (gen == WORLD_GEN || world_.seed() == FIRST_LAND) {
+        return;
+    }
+    const int n = world_.challenge_count();
+    auto open = [&](int t) {
+        return t >= 0 && t < n && world_.challenge(t).region < opened_;
+    };
+    for (uint16_t *bits : {
+                &ch_done_, &ch_found_
+            }) {
+        uint16_t kept = 0, moved = 0;
+        for (int t = 0; t < 16; ++t) {
+            if (*bits >> t & 1) {
+                (open(t) ? kept : moved) |= uint16_t(1 << t);
+            }
+        }
+        for (int t = 0; t < 16; ++t) {
+            for (int d = 1; d < 16 && (moved >> t & 1); ++d) {
+                for (const int to : {
+                            t + d, t - d
+                        }) {
+                    if (open(to) && !(kept >> to & 1)) {
+                        kept = uint16_t(kept | 1 << to);
+                        moved = uint16_t(moved & ~(1 << t));
+                        break;
+                    }
+                }
+            }
+        }
+        *bits = kept;
+    }
+    ch_found_ |= ch_done_;
 }
 
 void Ridgeback::apply_parts()

@@ -245,6 +245,8 @@ struct Reader {
 enum SaveTag : uint8_t {
     TAG_END = 0,
     // the land and its trails (10-19)
+    TAG_TRAILS = 10,  // the land's trails' names, in their order (the trail bits by name: a later build may order them otherwise)
+    TAG_LAND = 11,    // how the land was made: 1 its places mixed (World::build; none: a land from before, made as then)
     // driving (20-29)
     // jobs, tows and rewards (30-39)
     TAG_SINCE_TOW = 30,  // the distance driven since the last tow (m, float)
@@ -273,6 +275,15 @@ void put_record(Writer &w, SaveTag tag, F fill)  // a record: its tag, its lengt
     }
 }
 
+// A later land's weather, from the fourth new land on (the first no rougher than the land before): by its seed, so
+// nothing is saved. How often its storms come and its showers (rain, or snow in the snow) against the lands before
+// (1: as often), and its name (on arrival, and on the new-land card).
+struct Temper {
+    const char *name;
+    float storms, showers;
+};
+const Temper *land_temper(uint32_t seed, int lands);  // (nullptr: a land before the fourth new one, its weather as ever)
+
 class Ridgeback : public Game {
 public:
     Ridgeback();
@@ -283,6 +294,7 @@ public:
     uint32_t set_board(const uint8_t *board, int len, int driver, const char *const *names)
     {
         board_read(board, len);
+        board_land();  // (this land's runs checked against its trails)
         driver_ = std::clamp(driver, 0, BOARD_DRIVERS - 1);
         for (int d = 0; d < BOARD_DRIVERS && names; ++d) {
             snprintf(driver_names_[d], sizeof(driver_names_[d]), "%s", names[d] ? names[d] : "");
@@ -556,6 +568,12 @@ private:
     // and the clean bonus came (on the first clean finish); the day a best of your own last paid (once a day)
     uint16_t beaten_ = 0, clean_paid_ = 0;
     uint32_t best_day_ = 0;
+    // the trail bits kept by name (TAG_TRAILS): each put on its trail here by the save's own names; a save from before
+    // them by the rules its land was laid out by
+    bool trails_named_ = false;
+    int trail_by_name(int name) const;  // the trail of that name here, or -1
+    void trails_by_name(const uint8_t *names, int n);
+    void trails_unnamed(int gen);
     // ---- the trail board: every driver's best time on each trail of a land, and the leader's ghost (the run that set
     // the best of all, a sample a second). The app keeps it (one for all the drivers) and gives it back at the start.
     static constexpr int BOARD_ENTRIES = 16, GHOST_MAX = 240, BOARD_DRIVERS = 4;
@@ -563,6 +581,7 @@ private:
         uint32_t seed = 0, used = 0;  // the land; when it was last run (the least used goes, for a new one)
         uint8_t trail = 0, leader = 0xFF, ghost_n = 0;
         uint8_t shift = 0;  // the ghost's samples are 1 << shift seconds apart (kept in the leader byte's high bits)
+        uint8_t stamp = 0;  // its trail's shape when run (trail_stamp; 0: from before stamps), in the trail byte's high bits
         int8_t start[2] = {};               // where the leader's run began, off the trailhead (0.5 m)
         int8_t ghost[GHOST_MAX][2] = {};    // and each second's way from the last (0.5 m)
     };
@@ -572,13 +591,13 @@ private:
     static constexpr int BOARD_TIMES = 96;
     struct BoardTimes {
         uint32_t seed = 0;                  // the land
-        uint8_t trail = 0;
+        uint8_t trail = 0, stamp = 0;       // (and its shape when run, as a ghost's)
         uint16_t best[BOARD_DRIVERS] = {};  // tenths of a second (0: none yet)
     };
     BoardTimes times_[BOARD_TIMES];
     int times_n_ = 0;
-    int times_find(uint32_t seed, int trail) const;
-    BoardTimes &times_take(uint32_t seed, int trail);
+    int times_find(uint32_t seed, int trail, int stamp) const;
+    BoardTimes &times_take(uint32_t seed, int trail, int stamp);
     uint32_t board_seq_ = 0;  // changed (the app saves it)
     int driver_ = 0;          // the app's driver: whose runs these are
     char driver_names_[BOARD_DRIVERS][12] = {"Fox", "Hawk", "Bear", "Elk"};
@@ -593,6 +612,9 @@ private:
     int ghost_seg_ = 0;          // (its sample by the last flag passed)
     V3 ghost_pts_[GHOST_MAX + 1];  // its run as points (the trailhead's ground under them)
     int board_find(uint32_t seed, int trail) const;
+    uint8_t trail_stamp(int t) const;              // a trail's shape, 1..15 (its flags to the metre)
+    bool ghost_fits(const BoardEntry &b) const;    // its ghost runs this land's trail as it lies, by every flag
+    void board_land();                             // this land's runs checked against its trails: the stale dropped
     void run_begin();
     void run_sample(float dt);
     void run_end();
@@ -702,9 +724,10 @@ private:
     Rng rng_{5};
 
     // ---- set-up ------------------------------------------------------------------------------------
-    void new_expedition(uint32_t land = FIRST_LAND, float rough = 0);
+    void new_expedition(uint32_t land = FIRST_LAND, float rough = 0, bool mixed = false);
 
     void new_land(bool own = false);
+    uint32_t next_land(bool own = false) const;  // the seed new_land(own) makes the next land from (the card names its weather)
 
     // The family's lands: the first, then one for each land number (every driver's second land the same land, its
     // trail board and ghosts shared by them all); never the first again.
@@ -713,6 +736,11 @@ private:
         uint32_t h = FIRST_LAND ^ uint32_t(n) * 0x9E3779B9u;
         h ^= h >> 16, h *= 0x7feb352du, h ^= h >> 15, h *= 0x846ca68bu, h ^= h >> 16;
         return n <= 0 ? FIRST_LAND : h == FIRST_LAND ? h ^ 1 : h;
+    }
+    float storms() const  // how often storms come in this land (its temperament's)
+    {
+        const Temper *t = land_temper(world_.seed(), lands_);
+        return t ? t->storms : 1.f;
     }
 
     // How rough this land is: the first 0, then rougher by the land crossed to, the fourth on as rough as it gets.
@@ -1019,6 +1047,18 @@ private:
     // ---- the player's taps -------------------------------------------------------------------------
     void action();
     void right_with_jack();  // (a jack used: righted near where it lies)
+    // Where the truck can be set down near p (ridgeback_menus.cpp): within reach, facing yaw0 (or across it), or toward
+    // *to when given and keep_off from it, and not by the spots it slid from; level false: nowhere near level enough
+    // (at p, the ground's height there); holds false: the best of spots all too steep for it to stay put on, braked.
+    struct SetDown {
+        V3 at;
+        float yaw, top;  // facing; the highest ground under it
+        bool level, holds;
+    };
+    SetDown set_down_spot(V3 p, float yaw0, float reach, bool across, const V3 *to, float keep_off, const V3 *slid, int n_slid);  // (not const: the world caches trees)
+    bool set_down(const SetDown &s);  // (placed there and settled: whether it stands still)
+    void set_down_near(V3 p, float yaw0, float reach, bool across, const V3 *to = nullptr, float keep_off = 0);
+    void back_to_flag();  // (on a trail: set down by the last flag passed, to try the stretch again)
 
     void button(int b);
 
