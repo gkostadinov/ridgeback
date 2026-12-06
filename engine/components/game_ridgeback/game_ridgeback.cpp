@@ -1240,6 +1240,37 @@ bool Ridgeback::debug(int op, int arg)
         marks_ = std::max(arg, 0);
         return true;
     }
+    if (op == 27) {  // an old wreck on the winch, arg m off: the truck set down at rest facing the nearest one not salvaged
+        // (in a region open), on firm, dry ground, and the cable hooked on to it as a tap does
+        int s = -1;
+        for (int i = 0; i < world_.site_count(); ++i) {
+            const bool wreck = world_.site(i).kind == WRECK && !(salvaged_ >> i & 1) && world_.site(i).region < world_.open_regions;
+            s = wreck && (s < 0 || flat_dist(world_.site(i).p, truck_.p) < flat_dist(world_.site(s).p, truck_.p)) ? i : s;
+        }
+        for (int a = 0; s >= 0 && a < 8; ++a) {
+            const V3 w = world_.site(s).p, p{w.x + sinf(float(a) * PI / 4) * float(arg), 0, w.z + cosf(float(a) * PI / 4) * float(arg)};
+            float level;
+            if (world_.water(p.x, p.z, &level) || world_.terrain(p.x, p.z).n.y < 0.9f) {
+                continue;
+            }
+            menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
+            truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, atan2f(w.x - p.x, w.z - p.z));
+            for (int k = 0; k < 90; ++k) {
+                truck_.ctl = VehicleControls{};
+                truck_.ctl.brake = 1;
+                truck_.step(STEP, world_);
+            }
+            truck_.v = truck_.w = V3{0, 0, 0};
+            if (truck_.by.y < 0.9f) {
+                continue;
+            }
+            drive_dir_ = 1, stuck_t_ = 0, eye_set_ = false;
+            hook_to(w + V3{0, 0.6f, 0});
+            tow_ = s, tow_free_ = false, tow_pull_ = 0, tow_p_ = tow_from_ = w, tow_yaw_ = site_yaw(s);
+            return true;
+        }
+        return false;
+    }
     // (20..25: the driving checks' shortcuts)
     if (op == 20) {  // the truck driven: arg % 8 which (TRUCKS), arg / 8 the tier of its engine, tyres, suspension and lockers
         const int t = std::clamp(arg % 8, 0, NTRUCKS - 1);

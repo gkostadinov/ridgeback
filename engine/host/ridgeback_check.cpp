@@ -2861,6 +2861,32 @@ void one_sun()
     check(regions == games::rb::NREGIONS && off == 0, "one sun: in the east at six, the south at noon and the west at six, in every region");
 }
 
+// Salvage: an old wreck hooked on the winch from 13 m (debug 27) and reeled in, the pedal left alone: the truck holds
+// while the cable drags the wreck free, in about four seconds (let roll, the truck was reeled to the wreck instead,
+// and the winch let go of it).
+void salvage()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    const bool hooked = g->debug(27, 13);
+    const Where a = where(*g);
+    float freed = -1;
+    Hud h;
+    for (int i = 0; i < 30 * 10 && freed < 0; ++i) {
+        Input in;
+        in.choice = g->menu() && g->menu()->open ? -2 : -1;  // (the wreck's card, found as the truck nears it: closed)
+        g->step(DT, in);
+        g->take_events();
+        g->hud(&h);
+        freed = strncmp(h.line, "Towing to ", 10) ? freed : float(i + 1) * DT;
+    }
+    const float moved = where(*g).to(a);
+    printf("    the first land's nearest wreck, hooked from 13 m: %s after %.1f s, the truck moved %.1f m\n", freed > 0 ? "free" : "not free", double(freed),
+           double(moved));
+    check(hooked && freed > 0 && freed < 6 && moved < 2, "an old wreck reeled in is dragged free, the truck held, the pedal left alone");
+}
+
 // A record's bytes in a save (the records start at RECORDS: tag, length, bytes), or nullptr; *at: where its tag sits.
 const uint8_t *save_record(const uint8_t *b, int n, int tag, int *at)
 {
@@ -3094,6 +3120,7 @@ int main()
     land_history();
     land_weather_and_places();
     one_sun();
+    salvage();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

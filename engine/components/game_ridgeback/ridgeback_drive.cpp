@@ -400,9 +400,10 @@ void Ridgeback::drive(float dt, const Input &in)
         }
     }
     // (the winch reeling the truck itself in: the hold gives way to it, unless the anchor is up a slope too steep for
-    // the winch to hold the truck on; then it holds, and the pedal helps)
+    // the winch to hold the truck on; then it holds, and the pedal helps. An old wreck on the cable is reeled in to
+    // the truck, which holds while it drags it free)
     bool reeled = false;
-    if (truck_.winch_on && truck_.reeling && !pulling()) {
+    if (truck_.winch_on && truck_.reeling && !pulling() && !(tow_ >= 0 && !tow_free_)) {
         const V3 to = norm(truck_.anchor - truck_.at(truck_.winch_mount));
         reeled = truck_.winch_force > 1.2f * truck_.spec.mass * 9.81f * std::max(0.f, to.y);
     }
