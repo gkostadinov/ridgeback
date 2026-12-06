@@ -1697,7 +1697,8 @@ void Ridgeback::challenges(float dt)
         const float d = flat_dist(c.flag[0], truck_.p);
         if (!(ch_found_ >> t & 1) && d < 30) {
             ch_found_ = uint16_t(ch_found_ | 1 << t);
-            toast("Trail found: %s (%s). Stop at its sign to start", trail_name(t), level_name(c.level));
+            toast(t == daily_trail() && daily_done_ != daily_key() ? "Found the trail of the day: %s (%s). Stop at its sign to start"
+                  : "Trail found: %s (%s). Stop at its sign to start", trail_name(t), level_name(c.level));
             events_ |= EV_PICKUP | EV_SAVE;
         }
         if (sign_hint_ == t && d > 15) {

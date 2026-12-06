@@ -255,15 +255,17 @@ void reveal()
     check(clear[0] && clear[1], "a part's reveal ends with its run: not on the title or the next driver's run");
 }
 
-constexpr int SAVE_FUEL = 460, SAVE_FOUND = 505;  // (in the save: the fuel after the explored map; the trails found after the job)
+constexpr int SAVE_FUEL = 460, SAVE_FOUND = 505, SAVE_OPENED = 515;  // (in the save: the fuel after the explored map; the trails found after the job; the passes open)
 
-// A save loaded with these trails found, driven on the given day until the trail of the day is told: its name (and
-// the save after, if asked for).
-void day_told(const uint8_t *blob, int n, uint16_t found, uint32_t day, char *name, int cap, uint8_t *after, int *after_n)
+// A save loaded with these trails found and regions open, driven on the given day until the trail of the day is told:
+// its name (and the whole message, and the save after, if asked for).
+void day_told(const uint8_t *blob, int n, uint16_t found, uint8_t opened, uint32_t day, char *name, int cap, uint8_t *after, int *after_n,
+              char *line = nullptr)
 {
     static uint8_t b[2048];
     memcpy(b, blob, size_t(n));
     memcpy(b + SAVE_FOUND, &found, 2);
+    b[SAVE_OPENED] = opened;
     auto g = games::make_ridgeback();
     g->reset(1, false);
     name[0] = 0;
@@ -279,7 +281,10 @@ void day_told(const uint8_t *blob, int n, uint16_t found, uint32_t day, char *na
         g->hud(&h);
         const char *at = strstr(h.toast, "The trail of the day: ");
         if (at) {
-            snprintf(name, size_t(cap), "%.*s", int(strcspn(at + 22, ".")), at + 22);
+            snprintf(name, size_t(cap), "%.*s", int(strcspn(at + 22, ".,")), at + 22);
+            if (line) {
+                snprintf(line, 96, "%s", at);
+            }
         }
     }
     if (after) {
@@ -287,7 +292,7 @@ void day_told(const uint8_t *blob, int n, uint16_t found, uint32_t day, char *na
     }
 }
 
-// The trail of the day, once told, is the day's till the day turns: trails found after it (here: all of them, put in
+// The trail of the day, once told, is the day's till the day turns: passes opened after it (here: all of them, put in
 // the save) don't move it, through a save and a load either. A game that never told it picks afresh from them all.
 void daily_held()
 {
@@ -299,13 +304,36 @@ void daily_held()
     for (uint32_t day = 20001; day <= 20012; ++day) {
         char told[64], again[64], fresh[64];
         int nk = 0;
-        day_told(first, n, 0x0003, day, told, sizeof(told), kept, &nk);  // (two trails found)
-        day_told(kept, nk, 0xFFFF, day, again, sizeof(again), nullptr, nullptr);
-        day_told(first, n, 0xFFFF, day, fresh, sizeof(fresh), nullptr, nullptr);
+        day_told(first, n, 0x0003, 1, day, told, sizeof(told), kept, &nk);  // (the first region open)
+        day_told(kept, nk, 0x0003, 4, day, again, sizeof(again), nullptr, nullptr);
+        day_told(first, n, 0x0003, 4, day, fresh, sizeof(fresh), nullptr, nullptr);
         ++days, held += told[0] && !strcmp(told, again), moved += strcmp(told, fresh) != 0;
     }
     printf("    the trail of the day told: the same after a save on %d of %d days (picked afresh, %d would have moved)\n", held, days, moved);
     check(held == days && moved > 0, "the trail of the day told stays the day's, through a save and a load");
+}
+
+// The family's trail of the day: from all the trails of the regions open, so two drivers on the land the same day
+// are told the same one whichever they have found; one not found yet is to be found, told where (a camp's way).
+void family_daily()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    static uint8_t first[2048];
+    const int n = g->save(first, sizeof(first));
+    int days = 0, same = 0, find = 0;
+    char where[96] = "";
+    for (uint32_t day = 20001; day <= 20012; ++day) {
+        char a[64], b[64], line[96] = "";
+        day_told(first, n, 0x0000, 1, day, a, sizeof(a), nullptr, nullptr, line);  // (none found)
+        day_told(first, n, 0x0005, 1, day, b, sizeof(b), nullptr, nullptr);         // (two found)
+        ++days, same += a[0] && !strcmp(a, b);
+        if (strstr(line, " of ") && strstr(line, "Find it")) {
+            ++find, snprintf(where, sizeof(where), "%s", line);
+        }
+    }
+    printf("    the trail of the day: the same for two drivers on %d of %d days; to be found, told where on %d (\"%s\")\n", same, days, find, where);
+    check(same == days && find == days, "the family's trail of the day: the same for every driver, one not found told where to find it");
 }
 
 // A new driver's first steps: the camp's card as the run starts, saying to take a job (none for a save gone on with);
@@ -572,6 +600,7 @@ int main()
     records();
     reveal();
     daily_held();
+    family_daily();
     first_steps();
     compass_hints();
     goal_line();

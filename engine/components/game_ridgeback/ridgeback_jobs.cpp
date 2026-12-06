@@ -212,18 +212,19 @@ void Ridgeback::board_read(const uint8_t *d, int len)
 // those the progress so far has earned (a clean trail is told as it is run: feats_due_)
 // ---- the trail of the day ---------------------------------------------------------------------------
 
-// One of the trails found (in a region open), picked afresh each day: by the date when the board knows it, else by the
-// game's own days. Run that day, it pays on top of what a run pays.
+// One of the trails of the regions open (found or not: the family's, the same for every driver on the land with the
+// same passes open; one not found yet is to be found), picked afresh each day: by the date when the board knows it,
+// else by the game's own days. Run that day, it pays on top of what a run pays.
 int Ridgeback::daily_trail() const
 {
     const uint32_t key = daily_key();
     auto ok = [&](int t) {
-        return t >= 0 && t < world_.challenge_count() && (ch_found_ >> t & 1) && world_.challenge(t).region < world_.open_regions;
+        return t >= 0 && t < world_.challenge_count() && world_.challenge(t).region < world_.open_regions;
     };
     if (daily_pick_key_ == key && ok(daily_pick_)) {  // (told today: it stays today's)
         return daily_pick_;
     }
-    // (the found trail that ranks highest for the day: a new find takes its place only if it ranks higher still)
+    // (the trail that ranks highest for the day: a pass opened puts its trails in, one ranking higher takes its place)
     int best = -1;
     uint32_t best_h = 0;
     for (int t = 0; t < world_.challenge_count(); ++t) {
@@ -257,8 +258,15 @@ void Ridgeback::daily_tell(float dt)
     }
     daily_told_ = key;
     daily_pick_ = t, daily_pick_key_ = key;
-    if (daily_done_ != key) {
+    const V3 p = world_.challenge(t).flag[0];
+    const int c = world_.nearest_camp(p);
+    if (daily_done_ != key && (ch_found_ >> t & 1 || c < 0)) {
         toast("The trail of the day: %s. Run it today for %d Marks more", trail_name(t), daily_pay(t));
+    } else if (daily_done_ != key) {  // (not found yet: where to look, from the camp nearest it; the compass leads)
+        static const char *const WAY[8] = {"north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"};
+        const V3 dir = p - world_.site(c).p;
+        toast("The trail of the day: %s, %s of %s. Find it: +%d Marks", trail_name(t), WAY[int(fmodf(atan2f(dir.x, dir.z) / TAU * 8 + 8.5f, 8))],
+              site_name(world_.site(c).name), daily_pay(t));
     }
 }
 

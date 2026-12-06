@@ -783,7 +783,7 @@ void Ridgeback::map_marks(Hud *out) const
     }
     const int today = daily_done_ != daily_key() ? daily_trail() : -1;  // (the trail of the day, not yet run: marked as a job is)
     if (today >= 0) {
-        add(world_.challenge(today).flag[0], ICON_FLAG, 2, "Trail of the day");
+        add(world_.challenge(today).flag[0], ICON_FLAG, 2, ch_found_ >> today & 1 ? "Trail of the day" : "Find: trail of the day");
     }
     for (int pass = 0; pass < 2; ++pass) {  // (camps first: they matter most when the marks run out)
         for (int s = 0; s < world_.site_count(); ++s) {
