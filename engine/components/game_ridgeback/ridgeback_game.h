@@ -714,7 +714,8 @@ private:
     bool far_in_view_ = false;
     // its trees in outline (0..1 of them): the first of its detail to go while frames run slow (they cost about as much
     // as 30 m of its reach), all in ten frames; then off until the view or the place changes, as the reach's cap. The
-    // reach steps back only once they are gone and the frames' average has had a second to show it (outline_wait_)
+    // reach steps back only once they are gone and the frames' average has had a second to show it (outline_wait_,
+    // begun again with the view or the place), unless the frames run far over: then at once, as they go
     float outline_k_ = 1;
     bool outline_off_ = false;
     int outline_wait_ = 0;

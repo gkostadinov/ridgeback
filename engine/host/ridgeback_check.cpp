@@ -4400,10 +4400,13 @@ int64_t frame_clock()
 }
 
 // The far land's trees in outline are the first of its detail to go while frames run slow (they cost about what 30 m of
-// its reach does, and went last): with the reach at its most, all of them within a second of slow frames (40 ms by the
-// clock), the reach kept whole meanwhile; off then while the truck stays where it got slow, even as frames are quick
-// again (10 ms: no coming and going), the reach still whole; back once it has moved on (a summit). Slow frames that go
-// on without them: the reach steps back then, a second after the last of them went.
+// its reach does, and went last): with the reach at its most, all of them within a second of slow frames (30 ms of
+// drawing by the clock, just over the line while driving), the reach kept whole meanwhile; off then while the truck stays
+// where it got slow, even as frames are quick again (10 ms: no coming and going), the reach still whole; back once it
+// has moved on (a summit). Slow frames that go on without them (35 ms in the view): the reach steps back then, a second
+// after the last of them went. Frames far over the line (45 ms on another summit, more than the outlines could give
+// back): the reach steps back at once, as they go. And where the truck is set down while the reach waits on them (gone
+// where it was, 300 m off), it doesn't wait on: frames still slow there, the reach steps back at once.
 void outlines_go_first()
 {
     auto g = games::make_ridgeback();
@@ -4428,46 +4431,67 @@ void outlines_go_first()
         const char *f = strstr(line, " items; far ");
         return f ? atof(f + strlen(" items; far ")) : -1.0;
     };
+    auto in = [&](int us, int frames) {  // (frames of us each: the most trees in outline drawn)
+        frame_us = us;
+        int most = 0;
+        for (int i = 0; i < frames; ++i) {
+            most = std::max(most, outlines());
+        }
+        return most;
+    };
+    // frames of us each until the outlines are gone (*gone: how many) and, if back, until the reach steps back
+    auto slow = [&](int us, int *gone, int *back) {
+        frame_us = us;
+        double most = far();
+        *gone = -1;
+        for (int i = 0; i < 150 && (back ? *back < 0 : *gone < 0); ++i) {
+            const int n = outlines();
+            const double now = far();
+            *gone = *gone < 0 && n == 0 ? i + 1 : *gone;
+            if (back) {
+                *back = now < most ? i + 1 : -1;
+            }
+            most = std::max(most, now);
+        }
+    };
     games::clock_us = frame_clock;
-    frame_us = 10000;
     g->debug(31, 112);
-    int quick = 0, gone = -1, again = 0, moved = 0, gone2 = -1, back = -1;
-    for (int i = 0; i < 30; ++i) {
-        quick = outlines();
-    }
-    frame_us = 40000;
-    for (int i = 0; i < 90 && gone < 0; ++i) {
-        gone = outlines() == 0 ? i + 1 : -1;
-    }
+    int gone = -1, gone2 = -1, back = -1, gone3 = -1, back3 = -1, gone4 = -1, gone5 = -1, back5 = -1;
+    const int quick = in(20000, 30);
+    slow(30000, &gone, nullptr);
     const double held = far();
-    frame_us = 10000;
-    for (int i = 0; i < 90; ++i) {
-        again = std::max(again, outlines());
-    }
+    const int again = in(10000, 90);
     const double kept = far();
     g->debug(1, 0);
     g->debug(31, 112);
-    for (int i = 0; i < 90; ++i) {
-        moved = std::max(moved, outlines());
-    }
-    double most = far();  // (on a summit: grown out into its view)
-    const double grown = most;
-    frame_us = 40000;  // (and slow frames that go on without them)
-    for (int i = 0; i < 150 && back < 0; ++i) {
-        const int n = outlines();
-        const double now = far();
-        gone2 = gone2 < 0 && n == 0 ? i + 1 : gone2;
-        back = now < most ? i + 1 : -1;
-        most = std::max(most, now);
-    }
+    const int moved = in(20000, 90);
+    const double grown = far();  // (on a summit: grown out into its view)
+    slow(35000, &gone2, &back);  // (and slow frames that go on without them)
+    g->debug(1, 1);  // (another summit: frames far over the line there)
+    const int moved2 = in(20000, 90);
+    const double grown2 = far();
+    slow(45000, &gone3, &back3);
+    g = games::make_ridgeback();  // (begun again: just slow at the start until they're gone, then set down 300 m off)
+    g->reset(1, false);
+    welcomed(*g);
+    g->debug(31, 112);
+    const int moved3 = in(20000, 30);
+    slow(30000, &gone4, nullptr);
+    g->debug(44, 0);
+    slow(30000, &gone5, &back5);
     games::clock_us = nullptr;
     printf("    reach 112 m, quick frames: %d trees in outline; slow: none after %d frames, the reach %.0f m; quick again there: %d at most, "
            "the reach %.0f m; moved on: %d (the reach %.0f m); slow on: none after %d frames, the reach back after %d\n",
            quick, gone, held, again, kept, moved, grown, gone2, back);
+    printf("    far over on another summit (%d trees, the reach %.0f m): the reach back after %d frames, none left after %d; begun again, slow (%d "
+           "trees): none after %d, then set down 300 m off: the reach back after %d\n", moved2, grown2, back3, gone3, moved3, gone4, back5);
     check(quick > 0 && gone > 0 && gone <= 30 && held == 112 && again == 0 && kept == 112 && moved > 0 && gone2 > 0 && back >= gone2 + 25 &&
           back <= gone2 + 40,
           "the far land's trees in outline go first while frames run slow, its reach whole meanwhile, and stay off there till the "
           "truck moves on");
+    check(moved2 > 0 && back3 > 0 && back3 <= 15 && gone3 < 0 && moved3 > 0 && gone4 > 0 && back5 > 0 && back5 <= 5,
+          "frames far over the line: the far land's reach steps back at once, as its outlines go; and a place moved to doesn't wait on "
+          "the outlines gone where the truck was");
 }
 
 // The settings card's note (rb_play.cpp's draw_settings: whose the settings are, and the AI key) whole in its two lines
