@@ -262,7 +262,7 @@ struct {
     int heat = 0, heat_test = 0;            // 0 cool, 1 warm, 2 hot (HEAT_FRAME_US)
     int64_t heat_at = 0;
     int title_card = TC_NONE;               // a card over the title: the drivers, or the settings
-    int title_seen = TC_NONE;               // the one the taps were last guarded for (card_at: when it came or went)
+    int title_seen = TC_NONE, page_seen = 0;  // the one (and its page) the taps were last guarded for (card_at: when it changed)
     int set_page = 0;                       // the settings card's page: 0 the driving one's controls, 1 the board's
     int ctl_driver = -1;                    // whose controls are in use (prefs.controls: each driver's own)
     int64_t vibe_at = 0;                    // Vibe Mode tapped once: a second tap within CONFIRM_US leaves for it
@@ -2100,7 +2100,11 @@ void settings_tap(int tx, int ty)
         S.prefs.controls[S.prefs.driver] = controls_now();  // (the driving one's own)
     } else if (in_box(tx, ty, VIBE_X - 6, VOL_TITLE_Y - 6, VIBE_W + 12, VOL_H + 12)) {
         const int64_t now = esp_timer_get_time();
-        if (S.vibe_at && now - S.vibe_at < CONFIRM_US) {
+        const bool armed = S.vibe_at && now - S.vibe_at < CONFIRM_US;
+        if (armed && now - S.vibe_at < CARD_GUARD) {
+            return;  // (a double tap: not a second one)
+        }
+        if (armed) {
             ESP_LOGI(TAG, "to Vibe Mode");
             S.vibe_at = 0;
             if (S.cfg.want_back) {
@@ -2726,8 +2730,8 @@ void game_task(void *)
         if (S.menu.open && S.menu.seq != S.card_seen) {
             S.card_seen = S.menu.seq, S.card_at = now;
         }
-        if (S.title_card != S.title_seen) {  // (a title card came, went or gave way to another: guarded as the game's are)
-            S.title_seen = S.title_card, S.card_at = now;
+        if (S.title_card != S.title_seen || S.set_page != S.page_seen) {  // (a title card came, went, gave way to another or
+            S.title_seen = S.title_card, S.page_seen = S.set_page, S.card_at = now;  // turned its page: guarded as the game's are)
         }
         // the camera: open while one of its cards is up (the game asks for the scan's; the title's is the photo's)
         const bool scan = S.mode == Mode::Play && S.hud.scan;
