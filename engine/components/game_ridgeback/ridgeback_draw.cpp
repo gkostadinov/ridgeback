@@ -2227,8 +2227,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
     FxView fv;
     fv.light = light_screen(cam, l.sun);
     // (the dust's budget: a sand plume behind a truck at speed would cover the screen many times over, 15 ms of a
-    // frame on the board; held to about 24k pixels, ~3 ms, its puffs smaller)
-    fv.cloud_scale = v.fx ? v.fx->cloud_scale(cam, 24000) : 1.f;
+    // frame on the board; held to about 24k pixels, ~3 ms, its puffs smaller; and while frames run long, as the
+    // effects thin out (to 60%), down to a third of that)
+    fv.cloud_scale = v.fx ? v.fx->cloud_scale(cam, 24000 * (1 - 1.67f * (1 - std::max(0.6f, v.fx->density)))) : 1.f;
     if (v.truck) {
         truck_d = cam.to_cam(v.truck->p).z;
         truck_key = truck_d - 2.6f;

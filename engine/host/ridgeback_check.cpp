@@ -11,6 +11,7 @@
 #include <chrono>
 
 #include "game_ridgeback.h"
+#include "games_fx.h"
 
 namespace {
 
@@ -287,6 +288,31 @@ void held()
     check(map_kept && !memcmp(a, b, sizeof(a)) && !g->still(), "the map is kept until it is dragged");
 }
 
+// Dust and snow powder are soft puffs, not cotton balls: the ground shows through the middle, they fade out towards
+// the edge, and nothing is drawn past it.
+void puffs()
+{
+    static uint16_t f[games::W * games::H];
+    const uint16_t ground = games::rgb(40, 90, 40);
+    for (uint16_t &p : f) {
+        p = ground;
+    }
+    const games::C3 lit{240, 220, 190}, shade{200, 180, 150};
+    games::cloud_soft(f, 120, 120, 30, lit, shade, 0.7f, games::P2{0, -1}, 1, 0.4f, lit, 0, false);
+    auto px = [&](int x, int y) {
+        return f[y * games::W + x];
+    };
+    auto off = [&](int x) {  // how far from the ground's colour, along the middle row
+        const uint16_t p = px(x, 120);
+        return abs((p >> 11) - (ground >> 11)) + abs(((p >> 5) & 63) - ((ground >> 5) & 63)) + abs((p & 31) - (ground & 31));
+    };
+    const int green = (px(120, 120) >> 5) & 63, under = (ground >> 5) & 63, own = (games::to565(games::mixc(shade, lit, 0.5f)) >> 5) & 63;
+    printf("    along its middle row, from the ground: %d %d %d %d %d\n", off(120), off(132), off(140), off(146), off(152));
+    check(green > under + 4 && green < own - 4, "a puff's middle lets the ground show through");
+    check(off(132) <= off(120) && off(140) < off(132) && off(146) < off(140) && off(152) < off(146), "it fades out towards its edge");
+    check(px(165, 120) == ground && px(80, 120) == ground && px(120, 88) == ground, "nothing is drawn past its edge");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -296,6 +322,7 @@ int main()
     lands();
     records();
     held();
+    puffs();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
