@@ -2519,6 +2519,69 @@ void trails_by_name()
           "trail progress by name: kept by the trails' names, a save from before them by its land's rules");
 }
 
+// What a save keeps by trail besides the found and run bits goes to the trails by name with them: what finished trails
+// paid (a lead beaten, a clean finish) and the trail of the day told, which goes with a trail the land lacks (picked
+// afresh). A save from before the names (laid out by older rules, on a later land) with a clean finish ever made and
+// no record of what was paid has its run trails counted paid where their bits move.
+void trail_records_by_name()
+{
+    using games::rb::TAG_DAILY;
+    using games::rb::TAG_TRAILS;
+    static uint8_t blob[2048], b[2048], out[2048];
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    const int n = g->save(blob, sizeof(blob));
+    const int names = record_at(blob, n, TAG_TRAILS), pay = record_at(blob, n, TAG_TRAIL_PAY), daily = record_at(blob, n, TAG_DAILY);
+    uint16_t done[2] = {}, beaten[2] = {}, clean[2] = {};
+    int told[2] = {-2, -2};
+    for (int k = 0; k < 2 && names > 0 && pay > 0 && daily > 0; ++k) {
+        memcpy(b, blob, size_t(n));
+        std::swap(b[names + 1], b[names + 2]);  // (as kept: trails 0 and 1 the other way round, 5 a trail not here)
+        b[names + 1 + 5] = 99;
+        poke<uint16_t>(b, AT_CH_FOUND, 0x29), poke<uint16_t>(b, AT_CH_DONE, 0x29);  // (0, 3 and 5 run)
+        poke<uint16_t>(b, pay, 0x21), poke<uint16_t>(b, pay + 2, 0x09);           // (0 and 5 past a lead, 0 and 3 clean)
+        poke<int8_t>(b, daily, int8_t(k ? 5 : 0)), poke<uint32_t>(b, daily + 1, 20001u);  // (told: 0; then 5)
+        auto gl = games::make_ridgeback();
+        gl->reset(2, false);
+        const int m = gl->load(b, n) ? gl->save(out, sizeof(out)) : 0;
+        const int p = record_at(out, m, TAG_TRAIL_PAY), d = record_at(out, m, TAG_DAILY);
+        done[k] = peek<uint16_t>(out, AT_CH_DONE);
+        beaten[k] = p > 0 ? peek<uint16_t>(out, p) : 0xFFFF, clean[k] = p > 0 ? peek<uint16_t>(out, p + 2) : 0xFFFF;
+        told[k] = d > 0 ? peek<int8_t>(out, d) : -2;
+    }
+    // an older save on a later land: a trail run this side of the first pass and one past it (never opened)
+    for (int i = 0; i < 30; ++i) {
+        g->step(DT, {});
+    }
+    g->debug(7, 8);  // (the new expedition card: a new land)
+    Input pick;
+    pick.choice = 0;
+    g->step(DT, pick);
+    g->step(DT, pick);  // (tapped again: it ends this expedition)
+    int m = g->save(b, sizeof(b));
+    uint32_t land = 0;
+    memcpy(&land, b + 8, 4);
+    std::unique_ptr<games::rb::World> w(new games::rb::World);
+    w->build(land, land_rough(1), true);
+    int here = -1, past = -1;
+    for (int t = w->challenge_count() - 1; t >= 0; --t) {
+        (w->challenge(t).region == 0 ? here : past) = t;
+    }
+    poke<uint16_t>(b, AT_CH_FOUND, uint16_t(1 << here | 1 << past)), poke<uint16_t>(b, AT_CH_DONE, uint16_t(1 << here | 1 << past));
+    poke<uint32_t>(b, AT_FEATS, peek<uint32_t>(b, AT_FEATS) | 1u << F_CLEAN);
+    m = unnamed(b, strip_record(b, m, TAG_TRAIL_PAY), 20);
+    auto go = games::make_ridgeback();
+    go->reset(2, false);
+    const int mo = here >= 0 && past >= 0 && go->load(b, m) ? go->save(out, sizeof(out)) : 0;
+    const int po = record_at(out, mo, TAG_TRAIL_PAY);
+    const uint16_t done_o = peek<uint16_t>(out, AT_CH_DONE), clean_o = po > 0 ? peek<uint16_t>(out, po + 2) : 0xFFFF;
+    printf("    by name: run %x, past a lead %x, clean %x, the trail of the day %d (one not here: %d); an older later land's run %x, counted paid %x\n", done[0],
+           beaten[0], clean[0], told[0], told[1], done_o, clean_o);
+    check(done[0] == 0x0A && beaten[0] == 0x02 && clean[0] == 0x0A && told[0] == 1 && told[1] == -1 && done_o == clean_o && (done_o >> here & 1) &&
+          !(done_o >> past & 1) && __builtin_popcount(done_o) == 2,
+          "what finished trails paid and the trail of the day told go with the trails' names, an older save's with the run bits");
+}
+
 // A trail board as an older build keeps it ("RBT1", then each run: land, used, trail, leader, ghost's samples, the four
 // best times, its start and its ghost), a run along a trail's flags at 7 m/s with a sample a second (0.5 m steps),
 // moved east by `east` m: the driver's time (600 + the trail's number, unless given), the ghost theirs.
@@ -2952,6 +3015,7 @@ int main()
     driving();
     summit_names();
     trails_by_name();
+    trail_records_by_name();
     board_stamps();
     flag_set_downs();
     land_history();

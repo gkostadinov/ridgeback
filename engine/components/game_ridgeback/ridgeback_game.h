@@ -568,9 +568,10 @@ private:
     // and the clean bonus came (on the first clean finish); the day a best of your own last paid (once a day)
     uint16_t beaten_ = 0, clean_paid_ = 0;
     uint32_t best_day_ = 0;
-    // the trail bits kept by name (TAG_TRAILS): each put on its trail here by the save's own names; a save from before
-    // them by the rules its land was laid out by
-    bool trails_named_ = false;
+    // the trail bits kept by name (TAG_TRAILS, read with the other records; then the bits, theirs too, moved): each
+    // put on its trail here by the save's own names; a save from before them by the rules its land was laid out by
+    uint8_t trail_names_[MAX_CHALLENGES] = {};
+    int trail_names_n_ = -1;  // (-1: none in the save)
     int trail_by_name(int name) const;  // the trail of that name here, or -1
     void trails_by_name(const uint8_t *names, int n);
     void trails_unnamed(int gen);
