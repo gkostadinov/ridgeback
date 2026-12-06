@@ -21,8 +21,9 @@ the panel dims in a dark room (Brightness on Auto) and the title sleeps when
 nobody is about and wakes as someone comes near; with the camera module, each
 driver can take a photo for their badge and the paint shop paints the truck any
 colour held up to it. Up to 30 frames a second (the panel's limit): the scene
-draws in about 20-23 ms in most places, heavy weather and thick forest bring it
-to 21-27, and the game eases off to 20 (15 when hot) when the board runs warm.
+draws in about 22-24 ms in most places, storms included; thick forest takes up
+to 29 ms and a summit's view over the land up to 38, and the game eases off to
+20 (15 when hot) when the board runs warm.
 
 ![The title screen](store/covers/01-title.png)
 
