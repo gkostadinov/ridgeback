@@ -211,6 +211,7 @@ struct {
     int heat = 0, heat_test = 0;            // 0 cool, 1 warm, 2 hot (HEAT_FRAME_US)
     int64_t heat_at = 0;
     int title_card = TC_NONE;               // a card over the title: the drivers, or the settings
+    int title_seen = TC_NONE;               // the one the taps were last guarded for (card_at: when it came or went)
     // a slow change asked for (seconds of making a land): its button is drawn pressed and the card says what comes
     // first, then (once that frame is out) it is made
     int busy = BUSY_NONE;
@@ -1739,10 +1740,11 @@ void take_writes(int64_t now)
 
 void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
 {
+    if (!card_tap_counts(S.tap_t0, tx, ty)) {
+        return;  // (a card came or went under a quick second tap there, or a finger's bounce: not a tap on what is there now)
+    }
+    S.last_tap_x = tx, S.last_tap_y = ty;
     if (S.title_card != TC_NONE) {
-        if (S.title_card == TC_LEVEL && !card_tap_counts(S.tap_t0, tx, ty)) {
-            return;  // (Play tapped twice, or a finger's bounce: not a level picked)
-        }
         if (!in_box(tx, ty, TC_X, TC_Y, TC_W, TC_H) || ty < TC_Y + 7 + HEAD_H) {  // (off the card, or its band: Done)
             S.title_card = S.title_card == TC_PHOTO ? TC_DRIVERS : TC_NONE;
             return;
@@ -2107,7 +2109,9 @@ void game_task(void *)
                 set_volume(std::clamp(S.prefs.volume + ((pressed & RB_PAD_RIGHT) ? 10 : -10), 0, 100));  // the d-pad: the volume
             } else if (S.mode == Mode::Title && S.title_card == TC_LEVEL && (pressed & (RB_PAD_UP | RB_PAD_DOWN | RB_PAD_B1 | RB_PAD_START))) {
                 if (pressed & (RB_PAD_B1 | RB_PAD_START)) {
-                    pick_level(S.menu_sel);
+                    if (now - S.card_at > CARD_GUARD) {  // (START pressed twice: the card came up, no level picked yet)
+                        pick_level(S.menu_sel);
+                    }
                 } else {
                     S.menu_sel = std::clamp(S.menu_sel + ((pressed & RB_PAD_DOWN) ? 1 : -1), 0, 2);
                 }
@@ -2275,6 +2279,9 @@ void game_task(void *)
         S.menu = m ? *m : games::Menu{};
         if (S.menu.open && S.menu.seq != S.card_seen) {
             S.card_seen = S.menu.seq, S.card_at = now;
+        }
+        if (S.title_card != S.title_seen) {  // (a title card came, went or gave way to another: guarded as the game's are)
+            S.title_seen = S.title_card, S.card_at = now;
         }
         // the camera: open while one of its cards is up (the game asks for the scan's; the title's is the photo's)
         const bool scan = S.mode == Mode::Play && S.hud.scan;
