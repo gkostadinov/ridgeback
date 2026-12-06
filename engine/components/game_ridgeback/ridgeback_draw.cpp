@@ -2103,10 +2103,11 @@ void Scenery::draw_tree(uint16_t *fb, const Camera &cam, World &w, const View &v
             });
         }
     }
-    // over the 2 m about each change the two shapes cross-fade, not one turning into the other in a frame: the plainer
-    // under, coming in over the band's first half, the fuller over it, going over its second
+    // over the metre about each change the two shapes cross-fade, not one turning into the other in a frame: the plainer
+    // under, coming in over the band's first half, the fuller over it, going over its second (a tree in the band draws
+    // both, so it is no wider than it takes for no step to show more than the tree's own growing)
     const int fuller = dist < 11.5f ? 0 : 1;  // (the fuller shape about the nearer change)
-    const float f = std::clamp((dist - (fuller ? 14.f : 7.f)) * 0.5f, 0.f, 1.f);  // (0 all it, 1 all the plainer)
+    const float f = std::clamp(dist - (fuller ? 14.5f : 7.5f), 0.f, 1.f);  // (0 all it, 1 all the plainer)
     as(2 * f, [&](const Camera & c) {
         shape(c, fuller + 1);
     });
