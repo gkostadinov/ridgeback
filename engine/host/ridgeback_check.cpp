@@ -4722,7 +4722,8 @@ Hud said_next(games::Game &g, const char *words, int steps = 30 * 15)
 
 // The album kept: a rarer animal photographed goes in it (said new), and a new land keeps it (its own logbook afresh:
 // that kind's photo pays there again, not new to the album); the save keeps it, in a record (the fields an older build
-// reads hold the land's first seven kinds); a save without the record (an older build's) gives the land's own.
+// reads hold the land's first seven kinds); a save without the record (an older build's) gives the land's own. The
+// album card tells this land's photos (what its % and gold count) from another's, and the photo's message counts them.
 void album_kept()
 {
     using namespace games::rb;
@@ -4750,6 +4751,16 @@ void album_kept()
         g.take_events();
         return n;
     };
+    auto tortoise = [](games::Game & g, char *out) {  // (the album card's tortoise: its row's last word, "photo" or "here")
+        g.debug(7, M_ALBUM);
+        const char *n = g.menu()->note[TORTOISE / 2], *w = strrchr(n, ' ');
+        snprintf(out, 20, "%s", w ? w + 1 : n);
+        Input shut;
+        shut.choice = -2;
+        g.step(DT, shut);
+        g.step(DT, shut);
+        g.take_events();
+    };
     const bool loaded = s.load();
     photo();
     const Hud first = said_next(*s.g, "A photo of");
@@ -4758,8 +4769,11 @@ void album_kept()
     s.step(pick);
     s.step(pick);
     const int kept = album(*s.g);
+    char elsewhere[20], here[20];
+    tortoise(*s.g, elsewhere);
     photo();
     const Hud again = said_next(*s.g, "A photo of a desert tortoise!");  // (the first's message, put off by a card, may come again first)
+    tortoise(*s.g, here);
     static uint8_t b[2048];
     const int n = s.save(b);
     int at = 0;
@@ -4773,16 +4787,17 @@ void album_kept()
     old->reset(2, false);
     const bool old_loaded = old->load(b, n2);
     const int older = album(*old);
-    printf("    \"%s\"; in the album %d, after a new land %d; there again: \"%s\"; saved and loaded %d, without the record %d\n", first.toast, one, kept,
-           again.toast, after, older);
+    printf("    \"%s\"; in the album %d, after a new land %d (its row: %s); there again: \"%s\" (%s); saved and loaded %d, without the record %d\n",
+           first.toast, one, kept, elsewhere, again.toast, here, after, older);
 #ifdef APP_FONT
     const bool whole = note_fits(first.toast) && note_fits(again.toast);
 #else
     const bool whole = true;
 #endif
-    check(loaded && strstr(first.toast, "new in the album") && one == 1 && kept == 1 && !strncmp(again.toast, "A photo of a desert tortoise!", 29) && field &&
-          reloaded && after == 1 && old_loaded && older == 0 && whole,
-          "the album kept from land to land and in the save (a rarer one in a record an older build skips)");
+    check(loaded && strstr(first.toast, "new in the album") && one == 1 && kept == 1 && !strcmp(elsewhere, "photo") &&
+          !strncmp(again.toast, "A photo of a desert tortoise!", 29) && strstr(again.toast, "(1 of 10 here)") && !strcmp(here, "here") && field && reloaded &&
+          after == 1 && old_loaded && older == 0 && whole,
+          "the album kept from land to land and in the save (a rarer one in a record an older build skips), this land's photos told apart");
 }
 
 // The land's end: Frost Pass open is not it, nor a summit short of its own; its summit reached is. The card comes up

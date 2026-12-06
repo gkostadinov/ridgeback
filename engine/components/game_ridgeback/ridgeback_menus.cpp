@@ -767,7 +767,9 @@ void Ridgeback::open_menu(MenuKind k)
         deco(0, ICON_FLAG, "Kept with you from land to land");
         snprintf(note, sizeof(note), "%d of %d", popcount(album_photos_), int(NSPECIES));
         row(1, true, note, "Album: the animals");
-        deco(1, ICON_CAMERA, "Seen and photographed");
+        char sub[48];  // (the land's own: what its % and gold count)
+        snprintf(sub, sizeof(sub), "%d of %d photographed in this land", popcount(photos_), int(NSPECIES));
+        deco(1, ICON_CAMERA, sub);
         snprintf(note, sizeof(note), "%d", stamped_);
         row(2, true, note, "Passport: the lands crossed");
         deco(2, ICON_FLAG, golds_ ? "A stamp for each, gold: all found" : "A stamp for each land crossed");
@@ -793,15 +795,16 @@ void Ridgeback::open_menu(MenuKind k)
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;
     }
-    case M_ALBUM: {  // the animals by name, two a row: seen, photographed, or not yet (kept from land to land)
+    case M_ALBUM: {  // the animals by name, two a row: photographed here, in another land, seen, or not yet (kept from land to land)
         snprintf(menu_.title, sizeof(menu_.title), "Album");
         menu_.title_icon = ICON_CAMERA;
-        snprintf(menu_.body, sizeof(menu_.body), "%d of %d seen, %d photographed. Centre one in the view and tap for its photo. Tap a row: where they live",
-                 popcount(album_seen_), int(NSPECIES), popcount(album_photos_));
+        snprintf(menu_.body, sizeof(menu_.body),
+                 "%d of %d seen, %d photographed, %d here: this land's gold needs all. Centre one in the view and tap for its photo. Tap a row: where they live",
+                 popcount(album_seen_), int(NSPECIES), popcount(album_photos_), popcount(photos_));
         for (int r = 0; r < (NSPECIES + 1) / 2; ++r) {
             const int a = 2 * r, b = 2 * r + 1;
             auto state = [&](int k) {
-                return album_photos_ >> k & 1 ? "photo" : album_seen_ >> k & 1 ? "seen" : "-";
+                return photos_ >> k & 1 ? "here" : album_photos_ >> k & 1 ? "photo" : album_seen_ >> k & 1 ? "seen" : "-";
             };
             auto name = [&](int k) {
                 return album_seen_ >> k & 1 ? SPECIES_SHORT[k] : "???";
@@ -1514,8 +1517,8 @@ void Ridgeback::choose(int c)
         open_menu(M_FEATS);
         return;
     case M_ALBUM:
-        if (c >= 0 && c < (NSPECIES + 1) / 2) {  // where a row's animals live, and when (the one not yet photographed first)
-            const int k = 2 * c + 1 < NSPECIES && (album_photos_ >> (2 * c) & 1) ? 2 * c + 1 : 2 * c;
+        if (c >= 0 && c < (NSPECIES + 1) / 2) {  // where a row's animals live, and when (the one not yet photographed here first)
+            const int k = 2 * c + 1 < NSPECIES && (photos_ >> (2 * c) & 1) ? 2 * c + 1 : 2 * c;
             static const int8_t HOME[NSPECIES][2] = {{PINE, AUTUMN}, {PINE, AUTUMN}, {AUTUMN, -1}, {DESERT, -1}, {DESERT, -1}, {SNOW, -1}, {SNOW, -1},
                 {PINE, -1}, {SNOW, -1}, {DESERT, -1}
             };

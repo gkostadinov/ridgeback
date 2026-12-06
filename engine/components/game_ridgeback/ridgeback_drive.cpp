@@ -1854,10 +1854,10 @@ void Ridgeback::log_species(const Animal &a, bool photo)
     const int pay = int(((photo ? 120 : 90) + (photo && first_seen ? 90 : 0)) * REGION_PAY[region_at(a.p.z)]);
     earn(pay);
     rep_ += 3;
-    const int seen = popcount(album_seen_), shot = popcount(album_photos_);
-    if (photo) {
-        toast(new_photo ? "A photo of %s, new in the album! +%d Marks (%d of %d)" : "A photo of %s! +%d Marks (%d of %d in the album)", species_name(a.kind),
-              pay, shot, int(NSPECIES));
+    const int seen = popcount(album_seen_), here = popcount(photos_);
+    if (photo) {  // (how many this land has: its gold needs them all, whatever the album kept from others)
+        toast(new_photo ? "A photo of %s, new in the album! +%d Marks (%d of %d here)" : "A photo of %s! +%d Marks (%d of %d here)", species_name(a.kind), pay,
+              here, int(NSPECIES));
     } else {
         toast("You saw %s! +%d Marks (%d of %d kinds; centre one and tap for its photo)", species_name(a.kind), pay, seen, int(NSPECIES));
     }
