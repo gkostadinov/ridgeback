@@ -15,7 +15,15 @@
   "website": {
     "readme": "store/website/readme.md",
     "changelog": "store/website/changelog.md",
-    "covers": ["store/covers/01-title.png", "store/covers/02-play.png", "store/covers/03-world.png"]
+    "covers": [
+      "store/covers/01-title.png",
+      "store/covers/02-summit.png",
+      "store/covers/03-storm.png",
+      "store/covers/04-night.png",
+      "store/covers/05-winch.png",
+      "store/covers/06-garage.png",
+      "store/covers/07-album.png"
+    ]
   },
   "device": {
     "default_locale": "en",
