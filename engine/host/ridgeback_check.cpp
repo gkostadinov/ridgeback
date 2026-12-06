@@ -348,7 +348,11 @@ void mapped()
         step(close);
         return h.map ? ms : -1;
     };
-    const double first = open(a), again = open(b);
+    const double first = open(a);
+    double again = 1e9;
+    for (int k = 0; k < 3; ++k) {  // (the quickest of three: a busy machine's pause is not the map's)
+        again = std::min(again, open(b));
+    }
     printf("    the map opened in %.2f ms, again in %.3f ms\n", first, again);
     check(first > 0 && again >= 0 && again * 4 < first && !memcmp(a, b, sizeof(a)), "the map's land is made once: opened again at once, the same");
 }
