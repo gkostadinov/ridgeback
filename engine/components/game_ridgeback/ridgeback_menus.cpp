@@ -80,8 +80,7 @@ void Ridgeback::action()
     }
     if (truck_.by.y < 0.4f) {  // right it near where it lies (on ground it can stand on): a jack, if one is left
         if (jacks_ <= 0) {
-            toast("No jack left: a tow, or the winch to a tree");
-            open_menu(M_FIELD);
+            open_menu(M_TOW);  // (no jack: the tow card; Back from it is the field card, with the winch and its stakes)
             return;
         }
         right_with_jack();
@@ -836,7 +835,16 @@ void Ridgeback::open_menu(MenuKind k)
         menu_.title_icon = ICON_TRUCK;
         if (truck_peek_ >= 0 && truck_peek_ < NTRUCKS && truck_peek_ != vehicle_) {  // (a row tapped once: that truck, before it is bought or driven)
             const TruckInfo &T = TRUCKS[truck_peek_];
-            const int len = snprintf(menu_.body, sizeof(menu_.body), "The %s: %s.", T.name, T.what);
+            int len = snprintf(menu_.body, sizeof(menu_.body), "The %s: %s.", T.name, T.what);
+            const int own = TRUCK_PART[truck_peek_];
+            if (!(vehicles_ >> truck_peek_ & 1) && own >= 0 && len > 0) {  // (not yours yet: its own part, which it comes with)
+                char with[48];
+                const int n = snprintf(with, sizeof(with), " Comes with %s: %s.", PARTS[own].name, PARTS[own].what[2]);
+                if (n > 0 && len + n < int(sizeof(menu_.body))) {
+                    memcpy(menu_.body + len, with, size_t(n) + 1);
+                    len += n;
+                }
+            }
             if (!(vehicles_ >> truck_peek_ & 1) && marks_ < T.price && len > 0) {  // (not yet: what opens it, when it fits)
                 char opens[48];
                 const int n = snprintf(opens, sizeof(opens), " Opens at %d trails or %d Marks.", T.trails, T.price);
@@ -863,8 +871,45 @@ void Ridgeback::open_menu(MenuKind k)
                 snprintf(note, sizeof(note), "%s", have ? "Tap again: drive" : "Tap again: buy");
             }
             row(t, t != vehicle_, note, "%s%s", TRUCKS[t].name, have || marks_ < TRUCKS[t].price ? "" : ": buy it");  // (any other: a tap tells of it)
-            // (the one driven: what is on the card above; its row says how parts go between trucks)
-            deco(t, ICON_TRUCK, t == vehicle_ ? "Keeps its parts; new ones get the first tier" : TRUCK_ROW[t]);
+            if (t == vehicle_) {
+                // (the one driven: what is on the card above; its row says how parts go between trucks)
+                deco(t, ICON_TRUCK, "Keeps its parts; new ones get the first tier");
+                continue;
+            }
+            // any other: how it compares to the one driven, its three biggest differences that fit (a fourth can run
+            // past the row's line in the app's font; each a log of the ratio, weighed by how much it tells: its speed,
+            // pull, grip, weight, crates, how high its weight sits, how hard knocks hit it, its winch, its low gears,
+            // its float in sand, its turn)
+            static const char *const MORE[11] = {"quicker", "more pull", "more grip", "heavier", "", "steadier", "tougher", "stronger winch", "lower gears", "floats on sand", "turns tighter"};
+            static const char *const LESS[11] = {"slower", "less pull", "less grip", "lighter", "", "tips sooner", "less tough", "weaker winch", "taller gears", "sinks in sand", "turns wider"};
+            const TruckInfo &A = TRUCKS[t], &D = TRUCKS[vehicle_];
+            const int dc = A.crates - D.crates;
+            const float d[11] = {2 * logf(A.top / D.top), logf(A.drive / D.drive), 1.5f * logf(A.grip / D.grip), logf(A.mass / D.mass), 0.3f * float(dc),
+                                 3 * (D.com - A.com), logf(D.tough / A.tough), 0.7f * logf(A.winch / D.winch), 0.7f * logf(A.low / D.low),
+                                 logf(TRUCK_SAND[vehicle_] / TRUCK_SAND[t]), 0.5f * logf(A.steer / D.steer)
+                                };
+            char cmp[48];
+            int len = snprintf(cmp, sizeof(cmp), "vs %s:", D.name), told = 0, used = 0;
+            while (told < 3) {
+                int k = -1;
+                for (int i = 0; i < 11; ++i) {
+                    if (!(used >> i & 1) && fabsf(d[i]) >= 0.06f && (k < 0 || fabsf(d[i]) > fabsf(d[k]))) {
+                        k = i;
+                    }
+                }
+                if (k < 0) {
+                    break;
+                }
+                used |= 1 << k;
+                char w[24];
+                const int n = k == 4 ? snprintf(w, sizeof(w), "%s%+d crate%s", told ? ", " : " ", dc, dc * dc == 1 ? "" : "s")
+                              : snprintf(w, sizeof(w), "%s%s", told ? ", " : " ", d[k] > 0 ? MORE[k] : LESS[k]);
+                if (n > 0 && len > 0 && len + n < int(sizeof(cmp))) {  // (one that doesn't fit: a shorter one after it may)
+                    memcpy(cmp + len, w, size_t(n) + 1);
+                    len += n, ++told;
+                }
+            }
+            deco(t, ICON_TRUCK, told ? cmp : TRUCK_ROW[t]);  // (else its line)
         }
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;

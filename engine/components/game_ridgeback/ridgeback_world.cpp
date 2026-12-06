@@ -2673,7 +2673,8 @@ float World::sink(uint8_t surface) const
     static const float S[NREGIONS] = {0.26f, 0.24f, 0.16f, 0.2f};  // mud, mud, soft sand, deep snow
     const int m = surface % NMATS, reg = surface / NMATS % NREGIONS;
     const float c = condition(m, reg);  // (soaked dirt, drifted sand, fresh snow: a tyre sinks into it)
-    return m == SOFT ? S[reg] * (1 + 0.5f * c) : m == GROUND || m == TRAIL ? 0.05f * c : m == BANK ? 0.06f * c : 0;
+    const float k = reg == DESERT ? sand_k : 1.f;
+    return k * (m == SOFT ? S[reg] * (1 + 0.5f * c) : m == GROUND || m == TRAIL ? 0.05f * c : m == BANK ? 0.06f * c : 0);
 }
 
 float World::sink_at(float x, float z, uint8_t surface) const

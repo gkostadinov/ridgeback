@@ -98,7 +98,7 @@ constexpr TruckInfo TRUCKS[NTRUCKS] = {
     {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1, PICKUP, 1, 1, 0.22f, 1, 1, 0, 1},
     {"Burro", "Short, light and low, soft tyres and limited slips: climbs well for its price, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1, 0.9f, 0.55f, 1.14f, 1.12f, -0.07f, 1},
     {"Bison", "A big wagon: strong, steady and tough, knocks cost it less, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1, 1.15f, 0.15f, 1.02f, 1.05f, -0.06f, 0.7f},
-    {"Jackal", "A low desert runner on tall tyres, a cage over its bed: the quickest, with the clearance to roll over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, JACKAL, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f, 1},
+    {"Jackal", "A low desert runner on tall tyres that float on sand: the quickest, with the clearance to roll over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, JACKAL, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f, 1},
     {"Ox", "An old flatbed crawler on low gears and limited slips: climbs what stops others; hardy, a winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, OX, 1.08f, 1.5f, 0.65f, 1.06f, 1.3f, -0.02f, 0.9f},
 };
 // Each in a line, for its row on the trucks card (47 letters at most: tapped, the card's words say the rest, what).
@@ -106,6 +106,10 @@ constexpr const char *TRUCK_ROW[NTRUCKS] = {
     "The pickup: a bit of everything", "Light and low: climbs well, carries little", "A big wagon: strong, steady and tough",
     "The quickest: a desert runner on tall tyres", "A flatbed crawler: climbs what stops others",
 };
+// Each truck's own part, fitted at the second tier when it comes (the Ridgeback, the first truck: none); and how deep
+// its tyres sink in the desert's soft sand, times (World::sand_k: the Jackal's tall desert tyres float).
+constexpr int8_t TRUCK_PART[NTRUCKS] = {-1, P_TYRES, P_ARMOUR, P_SUSPENSION, P_LOCKERS};
+constexpr float TRUCK_SAND[NTRUCKS] = {1, 1, 1, 0.55f, 1};
 
 // Each truck's engines by the garage's tier: its own, ported, a bigger one, that one with a turbo (as they sound:
 // games_audio's layouts, Ridgeback::hud's engine_kind).
@@ -406,6 +410,8 @@ private:
     // the save: one it couldn't take (a newer build's, or damaged) is never written over by the run played in its
     // place; an expedition the player ended for a new one (the app keeps the last one aside)
     bool refused_ = false, ended_ = false;
+    bool show_speed_ = false;                    // the speed over the minimap (Input::show_speed), in km/h as shown
+    int kmh_ = 0;
     // achievements, and what some of them count (kept across expeditions)
     uint32_t feats_ = 0, feats_due_ = 0;
     float night_m_ = 0, feat_wait_ = 0;
@@ -655,6 +661,8 @@ private:
     float stall_t_ = 0, stall_len_ = 1;
     V3 accel_mean_{0, 0, 0};  // the body's acceleration, its running mean (a jolt is off it), and the jolt, 0..1
     float jolt_ = 0;
+    float side_load_ = 0;  // the weight shifted off one side's wheels, 0 even .. 1 all on the other's (a roll coming), over ~0.2 s
+    static constexpr float TIP_LOAD = 0.75f;  // from this shift the tilt warning shows (Hud::tip)
     static constexpr float JOLT_FROM = 1.2f, JOLT_SPAN = 10;  // m/s/s off the mean: from nothing to a full shake
     int gear_ = 0;                            // the automatic box's gear (for the engine's voice)
     float shift_t_ = 0, shift_wait_ = 0;      // a change under way, and the pause before the next
@@ -862,7 +870,8 @@ private:
     }
 
     // Trucks open up as challenge trails are done.
-    // A new truck comes with the first tier of each part fitted to the one driven (not bare stock).
+    // A new truck comes with the first tier of each part fitted to the one driven (not bare stock), and its own part
+    // (TRUCK_PART: the Burro's tyres, the Bison's armour, the Jackal's suspension, the Ox's low gears) at the second.
     const char *part_what(int p, int t) const  // a part's tier as the garage names it (the engines are each truck's own)
     {
         return p == P_ENGINE ? ENGINES[vehicle_][std::clamp(t, 0, 3)] : PARTS[p].what[std::clamp(t, 0, 3)];
@@ -872,6 +881,9 @@ private:
         owned_ |= 1 << FACTORY_PAINT[t];  // (its own colour is yours to wear on any truck)
         for (int p = 0; p < NPARTS; ++p) {
             stash_[t][p] = std::max<uint8_t>(stash_[t][p], std::min<uint8_t>(tiers_[p], 1));
+        }
+        if (TRUCK_PART[t] >= 0) {
+            stash_[t][TRUCK_PART[t]] = std::max<uint8_t>(stash_[t][TRUCK_PART[t]], 2);
         }
     }
     // ---- achievements --------------------------------------------------------------------------------
@@ -1092,6 +1104,8 @@ private:
     int trail_point_near(V3 p) const;
 
     void draw_tilt(uint16_t *fb) const;
+
+    void draw_speed(uint16_t *fb) const;
 
     void reveal_view(int part);
 

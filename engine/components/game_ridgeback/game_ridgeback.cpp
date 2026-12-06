@@ -655,6 +655,9 @@ void Ridgeback::step(float dt, const Input &input_in)
     ++steps_;
     const uint32_t card = menu_.seq;  // (the card's words as the step begins)
     camera_ = input_in.camera;  // (whatever else the input is set aside for: a reveal, a swallowed tap)
+    show_speed_ = input_in.show_speed;
+    const float kmh = fabsf(truck_.speed()) * 3.6f;  // (the speed shown moves on past 0.75 km/h: no flicker between two)
+    kmh_ = fabsf(kmh - float(kmh_)) > 0.75f ? int(std::min(kmh, 999.f) + 0.5f) : kmh_;
     level_ = demo_ || bot_ ? 1 : uint8_t(std::min<int>(input_in.level, 2));
     day_in_ = input_in.day;
     if (!menu_.open && !map_open_) {  // the frames' pace (for the vistas; not a card's, whose frames may be kept, not drawn)
@@ -958,6 +961,9 @@ void Ridgeback::render(uint16_t *fb)
         draw_compass(fb);
         draw_spot(fb);
         draw_tilt(fb);
+        if (show_speed_) {
+            draw_speed(fb);
+        }
     }
     prof_.mark(1);
     if (clock_us) {  // the vistas as far as the frames allow, steadily
@@ -1065,7 +1071,8 @@ void Ridgeback::hud(Hud *out) const
     const int voice = vehicle_ <= 1 && tiers_[P_ENGINE] >= 2 ? 5 : VOICE[std::clamp(vehicle_, 0, NTRUCKS - 1)];
     out->engine_kind = uint8_t(voice | (tiers_[P_ENGINE] & 3) << 3);
     const float lean = std::max(fabsf(atan2f(truck_.bx.y, truck_.by.y)), fabsf(atan2f(truck_.bz.y, truck_.by.y))) * (180 / PI);
-    out->tip = demo_ || map_open_ ? 0.f : truck_.by.y < 0.25f ? 1.f : clampf((lean - 24) / 14, 0, 1);
+    // (or the weight shifting off one side's wheels, before they lift)
+    out->tip = demo_ || map_open_ ? 0.f : truck_.by.y < 0.25f ? 1.f : clampf(std::max((lean - 24) / 14, (side_load_ - TIP_LOAD) / 0.2f), 0, 1);
     out->reversing = !demo_ && truck_.ctl.throttle < -0.05f;
     out->jolt = demo_ || map_open_ ? 0.f : jolt_;
     out->thud = thud_;
@@ -1176,6 +1183,113 @@ bool Ridgeback::debug(int op, int arg)
         if (arg > 0) {
             storm_len_ = 120 + 10 * float(std::min(arg, 60));
         }
+        return true;
+    }
+    if (op == 26) {  // the Marks in hand (a truck's price, to buy one)
+        marks_ = std::max(arg, 0);
+        return true;
+    }
+    // (20..25: the driving checks' shortcuts)
+    if (op == 20) {  // the truck driven: arg % 8 which (TRUCKS), arg / 8 the tier of its engine, tyres, suspension and lockers
+        const int t = std::clamp(arg % 8, 0, NTRUCKS - 1);
+        vehicle_ = t, vehicles_ = uint8_t(vehicles_ | 1 << t);
+        tiers_[P_ENGINE] = tiers_[P_TYRES] = tiers_[P_SUSPENSION] = tiers_[P_LOCKERS] = uint8_t(std::clamp(arg / 8, 0, 3));
+        memcpy(stash_[t], tiers_, NPARTS);
+        livery_ = paint_[t];
+        apply_parts();
+        return true;
+    }
+    if (op == 21) {  // set down at rest where the ground is a steady grade of arg percent 8 m either way, facing up it (arg < 0:
+        // down it): the spot nearest the truck in the regions open, firm, clear of rocks, trees and water, and away from
+        // the places (their cards)
+        const float want = float(std::min(arg < 0 ? -arg : arg, 150)) / 100;
+        auto fits = [&](float x, float z, V3 * up) {
+            const float gx = (world_.ground(x + 2, z) - world_.ground(x - 2, z)) / 4, gz = (world_.ground(x, z + 2) - world_.ground(x, z - 2)) / 4;
+            const float g = sqrtf(gx * gx + gz * gz), ux = g > 0.001f ? gx / g : 0, uz = g > 0.001f ? gz / g : 1, h0 = world_.ground(x, z);
+            if (fabsf(g - want) > 0.025f || fabsf(x) > HALF_W - 40 || z < 40 || z > BAND * float(NREGIONS) - 40 || region_at(z) >= world_.open_regions) {
+                return false;
+            }
+            for (int s = 0; s < world_.site_count(); ++s) {
+                if (flat_dist(world_.site(s).p, V3{x, 0, z}) < 50) {
+                    return false;
+                }
+            }
+            for (float a = -8; a <= 8; a += 2) {
+                for (float c = -2.5f; c <= 2.5f; c += 2.5f) {
+                    const float px = x + ux * a - uz * c, pz = z + uz * a + ux * c, h = world_.ground(px, pz);
+                    const Contact k = world_.touch(px, pz);
+                    const Tree *tr = world_.tree(int(floorf(px / (CELL * 3))), int(floorf(pz / (CELL * 3))));
+                    float level;
+                    if (fabsf(h - (h0 + g * a)) > 0.3f || k.rock || fabsf(k.h - h) > 0.15f || world_.sink(k.surface) > 0.02f || world_.water(px, pz, &level) ||
+                            (tr && tr->kind != 3 && sq(tr->base.x - px) + sq(tr->base.z - pz) < 9)) {
+                        return false;
+                    }
+                }
+            }
+            *up = V3{ux, g, uz};
+            return true;
+        };
+        V3 at{}, up{};
+        bool found = false;
+        for (int r = 0; r <= 250 && !found; ++r) {  // (out from the truck in rings 6 m apart)
+            for (int i = -r; i <= r && !found; ++i) {
+                for (int j = -r; j <= r && !found; j += i == -r || i == r ? 1 : 2 * r) {
+                    found = fits(truck_.p.x + 6 * float(i), truck_.p.z + 6 * float(j), &up);
+                    at = V3{truck_.p.x + 6 * float(i), 0, truck_.p.z + 6 * float(j)};
+                }
+            }
+        }
+        if (!found) {
+            return false;
+        }
+        // square on the slope, its wheels just touching at the height it stands on its springs, settled on the brake
+        const float yaw = arg >= 0 ? atan2f(up.x, up.z) : atan2f(-up.x, -up.z);
+        const V3 n = norm(V3{-up.x * up.y, 1, -up.z * up.y}), f{sinf(yaw), 0, cosf(yaw)};
+        menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
+        truck_.place(at, yaw);
+        truck_.by = n, truck_.bz = norm(f - n * dot(f, n)), truck_.bx = cross(truck_.by, truck_.bz);
+        const VehicleSpec &s = truck_.spec;
+        const float rest = clampf(s.free_len - s.mass * 9.81f / 4 / s.spring, s.ext_min, s.ext_max);
+        truck_.p = V3{at.x, world_.ground(at.x, at.z), at.z} + n * (s.radius + rest - (s.mounts[0].y - s.com.y));
+        for (VehicleWheel &wh : truck_.wheel) {
+            wh.ext = wh.ext_prev = rest;
+        }
+        for (int k = 0; k < 120; ++k) {
+            truck_.ctl = VehicleControls{};
+            truck_.ctl.brake = 1;
+            truck_.step(STEP, world_);
+        }
+        truck_.v = truck_.w = V3{0, 0, 0};
+        drive_dir_ = 1, stuck_t_ = 0, eye_set_ = false;
+        return true;
+    }
+    if (op == 22) {  // the truck, as a message: where it is (m), its speed (m/s), how upright and how far nose up (the heights
+        // of its up and its forward), its fuel (L), its wheels off the ground
+        int off = 0;
+        for (const VehicleWheel &wh : truck_.wheel) {
+            off += wh.contact ? 0 : 1;
+        }
+        show_toast("");
+        snprintf(toast_, sizeof(toast_), "%.2f %.2f %.2f %.2f %.3f %.3f %.1f %d", double(truck_.p.x), double(truck_.p.y), double(truck_.p.z),
+                 double(truck_.speed()), double(truck_.by.y), double(truck_.bz.y), double(fuel_), off);
+        return true;
+    }
+    if (op == 23) {  // the fuel in the tank, litres (0: dry)
+        fuel_ = clampf(float(arg), 0, tank());
+        return true;
+    }
+    if (op == 24) {  // rolling straight on at arg km/h (below 0: back, as a climb lost; the pedals as they were)
+        truck_.v = truck_.bz * (float(arg) / 3.6f), truck_.w = V3{0, 0, 0};
+        return true;
+    }
+    if (op == 25) {  // rolled over where it is, on its roof, stopped, with arg jacks left
+        truck_.ctl = VehicleControls{};
+        truck_.place({truck_.p.x, world_.ground(truck_.p.x, truck_.p.z) + 2.f, truck_.p.z}, atan2f(truck_.bz.x, truck_.bz.z), PI);
+        for (int k = 0; k < 120; ++k) {
+            truck_.step(STEP, world_);
+        }
+        truck_.v = truck_.w = V3{0, 0, 0};
+        jacks_ = std::clamp(arg, 0, 2);
         return true;
     }
     if (op != 1 || world_.landform_count() == 0) {
@@ -1379,6 +1493,18 @@ void Ridgeback::apply_parts()
     s.low_pull = LOW[tiers_[P_LOCKERS]] * T.low, s.low_speed = LOWV[tiers_[P_LOCKERS]] / sqrtf(T.low);  // (lower gears: more pull, slower)
     truck_.winch_force = WFORCE[tiers_[P_WINCH]] * T.winch;
     grip_base_ = GRIP[tiers_[P_TYRES]] * T.grip;
+    world_.sand_k = TRUCK_SAND[vehicle_];  // (in sand: the Jackal's tall desert tyres float)
+    {
+        // the lift, the big tyres and the softer springs stand the body higher than stock (h0: how high its weight
+        // sat then): the tyres' forces act that much higher, so it tips and rears no more than it did; and sideways
+        // they hold no more than its track stands (0.85 of its roll limit, never under the stock tyres' grip), so a
+        // hard turn on new tyres slides it wide rather than rolls it
+        const float r0 = RADIUS[0] * T.tyre, rest0 = clampf(0.54f - T.mass * 9.81f / 4 / SPRING[0], s.ext_min, EXT[0]);
+        const float h0 = 0.2f + 0.3f * (r0 - 0.5f) + T.com - s.mounts[0].y + rest0 + r0;
+        const float rest = clampf(s.free_len - T.mass * 9.81f / 4 / s.spring, s.ext_min, s.ext_max);
+        s.force_lift = s.com.y - s.mounts[0].y + rest + s.radius - h0;
+        s.side_grip = std::max(T.grip, 0.85f * fabsf(s.mounts[0].x) / h0);
+    }
     if (tiers_[P_LOCKERS] == 0) {
         lock_ = false;
     }

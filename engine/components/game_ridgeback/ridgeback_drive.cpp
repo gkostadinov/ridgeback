@@ -380,12 +380,21 @@ void Ridgeback::drive(float dt, const Input &in)
             thr = y, drive_dir_ = -1;  // reverse
         }
     }
+    // (the winch reeling the truck itself in: the hold gives way to it, unless the anchor is up a slope too steep for
+    // the winch to hold the truck on; then it holds, and the pedal helps)
+    bool reeled = false;
+    if (truck_.winch_on && truck_.reeling && !pulling()) {
+        const V3 to = norm(truck_.anchor - truck_.at(truck_.winch_mount));
+        reeled = truck_.winch_force > 1.2f * truck_.spec.mass * 9.81f * std::max(0.f, to.y);
+    }
     // off the pedal: held on a slope (stopped: the full brake, past 35 degrees), and the full brake too while it rolls
     // back against the way it was driven (a climb lost: held, not let run away down the hill); else the engine holds
-    // it back, hard in low range (a crawl down a slope)
+    // it back, hard in low range (a crawl down a slope). Reeled in by the winch, it rolls free at about the cable's
+    // pace and is braked from 1.2 m/s, under the hold's 1.5 (left free, it ran away down a slope to the anchor)
     auto let_go = [&]() {
         const bool back = v * float(drive_dir_) < -0.3f;
-        return fabsf(v) < 1.5f || back ? 1.f
+        return reeled ? clampf((fabsf(v) - 1.2f) * 4, 0, 1)
+               : fabsf(v) < 1.5f || back ? 1.f
                : low_ ? clampf((fabsf(v) - 1.2f) * 0.8f, 0, 1) : clampf((fabsf(v) - 5.f) * 0.2f, 0, 0.5f);
     };
     if (fabsf(y) <= 0.05f) {
@@ -435,8 +444,11 @@ void Ridgeback::drive(float dt, const Input &in)
     c.low_range = low_, c.diff_lock = lock_, c.aired = aired_;
     const int n = std::clamp(int(dt / STEP + 0.5f), 1, 8);
     float shake = 0;  // (the body's acceleration off its running mean: a jolt, not a steady pull)
+    float side = 0;   // (the weight's shift across, over the frame's steps)
     for (int k = 0; k < n; ++k) {
         truck_.step(dt / float(n), world_);
+        const float l = truck_.wheel[0].load + truck_.wheel[2].load, r = truck_.wheel[1].load + truck_.wheel[3].load;
+        side += l + r > 0 ? (l - r) / (l + r) : 0.f;
         if (truck_.winch_on && truck_.reeling && truck_.cable <= 2.4f && !pulling()) {
             truck_.reeling = false;
         }
@@ -444,6 +456,7 @@ void Ridgeback::drive(float dt, const Input &in)
         accel_mean_ = accel_mean_ + (truck_.accel - accel_mean_) * 0.1f;
     }
     jolt_ = std::max(jolt_ * expf(-dt * 9), clampf((shake - JOLT_FROM) / JOLT_SPAN, 0, 1));
+    side_load_ += (fabsf(side) / float(n) - side_load_) * (1 - expf(-dt / 0.2f));  // (eased: a bump that lifts a side for a moment is no roll)
     collide();
     // fuel: more in low range, more on soft tyres (they drag), more with the lockers in (and more again when they bind)
     fuel_ = std::max(0.f, fuel_ - dt * (0.004f + 0.05f * fabsf(c.throttle) * (low_ ? 1.15f : 1) * (aired_ ? 1.25f : 1) *
@@ -1153,7 +1166,13 @@ void Ridgeback::progress(float dt)
     }
     flipped_for_ = upside && fabsf(truck_.speed()) < 1.5f ? flipped_for_ + dt : 0;
     if (flipped_for_ > 1.2f && flipped_for_ - dt <= 1.2f) {
-        toast("Rolled! %s to right the truck", act(true));
+        if (jacks_ > 0) {
+            toast("Rolled! %s to right the truck", act(true));
+        } else if (truck_.by.y < -0.5f) {  // (on its roof a winch only drags it; on its side a pull can stand it up)
+            toast("No jack left: %s for a tow", act(false));  // (the tap opens the tow card)
+        } else {
+            toast("No jack left: %s for a tow, or winch to a tree", act(false));
+        }
     }
     // into water at a pace: a splash
     bool wading = false;

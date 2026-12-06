@@ -12,7 +12,7 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   level and how far their expedition is, Play or Continue, Settings), its cards (the drivers: four,
   each with an expedition of their own, a tap picks who drives, the camera's
   button takes a photo for their badge; the settings: the Tilt, Flip, Sound,
-  Pedals and Room sensors switches and the volume; a driver's photo: the
+  Speed, Pedals and Room sensors switches and the volume; a driver's photo: the
   camera's view in a disc, Turn and Mirror to set it upright, Take, Remove; a new driver's
   first Play: their level, Easy, Normal or Hard, a line each on what it means), a getting-ready count (the tilt levels to the board as
   held), play (the HUD: score, meters, status line, messages, the game's four
