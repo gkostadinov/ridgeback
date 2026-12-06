@@ -1079,13 +1079,13 @@ void Ridgeback::progress(float dt)
                : off_pedal_t_ > 1.2f || fabsf(truck_.speed()) > 1.5f ? 0.f : std::max(0.f, stuck_t_ - dt * 0.5f);
     if (level_ == 0 && !demo_ && !bot_) {  // Easy: low range goes in by itself when stuck, and out once rolling freely
         if (!low_ && stuck_t_ > 1.2f) {
-            low_ = auto_low_ = true, auto_low_t_ = 0, air_down_ = true;
-            toast("Low range, by itself: slow and strong");
+            toast(air_down_ ? "Low range, by itself: slow and strong" : "Low range and the tyres down, by themselves: slow, strong, gripping");
+            low_ = auto_low_ = true, auto_low_t_ = 0, auto_air_ = auto_air_ || !air_down_, air_down_ = true;
         } else if (low_ && auto_low_) {
             auto_low_t_ = fabsf(truck_.speed()) > 0.85f * truck_.spec.top_speed * truck_.spec.low_speed ? auto_low_t_ + dt : 0.f;
-            if (auto_low_t_ > 3) {
-                low_ = auto_low_ = false, air_down_ = false;
-                toast("High range again");
+            if (auto_low_t_ > 3) {  // (the tyres pumped up only if it let them down: the driver's own are left down)
+                toast(auto_air_ ? "High range again, and pumping the tyres up" : "High range again");
+                low_ = auto_low_ = false, air_down_ = air_down_ && !auto_air_, auto_air_ = false;
             }
         }
     }

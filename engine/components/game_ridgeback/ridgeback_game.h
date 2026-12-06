@@ -415,6 +415,7 @@ private:
     // knocks cost more).
     uint8_t level_ = 1;
     bool auto_low_ = false;  // low range put in by itself (Easy): taken out again by itself
+    bool auto_air_ = false;  // the tyres let down with it (they were up): pumped up with it, unless the driver has touched Air since
     float auto_low_t_ = 0;
     void wear(float d)  // the truck worn by d of its condition, as the level has it
     {

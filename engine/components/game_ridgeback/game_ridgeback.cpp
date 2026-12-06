@@ -1185,6 +1185,7 @@ void Ridgeback::new_expedition(uint32_t land,  float rough)
     time_ = 0, tod_ = 0.3f, condition_ = 1;
     low_ = lock_ = aired_ = map_open_ = air_down_ = false;
     tyre_air_ = 0;
+    auto_low_ = auto_air_ = false;
     weather_ = weather_goal_ = Weather{};
     weather_wait_ = 90;
     world_.wet = world_.drift = world_.fresh = 0, ground_told_ = 0;

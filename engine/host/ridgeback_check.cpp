@@ -483,6 +483,41 @@ void goal_line()
     check(want[0] && !strcmp(goal, want), "the pause card's goal: the achievement nearest done");
 }
 
+// On Easy, stuck: low range goes in by itself, and the tyres go down with it if they were up; rolling freely again it
+// comes out, and the tyres are pumped up only if it let them down (the driver's own are left down).
+void easy_air()
+{
+    int cycles[2] = {0, 0}, right[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+        auto g = games::make_ridgeback();
+        g->reset(1, false);
+        Input in;
+        in.level = 0;
+        g->step(DT, in);  // (the first card)
+        in.choice = -2;
+        g->step(DT, in);
+        in.choice = -1, in.button = k ? 2 : -1;  // (the driver's own: the tyres let down)
+        g->step(DT, in);
+        in.button = -1, in.x = 0.3f, in.y = 1;
+        bool low = false, ok = true;
+        for (int i = 0; i < 30 * 120 && cycles[k] < 2; ++i) {
+            g->step(DT, in);
+            g->take_events();
+            Hud h;
+            g->hud(&h);
+            if (h.button[0].on != low) {
+                low = h.button[0].on;
+                ok = ok && h.button[2].on == (low || k == 1);  // (in: down; out: up again, or the driver's still down)
+                cycles[k] += !low;
+            }
+        }
+        right[k] = ok;
+    }
+    printf("    Easy's low range by itself: in and out %d times with the tyres up first, %d with the driver's own down\n", cycles[0], cycles[1]);
+    check(cycles[0] > 0 && right[0], "on Easy, stuck: low range and the tyres down by themselves; rolling, high range and the tyres pumped up");
+    check(cycles[1] > 0 && right[1], "the driver's own tyres let down stay down when low range comes out by itself");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -497,6 +532,7 @@ int main()
     compass_hints();
     goal_line();
     easy_way();
+    easy_air();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

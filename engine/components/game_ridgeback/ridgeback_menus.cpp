@@ -155,7 +155,7 @@ void Ridgeback::button(int b)
         }
         break;
     case 2:
-        air_down_ = !air_down_;
+        air_down_ = !air_down_, auto_air_ = false;  // (the driver's own: low range going out by itself leaves them be)
         toast(air_down_ ? "Letting the tyres down: grip on mud, sand and snow" : "Pumping the tyres up (the compressor takes a while)");
         break;
     case 3:
