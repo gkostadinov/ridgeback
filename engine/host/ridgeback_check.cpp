@@ -3507,10 +3507,10 @@ void expedition_complete()
 }
 
 // Postcards: every place found in the first land, the truck stopped 30 m off facing it at its moment (each kind's: dusk,
-// dawn, night, the region's weather, fresh snow), is said ("stop facing it and tap") and a tap takes its postcard, once;
-// at noon in clear weather none (the tap is the usual tap). The album's row counts them, the postcards card (its words
-// whole) has each found place's moment and the taken ones; saved and loaded, kept; a new land's places none taken yet,
-// the album's count kept; a save without the record (an older build's): none.
+// dawn, night, the region's weather, fresh snow), is said ("stop facing it and tap up top": the action as the thumbs
+// have it) and a tap takes its postcard, once; at noon in clear weather none (the tap is the usual tap). The album's row
+// counts them, the postcards card (its words whole) has each found place's moment and the taken ones; saved and loaded,
+// kept; a new land's places none taken yet, the album's count kept; a save without the record (an older build's): none.
 void postcards_taken()
 {
     using namespace games::rb;
@@ -3588,7 +3588,7 @@ void postcards_taken()
         }
         ++places;
         char hint[sizeof(Hud{}.toast)] = "", got[sizeof(Hud{}.toast)] = "";
-        hinted += told(*s.g, "stop facing it and tap for a postcard", 600, hint);  // (said as it stands there)
+        hinted += told(*s.g, "stop facing it and tap up top for a postcard", 600, hint);  // (said as it stands there)
         if (!tapped(got)) {
             continue;
         }

@@ -1976,7 +1976,7 @@ void Ridgeback::postcards(float dt)
             card_told_ &= ~bit;
         } else if (still && d < 70 && site.kind != CAMP && !(card_told_ & bit) && (found_ & bit) && !(cards_ & bit) && moment_now(s)) {
             card_told_ |= bit, still = false;
-            toast("%s %s: stop facing it and tap for a postcard", site_name(site.name), moment_name(s));
+            toast("%s %s: stop facing it and %s for a postcard", site_name(site.name), moment_name(s), act(false));
         }
     }
 }

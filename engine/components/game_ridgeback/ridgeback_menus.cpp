@@ -833,7 +833,9 @@ void Ridgeback::open_menu(MenuKind k)
             snprintf(menu_.body, sizeof(menu_.body), "%s\n+%d Marks  ·  %d of %d in the logbook", site_lore(site.name), found_pay_, have, all);
         }
         row(0, false, "", "Its postcard: %s", moment_name(found_site_));  // (the place again at its moment, for the album)
-        deco(0, ICON_CAMERA, moment_now(found_site_) ? "Now: stop facing it and tap" : "Come back then, stop facing it, tap");
+        char sub[48];
+        snprintf(sub, sizeof(sub), moment_now(found_site_) ? "Now: stop facing it and %s" : "Come back then, stop facing it, %s", act(false));
+        deco(0, ICON_CAMERA, sub);
         menu_.plain[0] = true;
         snprintf(menu_.close, sizeof(menu_.close), "Drive on");
         break;
@@ -1224,8 +1226,8 @@ void Ridgeback::open_menu(MenuKind k)
         const int pages = std::max(1, (n + 4) / 5), page = cards_page_ % pages;
         snprintf(menu_.title, sizeof(menu_.title), "Postcards \xC2\xB7 %d of %d", taken, all);
         menu_.title_icon = ICON_CAMERA;
-        snprintf(menu_.body, sizeof(menu_.body), "A place found, again at its moment: dusk at an arch, rain over the falls. Stop facing it then and tap. %d in all lands.",
-                 postcards_);
+        snprintf(menu_.body, sizeof(menu_.body), "A place found, again at its moment: dusk at an arch, rain over the falls. Stop facing it then and %s. %d in all lands.",
+                 act(false), postcards_);
         for (int r = 0; r < 5 && page * 5 + r < n; ++r) {
             const int i = found[page * 5 + r];
             char sub[48];
