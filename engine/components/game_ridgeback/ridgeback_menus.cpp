@@ -80,8 +80,7 @@ void Ridgeback::action()
     }
     if (truck_.by.y < 0.4f) {  // right it near where it lies (on ground it can stand on): a jack, if one is left
         if (jacks_ <= 0) {
-            toast("No jack left: a tow, or the winch to a tree");
-            open_menu(M_FIELD);
+            open_menu(M_TOW);  // (no jack: the tow card; Back from it is the field card, with the winch and its stakes)
             return;
         }
         right_with_jack();

@@ -1156,7 +1156,11 @@ void Ridgeback::progress(float dt)
     }
     flipped_for_ = upside && fabsf(truck_.speed()) < 1.5f ? flipped_for_ + dt : 0;
     if (flipped_for_ > 1.2f && flipped_for_ - dt <= 1.2f) {
-        toast("Rolled! %s to right the truck", act(true));
+        if (jacks_ > 0) {
+            toast("Rolled! %s to right the truck", act(true));
+        } else {
+            toast("No jack left: %s for a tow, or winch to a tree", act(false));  // (the tap opens the tow card)
+        }
     }
     // into water at a pace: a splash
     bool wading = false;
