@@ -2947,10 +2947,14 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                 continue;
             }
             const float yaw = site_yaw(s);  // (where draw_site has its fire)
-            const V3 at = V3{site.p.x, w.hf.ground(site.p.x, site.p.z).h + 0.35f, site.p.z} + V3{cosf(yaw) + 4.6f * sinf(yaw), 0, 4.6f * cosf(yaw) - sinf(yaw)};
-            const float dxz = length(V3{at.x - cam.pos.x, 0, at.z - cam.pos.z});
+            const float ox = cosf(yaw) + 4.6f * sinf(yaw), oz = 4.6f * cosf(yaw) - sinf(yaw);
+            const float dxz = length(V3{site.p.x + ox - cam.pos.x, 0, site.p.z + oz - cam.pos.z});
+            if (!band(dxz) || dxz > 240) {
+                continue;  // (its ground not looked up: off the heightfield's square round the camera, it is worked out afresh)
+            }
+            const V3 at = V3{site.p.x, w.hf.ground(site.p.x, site.p.z).h + 0.35f, site.p.z} + V3{ox, 0, oz};
             float d;
-            if (!band(dxz) || dxz > 240 || !in_view(cam, at + V3{0, 7, 0}, 9, 250, &d) || hidden(at + V3{0, 3, 0}, dxz)) {
+            if (!in_view(cam, at + V3{0, 7, 0}, 9, 250, &d) || hidden(at + V3{0, 3, 0}, dxz)) {
                 continue;
             }
             const float k = smoothstep(reach - 2, reach + 6, dxz);
