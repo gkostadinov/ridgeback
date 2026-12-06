@@ -337,13 +337,27 @@ static size_t blob_entries(size_t len)
     const size_t data = (len + 31) / 32;
     return 1 + (data + 124) / 125 + 1 + data;
 }
+// The room a copy of another build's save leaves after it. The upgrade's first writes follow it: a save and a last
+// expedition written anew (a driver's first in this build, up to a save's cap each), then rewrites, one at a time,
+// the largest the trail board's at its length now (at its longest while none is kept: it grows) or a save's at its cap
+// (a blob's new copy is written before the old is erased). At most what a photo leaves: the board's and a save's
+// rewrites at their caps together.
+static size_t copy_room(void)
+{
+    taskENTER_CRITICAL(&M.lock);
+    const int board = M.board_new_len > 0 ? M.board_new_len : M.board_len;
+    taskEXIT_CRITICAL(&M.lock);
+    const size_t save = blob_entries(RB_SAVE_CAP), b = M.board_locked ? 0 : blob_entries(board > 0 ? (size_t)board : RB_BOARD_MOST);
+    const size_t room = 2 * save + (b > save ? b : save), caps = blob_entries(RB_BOARD_CAP) + save;
+    return room < caps ? room : caps;
+}
 // Whether a blob the game can do without (a copy aside, a driver's first photo) has room to spare: what it takes and,
-// after it, the trail board's and a save's at their caps (a blob's new copy is written before the old is erased), so
-// it never takes the room the saves, last expeditions and the board need. Without: ESP_ERR_NVS_NOT_ENOUGH_SPACE.
-static esp_err_t room_for(size_t len, const char *what)
+// after it, copy_room (the copy) or the trail board's and a save's rewrites at their caps (the photo), so it never
+// takes the room the saves, last expeditions and the board need. Without: ESP_ERR_NVS_NOT_ENOUGH_SPACE.
+static esp_err_t room_for(size_t len, size_t keep, const char *what)
 {
     nvs_stats_t stats = {0};
-    const size_t need = blob_entries(len) + blob_entries(RB_BOARD_CAP) + blob_entries(RB_SAVE_CAP) + 8;
+    const size_t need = blob_entries(len) + keep + 8;
     if (nvs_get_stats(NULL, &stats) == ESP_OK && stats.available_entries >= need) {
         return ESP_OK;
     }
@@ -503,7 +517,7 @@ static esp_err_t keep_copies(int *tried)
             ESP_LOGW(TAG, "driver %d's save from another build: the copy aside there wasn't read (%s)", d + 1, esp_err_to_name(err));
         } else if (!keep) {
             ESP_LOGI(TAG, "driver %d's save from another build: the copy aside there kept (%u bytes)", d + 1, (unsigned)there);
-        } else if ((err = room_for((size_t)len, "the save from another build")) == ESP_OK &&
+        } else if ((err = room_for((size_t)len, copy_room(), "the save from another build")) == ESP_OK &&
                    (err = write_blob(ASIDE_KEYS[d], blob, (size_t)len, "the save from another build")) == ESP_OK) {
             ESP_LOGI(TAG, "driver %d's save from another build (%d bytes) kept aside before this one writes over it", d + 1, len);
         }
@@ -569,7 +583,8 @@ static esp_err_t write_photo(int *tried)
             continue;
         }
         ++*tried;
-        esp_err_t err = gone || kept_there(PHOTO_KEYS[driver]) ? ESP_OK : room_for(RB_PHOTO_BYTES, "the photo");
+        esp_err_t err = gone || kept_there(PHOTO_KEYS[driver]) ? ESP_OK
+                        : room_for(RB_PHOTO_BYTES, blob_entries(RB_BOARD_CAP) + blob_entries(RB_SAVE_CAP), "the photo");
         if (err == ESP_OK) {
             err = write_blob(PHOTO_KEYS[driver], gone ? NULL : blob, RB_PHOTO_BYTES, "the photo");
         }
@@ -781,9 +796,10 @@ void app_main(void)
     play.want_reload = want_reload;
     nvs_stats_t stats = {0};
     nvs_get_stats(NULL, &stats);
-    ESP_LOGI(TAG, "saved games: %d, %d, %d, %d bytes; photos %d%d%d%d; driver %d; NVS %u of %u entries used", M.loaded_len[0], M.loaded_len[1],
-             M.loaded_len[2], M.loaded_len[3], M.has_photo[0], M.has_photo[1], M.has_photo[2], M.has_photo[3], play.prefs.driver + 1,
-             (unsigned)stats.used_entries, (unsigned)stats.total_entries);
+    ESP_LOGI(TAG, "saved games: %d, %d, %d, %d bytes; photos %d%d%d%d; driver %d; NVS %u of %u entries used, %u available; the trail board %d bytes%s",
+             M.loaded_len[0], M.loaded_len[1], M.loaded_len[2], M.loaded_len[3], M.has_photo[0], M.has_photo[1], M.has_photo[2], M.has_photo[3],
+             play.prefs.driver + 1, (unsigned)stats.used_entries, (unsigned)stats.total_entries, (unsigned)stats.available_entries, M.board_len,
+             M.board_locked ? " (another build's)" : "");
     const esp_err_t started = rb_play_start(&play);
     for (int d = 0; d < RB_DRIVERS; ++d) {  // (the saves read at start: copied by the game, not needed here again)
         heap_caps_free(M.loaded[d]);

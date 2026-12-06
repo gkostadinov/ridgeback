@@ -19,6 +19,7 @@ extern "C" {
 #define RB_SAVE_CAP 2048       // a save as this build writes it
 #define RB_SAVE_READ_CAP 4096  // and as the app reads one: a later build's longer save is still read (never taken for none)
 #define RB_BOARD_CAP 10240     // the trail board (games::RIDGEBACK_BOARD_CAP, rounded up)
+#define RB_BOARD_MOST 9331     // and the longest this build's game makes it (games::RIDGEBACK_BOARD_CAP)
 // A driver's photo for their badge (taken with the camera module): RB_PHOTO_SIDE square, RGB565 in native byte order.
 #define RB_PHOTO_SIDE 40
 #define RB_PHOTO_BYTES (RB_PHOTO_SIDE * RB_PHOTO_SIDE * 2)
