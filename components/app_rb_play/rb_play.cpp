@@ -1504,6 +1504,7 @@ void play_pressed()
         S.busy = BUSY_PLAY;  // (seconds of loading: the button shows it pressed first)
     } else {
         S.title_card = TC_LEVEL, S.menu_sel = std::min<int>(S.prefs.level[d], 2);
+        S.card_at = esp_timer_get_time();  // (its taps count from now: Normal's row lies under Play)
     }
 }
 
@@ -1515,12 +1516,16 @@ void pick_level(int lv)
         S.cfg.want_prefs(&S.prefs);
     }
     S.title_card = TC_NONE, S.busy = BUSY_PLAY;
+    S.menu_sel = 0;  // (the camp's card that comes up: a controller's pick on its first row, the job board)
     rb_input_haptic_play(RB_HAPTIC_TAP);
 }
 
 void on_title_tap(int tx, int ty)  // a tap on the title, or on a card over it
 {
     if (S.title_card != TC_NONE) {
+        if (S.title_card == TC_LEVEL && !card_tap_counts(S.tap_t0, tx, ty)) {
+            return;  // (Play tapped twice, or a finger's bounce: not a level picked)
+        }
         if (!in_box(tx, ty, TC_X, TC_Y, TC_W, TC_H) || ty < TC_Y + 7 + HEAD_H) {  // (off the card, or its band: Done)
             S.title_card = S.title_card == TC_PHOTO ? TC_DRIVERS : TC_NONE;
             return;
