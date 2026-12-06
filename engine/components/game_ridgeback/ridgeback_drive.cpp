@@ -161,12 +161,7 @@ void Ridgeback::weather_step(float dt)
         gust_to_ = rng_.f(), gust_wait_ = rng_.range(0.6f, 2.5f);
     }
     gust_ += (gust_to_ - gust_) * std::min(1.f, dt * 2);
-    {
-        // a storm's gusts on the truck's side (a gale's hardest): felt at the wheel, never enough to roll it
-        const V3 wn = wind_now();
-        const float gale = weather_.storm * (region_ == AUTUMN ? 1.f : region_ == DESERT ? 0.6f : 0.45f);
-        truck_.push = demo_ ? V3{0, 0, 0} : V3{wn.x, 0, wn.z} * (gale * 220.f * (0.4f + gust_));
-    }
+    truck_.push = storm_push(wind_now(), gust_);
     weather_wait_ -= dt;
     if (weather_wait_ <= 0) {
         weather_wait_ = rng_.range(120, 240);

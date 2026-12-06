@@ -834,10 +834,22 @@ private:
     }
     V3 wind_now() const
     {
+        return wind_in(gust_, sinf(time_ * 0.31f), sinf(time_ * 0.17f));
+    }
+    // The wind at a gust of g (0..1), its slow swings of strength and bearing at s1 and s2 (-1..1).
+    V3 wind_in(float g, float s1, float s2) const
+    {
         // (a storm's wind, in gusts: a gale's the hardest)
-        const float storm = weather_.storm * (region_ == AUTUMN ? 3.5f : 2.2f) * (0.5f + 0.8f * gust_);
+        const float storm = weather_.storm * (region_ == AUTUMN ? 3.5f : 2.2f) * (0.5f + 0.8f * g);
         const float k = (1 + weather_.rain * 0.8f + weather_.dust * 1.6f + weather_.snow * 0.6f) * (1 + storm);
-        return V3{1.1f + 0.6f * sinf(time_ * 0.31f), 0, 0.35f + 0.2f * sinf(time_ * 0.17f)} * k;
+        return V3{1.1f + 0.6f * s1, 0, 0.35f + 0.2f * s2} * k;
+    }
+    // A storm's gusts on the truck's side (N, world), in that wind at a gust of g: felt at the wheel, a gale's the
+    // hardest, never enough to roll it.
+    V3 storm_push(V3 wind, float g) const
+    {
+        const float gale = weather_.storm * (region_ == AUTUMN ? 1.f : region_ == DESERT ? 0.6f : 0.45f);
+        return demo_ ? V3{0, 0, 0} : V3{wind.x, 0, wind.z} * (gale * 220.f * (0.4f + g));
     }
 
     // A storm's name, as said when it comes and when it goes.
@@ -1067,7 +1079,7 @@ private:
         bool level, holds;
     };
     SetDown set_down_spot(V3 p, float yaw0, float reach, bool across, const V3 *to, float keep_off, const V3 *slid, int n_slid);  // (not const: the world caches trees)
-    bool set_down(const SetDown &s);  // (placed there and settled: whether it stands still)
+    bool set_down(const SetDown &s, float *slide = nullptr);  // (placed there and settled: whether it stands still)
     void set_down_near(V3 p, float yaw0, float reach, bool across, const V3 *to = nullptr, float keep_off = 0);
     void back_to_flag();  // (on a trail: set down by the last flag passed, to try the stretch again)
 

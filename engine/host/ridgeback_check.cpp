@@ -3190,6 +3190,67 @@ void damaged_numbers()
     check(kept == 3, "a damaged save's numbers (NaN, infinite, huge) never reach the game: at its camp, none driven, a full tank");
 }
 
+// "Back to the last flag" in a storm at its height (each region's own: a gale's gusts shove hardest), at every flag of
+// the first land's trails and the family's second land's: set down where the truck stands against the storm's
+// strongest gust (from a second on, under half a metre in the next three), as it stands in calm weather.
+void flag_set_downs_in_storms()
+{
+    constexpr int OPENED = TRAIL_BITS + 10, TRUCK_AT = TRAIL_BITS + 17, ROLLED = TRAIL_BITS + 38 + games::rb::MAX_SITES;
+    int flags = 0, bad = 0;
+    for (int land = 0; land < 2; ++land) {
+        auto g = games::make_ridgeback();
+        g->reset(1, false);
+        welcomed(*g);
+        if (land == 1) {
+            g->debug(7, 8);  // the new expedition card: a new land, same trucks (tapped twice)
+            Input pick;
+            pick.choice = 0;
+            g->step(DT, pick);
+            g->step(DT, pick);
+            welcomed(*g);
+        }
+        static uint8_t blob[2048];
+        const int n = g->save(blob, sizeof(blob));
+        blob[OPENED] = uint8_t(games::rb::NREGIONS);
+        const bool loaded = n > ROLLED && g->load(blob, n);
+        auto run = [&](int frames) {
+            for (int i = 0; i < frames; ++i) {
+                g->step(DT, {});
+                g->take_events();
+            }
+        };
+        struct At {
+            float x, z;
+            bool rolled;
+        };
+        auto at = [&]() {
+            At a;
+            g->save(blob, sizeof(blob));
+            memcpy(&a.x, blob + TRUCK_AT, 4), memcpy(&a.z, blob + TRUCK_AT + 4, 4);
+            a.rolled = blob[ROLLED] != 0;
+            return a;
+        };
+        int here = 0;
+        for (int t = 0; t < games::rb::MAX_CHALLENGES && loaded; ++t) {
+            for (int k = 1; g->debug(8, t + 16 * k); ++k, ++here) {
+                if (here % 120 == 0) {  // a storm (twelve minutes long), at its height a minute on
+                    g->debug(5, 60);
+                    run(30 * 62);
+                    g->debug(8, t + 16 * k);
+                }
+                run(30);
+                const At a = at();
+                run(90);
+                const At b = at();
+                ++flags;
+                bad += b.rolled || (b.x - a.x) * (b.x - a.x) + (b.z - a.z) * (b.z - a.z) > 0.25f ? 1 : 0;
+            }
+        }
+    }
+    printf("    back at %d flags of two lands in storms: %d left to roll or slide\n", flags, bad);
+    check(flags >= 400 && bad == 0, "back to the last flag in a storm: set down where the truck stands against its strongest gust");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3249,6 +3310,7 @@ int main()
     family_end();
     older_build();
     damaged_numbers();
+    flag_set_downs_in_storms();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
