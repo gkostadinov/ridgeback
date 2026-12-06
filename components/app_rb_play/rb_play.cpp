@@ -1016,40 +1016,46 @@ const char *photo_not_kept(int d, bool stop)
     return s;
 }
 
-// The ribbon's line: what the game is (a driver with no expedition), else their notes in turn and a tip.
+// The ribbon's line: what the game is (a driver with no expedition), else their notes in turn and a tip. The notes up
+// (the board hot, the battery low, the driver's photo not kept until one is, and in test mode their save this build
+// can't read) take turns with the rest, a line each, so none crowds out another (one alone: every other line). The
+// rest: another build's trail board every third time, else a save this build can't read (every line left; in test
+// mode its turn is above), the test's line (it says why the copy aside Start a new one asks for isn't kept then), or
+// the driver's notes and the tips.
 const char *ribbon_line()
 {
     const int d = S.prefs.driver, n = S.notes_n[d];
     if (S.prefs.news[d][0]) {  // (another driver beat their time: said first, once)
         return S.prefs.news[d];
     }
-    if (S.hot_note[0] && S.ribbon % 2 == 0) {  // (the board too hot: every other line)
-        return S.hot_note;
+    const bool test = testing.load(std::memory_order_relaxed) != 0, unread = S.state[d] >= RB_SAVE_NEWER;
+    const char *const up[4] = {S.hot_note[0] ? S.hot_note : nullptr, battery_note(), photo_not_kept(d, true), test && unread ? unread_line(d) : nullptr};
+    const char *turns[4];
+    int k = 0;
+    for (const char *s : up) {
+        if (s) {
+            turns[k++] = s;
+        }
     }
-    if (battery_note() && S.ribbon % 2 == 1) {  // (the battery low: every other line)
-        return battery_note();
+    if (S.ribbon % (k + 1) < k) {
+        return turns[S.ribbon % (k + 1)];
     }
-    if (photo_not_kept(d, true) && S.ribbon % 2 == 0) {  // (their photo not kept: every other line, until one is)
-        return photo_not_kept(d, true);
-    }
-    // (a save this build can't read: every line; in test mode every other one (the odd ones: the hot note and a photo
-    // take the even), the test's line between: it says why the copy aside Start a new one asks for isn't kept then)
-    const bool test = testing.load(std::memory_order_relaxed) != 0;
-    if (S.state[d] >= RB_SAVE_NEWER && (!test || S.ribbon % 2 == 1)) {
-        return unread_line(d);
-    }
-    if (S.board_locked && S.ribbon % 3 == 1) {  // (another build's trail board: every third line)
+    const int r = S.ribbon / (k + 1);  // (the rest's own turn)
+    if (S.board_locked && r % 3 == 1) {
         return "The trail board is another Ridgeback's: kept as it is, so the times set here aren't kept on it.";
     }
-    if (test) {  // (test mode: every line the notes above leave)
+    if (unread && !test) {
+        return unread_line(d);
+    }
+    if (test) {
         return TEST_LINE;
     }
     if (S.store_len[d] <= 0) {
         return TAGLINE;
     }
-    const int k = S.ribbon % (n + 1);
+    const int j = r % (n + 1);
     constexpr int NTIPS = int(sizeof(TIPS) / sizeof(TIPS[0]));
-    return k < n ? S.notes[d][k] : TIPS[S.ribbon / (n + 1) % NTIPS];
+    return j < n ? S.notes[d][j] : TIPS[r / (n + 1) % NTIPS];
 }
 
 // What the title knows of a driver's save: what it is to this build, how far along, and its notes.
