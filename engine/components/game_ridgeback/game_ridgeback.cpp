@@ -1886,7 +1886,7 @@ void Ridgeback::new_expedition(uint32_t land, float rough, bool mixed)
     daily_pick_ = -1, daily_pick_key_ = 0, daily_told_ = 0, daily_wait_ = 8;  // (the trail of the day this land's, told afresh)
     distance_ = 0, tows_ = 0, tow_at_ = 0;
     salvaged_ = 0, tow_ = -1, tow_free_ = false;
-    job_ = Job{};
+    job_ = Job{}, cargo_lost_ = cargo_wait_ = 0;  // (nor a load's knocks not yet told: the next load's report starts from its own)
     pin_on_ = false;
     ch_found_ = ch_done_ = crates_ = summits_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
     album_later_[2] = album_later_[3] = 0;  // (a later build's kinds seen in the last land)

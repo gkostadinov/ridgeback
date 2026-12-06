@@ -1104,6 +1104,7 @@ void Ridgeback::take_job(const Job &j)
 {
     job_ = j;
     job_.time = 0, job_.value = 1;
+    cargo_lost_ = cargo_wait_ = 0;  // (the last load's knocks not yet told are not this one's: its report starts from its own)
     place_stranded();
     char d[48], n[24];
     describe(job_, d, sizeof(d), n, sizeof(n));

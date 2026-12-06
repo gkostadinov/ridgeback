@@ -5751,6 +5751,74 @@ void two_lines()
     check(seen == 3 && caps == 3 && whole == 3 && loads > 0 && worded == loads && fit == loads, "\"Stuck? Tap ...\" begins with a capital, and a fragile load taken is named as the board's row has it, each whole");
 }
 
+// A delivery's knocks are told from 5% of its worth lost. Knocks short of that (drops in place), and the load given
+// up; the next load taken and knocked till it is told: at 95% of the pay at the most (the last load's untold knocks
+// were added: "98% of the pay"). The same for a driver's save loaded into the game after another's knocked load (the
+// app's Play keeps the one game).
+void knock_reports()
+{
+    auto take = [](Scene & s) {  // (the camp's job board: its first delivery)
+        Input tap, pick;
+        tap.action = true, pick.choice = 0;
+        s.step(tap);
+        s.step(pick);
+        const games::Menu *m = s.g->menu();
+        Input row;
+        for (int r = 0; r < 3 && m && m->open; ++r) {
+            row.choice = row.choice < 0 && strstr(m->sub[r], "crate") ? r : row.choice;
+        }
+        s.step(row);
+        return s.hud().cargo == 1.f;
+    };
+    auto knock = [](Scene & s, int *said) {  // (a drop in place, then 2 s: the worth a report gave)
+        s.g->debug(94, 4);  // (0.4 m: 0.3% to 0.6% of its worth)
+        for (int i = 0; i < 60; ++i) {
+            const uint32_t seq = s.hud().toast_seq;
+            s.step();
+            const Hud h = s.hud();
+            const char *at = h.toast_seq != seq ? strstr(h.toast, "of the pay") : nullptr;
+            *said = at && !*said ? atoi(strrchr(h.toast, ':') + 1) : *said;
+        }
+        return s.hud().cargo;
+    };
+    int untold[2] = {-1, -1}, told[2] = {0, 0};
+    float lost[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+        Scene s;
+        s.load();
+        uint8_t fresh[2048];
+        if (!take(s)) {
+            continue;
+        }
+        const int n = s.save(fresh);
+        untold[k] = 0;
+        float worth = 1;
+        for (int d = 0; d < 20 && worth > 0.97f; ++d) {
+            worth = knock(s, &untold[k]);
+        }
+        lost[k] = 1 - worth;
+        if (k == 0) {  // the load given up, the next one taken
+            s.g->debug(7, games::rb::M_JOBS);
+            Input give_up, shut;
+            give_up.choice = 4, shut.choice = -2;
+            s.step(give_up);
+            s.step(shut);
+            take(s);
+        } else {  // a driver's save with a load just taken, loaded into the same game
+            s.g->resume(9, fresh, n);
+            s.g->take_events();
+        }
+        for (int d = 0; d < 40 && !told[k]; ++d) {
+            knock(s, &told[k]);
+        }
+    }
+    printf("    a load knocked %.1f%% untold (said %d%%), given up, the next one knocked till told: said %d%%; a save with a fresh load "
+           "loaded after %.1f%% untold (said %d%%), knocked till told: said %d%%\n", double(lost[0] * 100), untold[0], told[0], double(lost[1] * 100),
+           untold[1], told[1]);
+    check(untold[0] == 0 && untold[1] == 0 && lost[0] >= 0.03f && lost[1] >= 0.03f && told[0] > 0 && told[0] <= 95 && told[1] > 0 && told[1] <= 95,
+          "a load's knocks are told from its own: the first report at 95% of the pay at the most, the last load's untold knocks not added");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -5845,6 +5913,7 @@ int main()
     marks_past_nought();
     no_time_steps();
     two_lines();
+    knock_reports();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
