@@ -2304,7 +2304,8 @@ void Scenery::draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v
 }
 
 // A camp's fire by day: a thin plume of smoke, leaning downwind and waving as it rises, thinning to nothing at the top,
-// so a camp shows from afar (two pixels wide there at least); k: how much of it (a camp coming into the land's reach)
+// so a camp shows from afar (there two pixels wide at least, three past 100 m; the haze less on it than on the land, and
+// past 80 m strong to its top); k: how much of it (a camp coming into the land's reach)
 void Scenery::draw_plume(uint16_t *fb, const Camera &cam, const View &v, V3 at, float dist, float k)
 {
     k *= 1 - smoothstep(0.3f, 0.6f, v.dusk);
@@ -2312,8 +2313,9 @@ void Scenery::draw_plume(uint16_t *fb, const Camera &cam, const View &v, V3 at, 
         return;
     }
     const V3 side = norm(cross(V3{0, 1, 0}, cam.fwd));
-    const float px = dist / cam.focal;  // (a pixel there, in metres)
-    const uint16_t col = to565(mixc(modulate(C3{132, 134, 138}, v.light.light_at({0, 1, 0})), c3(v.light.haze), v.light.fog(dist) * 0.7f));
+    const float px = dist / cam.focal * (1 + 0.5f * smoothstep(90, 110, dist));  // (a pixel there, in metres; past 100 m, a half more)
+    const uint16_t col = to565(mixc(modulate(C3{132, 134, 138}, v.light.light_at({0, 1, 0})), c3(v.light.haze), v.light.fog(dist) * 0.4f));
+    const float least = 12 * k * smoothstep(70, 90, dist);  // (of 32)
     V3 lo[2];
     for (int s = 0; s <= 6; ++s) {
         const float t = float(s) / 6;
@@ -2322,7 +2324,7 @@ void Scenery::draw_plume(uint16_t *fb, const Camera &cam, const View &v, V3 at, 
         const V3 hi[2] = {c - side * hw, c + side * hw};
         if (s > 0) {
             const V3 q[4] = {lo[0], lo[1], hi[1], hi[0]};
-            cam.tint_world(fb, q, 4, col, int(20 * k * (1.17f - t) + 0.5f));
+            cam.tint_world(fb, q, 4, col, int(std::max(20 * k * (1.17f - t), least) + 0.5f));
         }
         lo[0] = hi[0], lo[1] = hi[1];
     }
