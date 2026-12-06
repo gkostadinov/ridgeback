@@ -3338,6 +3338,31 @@ void board_kept()
           longer == games::RIDGEBACK_SAVE_NEWER, "a trail board of another kind, or longer than this build keeps, is known as one to keep as it is");
 }
 
+// The truck's speed on the HUD (the app pauses a board set down with the truck stopped): stopped as a run starts, the
+// truck's own speed under the pedal.
+void hud_speed()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    auto run = [&](float s, const Input & in) {
+        for (int i = 0; i < int(s * 30 + 0.5f); ++i) {
+            g->step(DT, in);
+            g->take_events();
+        }
+        Hud h;
+        g->hud(&h);
+        return h.speed;
+    };
+    const float stopped = run(3, {});
+    Input pedal;
+    pedal.y = 1;
+    const float going = run(4, pedal);
+    const Where w = where(*g);
+    printf("    the HUD's speed: %.2f m/s stopped, %.2f under the pedal (the truck's %.2f)\n", double(stopped), double(going), double(w.speed));
+    check(stopped < 0.3f && going > 1 && fabsf(going - fabsf(w.speed)) < 0.05f, "the HUD tells the truck's speed: stopped, and going");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3401,6 +3426,7 @@ int main()
     new_land_messages();
     other_build();
     board_kept();
+    hud_speed();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

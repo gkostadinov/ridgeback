@@ -82,6 +82,17 @@ constexpr int64_t CARD_BOUNCE = 120000;  // a card's taps count from this long a
 constexpr int64_t CARD_GUARD = 500000;   // ...but the same spot tapped again only after this (a double tap: no second buy)
 constexpr int TAP_MOVE = 18;
 constexpr float COUNTDOWN = 1.8f;      // the getting-ready count, s (the tilt levels as the board is held)
+// A board set down mid-drive, tilt steering (flat reads as up to full pedal): still for SET_DOWN_S with no touch, button
+// or stick, its tilt asking the truck to drive or the truck stopped, the game pauses (and the pause card lets the board
+// sleep). Still: gravity's direction within STILL_DEG of where it pointed as the stillness began, and the gyro's turn
+// under STILL_DPS (from its own offset, learned only while still: a gyro lying still reads a little turn), both
+// averaged over STILL_AVG s so a buzz from the motor or the speaker doesn't count. Desk-still only: a hand's sway and
+// drift are well past these. The log's stillness line (every STILL_LOG_US while playing) is what to set them by.
+constexpr float STILL_AVG = 0.4f, STILL_DEG = 0.25f, STILL_DPS = 0.5f, STILL_LEARN = 3;  // (s of the offset learned)
+constexpr float SET_DOWN_S = 2.5f, STOPPED_MS = 0.3f;
+constexpr float SET_DOWN_WAIT_S = 60;  // a card, the map or a summit's view up (the world waits, or a view to look at)
+constexpr float LIFT_DEG = 6;          // Resume with the board lying still waits for it lifted: this far from how it lay
+constexpr int64_t STILL_LOG_US = 3000000;
 constexpr uint8_t DEFAULT_IMU_MAP = 8; // Glimdock's mapping of the IMU's axes to the screen's (NVS mshell/imumap)
 constexpr int MINI_CX_FRAME = 31, MINI_CY_FRAME = 179;  // Ridgeback's minimap, in the frame's pixels (a tap there opens its map)
 constexpr int COMPASS_X_FRAME = 120, COMPASS_Y_FRAME = 78;  // and its compass (a tap there turns the view back behind the truck)
@@ -159,6 +170,20 @@ struct Finger {
     bool look = false, steer = false, pedal = false;
 };
 
+// How still the board lies (SET_DOWN_S), in the IMU's own axes.
+struct Stillness {
+    float g[3] = {0, 0, 1}, w[3] = {};  // gravity (g) and the gyro (degrees a second), averaged over STILL_AVG
+    float ref[3] = {0, 0, 1}, w0[3] = {};  // gravity's direction as this stillness began; the gyro then (its offset unknown)
+    float off[3] = {}, learned = 0;     // the gyro's own offset, learned only while still, and for how long (s)
+    float s = 0, level_s = 0;           // still for how long (s); gravity alone (its direction within STILL_DEG)
+    float deg = 0, dps = 0, n = 1;      // gravity's turn since the stillness began (degrees), the gyro's turn, gravity (g)
+    float peak_deg = 0, peak_dps = 0, peak_raw = 0;  // the most of each since the last log line (raw: a sample, not averaged)
+    float lay[3] = {0, 0, 1};           // where it last lay still (a Resume waits for it lifted from there), and when
+    int64_t lay_at = -10000000;
+    int64_t quiet_at = 0;               // the last touch, button or stick
+    int64_t log_at = 0;
+};
+
 struct {
     rb_play_config_t cfg = {};
     rb_prefs_t prefs = {};
@@ -168,6 +193,9 @@ struct {
     // tilt
     float g[3] = {0, 0, 1}, pitch0 = 0, roll0 = 0;
     bool level_now = true;
+    // a board set down mid-drive: its stillness; paused so; a Resume waiting for it lifted
+    Stillness still;
+    bool set_down = false, lift_wait = false;
     // touch
     Finger f[2];
     int tap_sx = -1, tap_sy = -1;  // the last tap: where its finger went down (panel pixels)
@@ -1215,6 +1243,8 @@ void draw_paused(rb_overlay_t *o)
     rb_text(o, RB_TEXT_13, 60, 404, PW - 120, RB_ALIGN_CENTER, INK2, 255, 1, 2,
             leaving ? going
             : unsaved ? unsaved
+            : S.lift_wait ? "Lift the board to play on, or Resume again to play as it lies."
+            : S.set_down ? "The board was set down, so the game paused."
             : S.hot_note[0] ? S.hot_note
             : S.heat ? "The board is warm: the game runs a little slower until it cools."
             : "Tilt levels to how you hold the board on resume.");
@@ -1325,6 +1355,10 @@ bool update_hud(int64_t now)
         const size_t n = strlen(key);
         snprintf(key + n, sizeof(key) - n, "|%u", unsigned(saves));
     }
+    {
+        const size_t n = strlen(key);  // (the board set down: the pause card says so, and a Resume waiting for it lifted)
+        snprintf(key + n, sizeof(key) - n, "|%d", int(S.set_down) + 2 * int(S.lift_wait));
+    }
     if (!strcmp(key, S.drawn)) {
         return false;
     }
@@ -1385,6 +1419,109 @@ void read_tilt(const rb_motion_t &m)
     for (int k = 0; k < 3; ++k) {
         S.g[k] += 0.5f * (v[k] - S.g[k]);
     }
+}
+
+// The angle between two directions, degrees (any lengths; exact to a small angle, as acos near 1 isn't).
+float angle_to(const float u[3], const float v[3])
+{
+    const float cx = u[1] * v[2] - u[2] * v[1], cy = u[2] * v[0] - u[0] * v[2], cz = u[0] * v[1] - u[1] * v[0];
+    return atan2f(sqrtf(cx * cx + cy * cy + cz * cz), u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) * 57.29578f;
+}
+
+// How still the board lies, each frame (SET_DOWN_S).
+void measure_still(const rb_motion_t &m, float dt, int64_t now)
+{
+    Stillness &k = S.still;
+    if (!m.ok) {
+        k.s = k.level_s = 0;
+        return;
+    }
+    const float a = std::min(1.0f, dt / STILL_AVG);
+    float n = 0;
+    for (int i = 0; i < 3; ++i) {
+        k.g[i] += a * (m.accel[i] - k.g[i]);
+        k.w[i] += a * (m.gyro[i] - k.w[i]);
+        n += k.g[i] * k.g[i];
+    }
+    k.n = sqrtf(n);
+    k.deg = angle_to(k.ref, k.g);
+    k.peak_deg = std::max(k.peak_deg, k.deg);
+    if (k.deg < STILL_DEG && k.n > 0.8f && k.n < 1.2f) {
+        k.level_s += dt;
+    } else {  // (gravity turned: a stillness begins again from here)
+        k.level_s = 0;
+        for (int i = 0; i < 3; ++i) {
+            k.ref[i] = k.g[i] / std::max(k.n, 1e-3f), k.w0[i] = k.w[i];
+        }
+    }
+    const bool learned = k.learned >= STILL_LEARN;
+    float w = 0, steady = 0, raw = 0;
+    for (int i = 0; i < 3; ++i) {
+        const float d = k.w[i] - (learned ? k.off[i] : k.w0[i]), e = k.w[i] - k.w0[i], r = m.gyro[i] - (learned ? k.off[i] : k.w[i]);
+        w += d * d, steady += e * e, raw += r * r;
+    }
+    k.dps = sqrtf(w);
+    k.peak_dps = std::max(k.peak_dps, k.dps), k.peak_raw = std::max(k.peak_raw, sqrtf(raw));
+    if (k.level_s > 0 && k.dps < STILL_DPS) {
+        k.s += dt;
+        if (k.s > 1) {  // (a while still: the gyro's own offset learned, and where it lies)
+            for (int i = 0; i < 3; ++i) {
+                k.off[i] = k.learned > 0 ? k.off[i] + std::min(1.0f, dt / 2) * (k.w[i] - k.off[i]) : k.w[i];
+                k.lay[i] = k.g[i] / k.n;
+            }
+            k.learned += dt, k.lay_at = now;
+        }
+        return;
+    }
+    k.s = 0;
+    if (sqrtf(steady) >= STILL_DPS) {  // (the gyro's turn changed: its stillness begins again from here)
+        for (int i = 0; i < 3; ++i) {
+            k.w0[i] = k.w[i];
+        }
+    } else if (learned && k.level_s > 4) {  // (gravity unmoved, the gyro steady, yet the offset reads a turn: it drifted,
+        k.learned = 0;                       // as it does as the board warms, and is learned again)
+    }
+}
+
+// The stillness numbers, a line every few seconds while playing: what SET_DOWN_S's marks are set by, from a desk's log.
+void log_still(int64_t now)
+{
+    Stillness &k = S.still;
+    if (now < k.log_at) {
+        return;
+    }
+    k.log_at = now + STILL_LOG_US;
+    ESP_LOGI(TAG, "still %.1f s (gravity alone %.1f s): gravity turned %.2f deg (most %.2f), gyro %.2f dps (most %.2f, a sample %.1f), "
+             "%.3f g; its offset %.2f %.2f %.2f (%s)", double(k.s), double(k.level_s), double(k.deg), double(k.peak_deg), double(k.dps),
+             double(k.peak_dps), double(k.peak_raw), double(k.n), double(k.off[0]), double(k.off[1]), double(k.off[2]),
+             k.learned >= STILL_LEARN ? "learned" : "learning");
+    k.peak_deg = k.peak_dps = k.peak_raw = 0;
+}
+
+// A board set down mid-drive (SET_DOWN_S): paused now? asked: the pedal the game is given (the tilt's, unless a stick or
+// the module's keys took it); pad: a controller is on.
+bool set_down_now(float asked, bool pad, int64_t now)
+{
+    const Stillness &k = S.still;
+    if (!S.prefs.tilt || S.scanning || now - k.quiet_at < int64_t(SET_DOWN_S * 1e6f)) {
+        return false;
+    }
+    const bool waits = S.menu.open || S.hud.map || S.hud.cinematic > 0.5f;  // (the world waits, or a view to look at)
+    const bool drives = !waits && asked != 0;
+    if (pad && !drives) {  // (a controller's: the board stood where it is on purpose, the truck stopped by its player)
+        return false;
+    }
+    return drives ? k.s >= SET_DOWN_S : k.s >= (waits ? SET_DOWN_WAIT_S : SET_DOWN_S) && (waits || S.hud.speed < STOPPED_MS);
+}
+
+// The board lying still, or so a moment ago (a tap on its glass jolts it); lifted from where it lay.
+bool lying(int64_t now)
+{
+    return S.still.s > 1 || now - S.still.lay_at < 1500000;
+}
+bool lifted()
+{
+    return angle_to(S.still.lay, S.still.g) > LIFT_DEG;
 }
 
 // The fingers to the game's input (and the HUD's taps), as Glimdock's Games app does.
@@ -1556,6 +1693,19 @@ void start_play(bool fresh)
     S.mode = Mode::Ready;
     S.ready_left = COUNTDOWN;
     S.level_now = true;
+    S.set_down = S.lift_wait = false;
+}
+
+// Resume (a tap, the AI key): at once, unless tilt steers and the board lies still (the count would level the tilt to
+// it lying there, and lifting it would read as full pedal): then once it is lifted. Asked again while it waits: at once.
+void resume(int64_t now)
+{
+    if (S.prefs.tilt && !S.lift_wait && lying(now) && !lifted()) {
+        S.lift_wait = true;
+        ESP_LOGI(TAG, "resume: once the board is lifted");
+        return;
+    }
+    start_play(false);
 }
 
 // An expedition ended for a new one (the logbook's A new land, Start over): its last save (made as the card asked for
@@ -2060,6 +2210,7 @@ void game_task(void *)
         rb_input_touch(&touch);
         rb_input_motion(&motion);
         read_tilt(motion);
+        measure_still(motion, dt, now);
         bool pause_tap = false;
         int title_tap = -1;
         games::Input in = read_controls(touch, now, &pause_tap, &title_tap);
@@ -2078,6 +2229,9 @@ void game_task(void *)
                                               pad.lt > 0.3f || pad.rt > 0.3f);
         const bool was_asleep = S.asleep;
         update_room(now, dt, touch.n > 0 || pressed || sticks || left || right);
+        if (touch.n > 0 || pressed || sticks || left || right) {
+            S.still.quiet_at = now;  // (someone there: not a board set down)
+        }
         if (was_asleep || S.swallow) {
             in = games::Input{}, pressed = 0, title_tap = -1, pause_tap = false;
             S.swallow = S.swallow && touch.n > 0;  // (until that finger lifts)
@@ -2145,6 +2299,7 @@ void game_task(void *)
                 in.y = 0;                                             // nothing, so the board can be set down without the truck rolling off)
             }
         }
+        const float asked = in.y;  // (the pedal the game is given, before a card takes the input)
         take_writes(now);  // (app_main's: a save that didn't go through, one kept aside)
         const bool tapped = in.tap_x >= 0 || title_tap >= 0;
         if (S.busy && S.busy_shown) {  // the button pressed and the card's word are out: the slow part now
@@ -2176,7 +2331,12 @@ void game_task(void *)
             }
             break;
         case Mode::Play:
-            if (pause_tap && !S.menu.open) {
+            log_still(now);
+            if ((pause_tap && !S.menu.open) || set_down_now(asked, pad.connected, now)) {
+                S.set_down = !pause_tap;  // (set down: the pause card says so)
+                if (S.set_down) {
+                    ESP_LOGI(TAG, "set down: paused (still %.1f s, pedal %.2f, %.1f m/s)", double(S.still.s), double(asked), double(S.hud.speed));
+                }
                 S.mode = Mode::Paused;
                 keep_save();
                 games::ridgeback_goal(*S.game, S.goal, sizeof(S.goal));
@@ -2254,9 +2414,15 @@ void game_task(void *)
             }
             break;
         case Mode::Paused:
+            S.lift_wait = S.lift_wait && !S.asleep;  // (asleep: a Resume asked before is forgotten)
+            if (S.lift_wait && !S.busy && lifted()) {  // (Resume waited for the board lifted: on now, the count levels it as held)
+                ESP_LOGI(TAG, "lifted: on again");
+                start_play(false);
+                break;
+            }
             if (tapped && !S.busy) {
                 if (in_box(tx, ty, 130, 196, 220, 70)) {
-                    start_play(false);
+                    resume(now);
                 } else if (in_box(tx, ty, 130, 264, 220, 66)) {
                     S.busy = BUSY_TITLE;  // (seconds of making the title's land: the button shows it pressed first)
                     rb_input_haptic_play(RB_HAPTIC_TAP);

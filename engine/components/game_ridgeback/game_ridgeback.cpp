@@ -1128,6 +1128,7 @@ void Ridgeback::hud(Hud *out) const
     // (or the weight shifting off one side's wheels, before they lift)
     out->tip = demo_ || map_open_ ? 0.f : truck_.by.y < 0.25f ? 1.f : clampf(std::max((lean - 24) / 14, (side_load_ - TIP_LOAD) / 0.2f), 0, 1);
     out->reversing = !demo_ && truck_.ctl.throttle < -0.05f;
+    out->speed = demo_ ? 0.f : fabsf(truck_.speed());
     out->jolt = demo_ || map_open_ ? 0.f : jolt_;
     out->thud = thud_;
     out->call = heard_, out->call_level = heard_level_;
