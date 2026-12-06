@@ -759,7 +759,6 @@ bool World::build(uint32_t seed, float rough, bool mixed)
             ease(r);
         }
     }
-    make_streams();  // (by the rivers' levels; no draws from the land's streams)
     make_challenges(r);
     {
         Rng rr(seed ^ 0x5C1A7Bu);  // (the crawls from their own stream: the rest of the land as it was)
@@ -851,6 +850,12 @@ bool World::build(uint32_t seed, float rough, bool mixed)
         crates_[i] = {best.x, height_fn(best.x, best.z), best.z};
     }
     make_posts();
+    // The falls' pools and streams last (by the rivers' levels; no draws), so the trails, crawls, crates and posts
+    // lie as they did before falls had them; what was cached on the way (heights, cells, trees) made again with them.
+    make_streams();
+    hf.forget();
+    cells_.forget();
+    trees_.forget();
     return true;
 }
 
