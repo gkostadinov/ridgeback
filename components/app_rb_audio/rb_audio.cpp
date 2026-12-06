@@ -22,7 +22,11 @@
 namespace {
 const char *TAG = "rb_audio";
 constexpr int RATE = 48000, BLOCK = 128;  // (2.7 ms a block: short bursts over the panel's sender, which runs below it)
-constexpr uint8_t WAKE = 0x60;  // a queue item: something started (else an effect's index)
+constexpr uint8_t WAKE = 0x60, SWEEP = 0x61;  // queue items: something started, the speaker's sweep (else an effect's index)
+constexpr uint8_t CALL = 0x80;  // (and an animal heard: this, its call << 4, its level 1..15)
+static_assert(games::CALL_PATTER < 8, "a game's calls in three bits");
+constexpr float SWEEP_LOW = 60, SWEEP_HIGH = 2000, SWEEP_S = 16;
+static_assert(int(RB_SOUND_COUNT) == int(games::SND_COUNT), "rb_sound_t is games::Sound");
 
 uint32_t byte(float v)
 {
@@ -34,14 +38,55 @@ struct {
     QueueHandle_t queue = nullptr;
     int amp = 0;  // the effects' peak, from the volume
     std::atomic<uint32_t> engine{0}, ambient{0}, world{0}, music{0}, tyres{0};  // levels packed a byte each
-    std::atomic<uint8_t> engine_kind{0};
+    std::atomic<uint16_t> engine_kind{0};  // (its voice and tier, the low byte; its missed firings, the high one)
+    std::atomic<uint8_t> land{0};          // (whose bed)
     std::atomic<int64_t> engine_until{0}, ambient_until{0}, world_until{0}, tyres_until{0};
     std::atomic<bool> live{false}, asked{false};
+    std::atomic<bool> music_on{true};  // (the music's switch)
     // the worker's
     games::Mixer mixer;
     int16_t mono[BLOCK];
     int16_t pcm[BLOCK * 2];
+    int sweep_at = -1;  // the sweep: samples into it (-1: none), its phase (of a turn) and the octave last logged
+    float sweep_phase = 0;
+    int sweep_octave = -1;
 } A;
+
+// The speaker's sweep, a block of it: the pitch rising evenly by octaves (exponentially), faded in and out over 50 ms.
+void sweep_block(int16_t *out)
+{
+    const int total = int(SWEEP_S * RATE);
+    const float t = float(A.sweep_at) / float(total), hz = SWEEP_LOW * powf(SWEEP_HIGH / SWEEP_LOW, t);
+    const int octave = int(log2f(hz / SWEEP_LOW));
+    if (octave != A.sweep_octave) {
+        A.sweep_octave = octave;
+        ESP_LOGI(TAG, "sweep: %d Hz", int(SWEEP_LOW) << octave);
+    }
+    const float step = hz / RATE, peak = float(A.amp) * 0.7f;
+    for (int i = 0; i < BLOCK; ++i, ++A.sweep_at) {
+        const float edge = float(std::min(A.sweep_at, total - A.sweep_at)) / (0.05f * RATE);
+        out[i] = int16_t(peak * std::min(1.f, std::max(0.f, edge)) * sinf(6.2831853f * A.sweep_phase));
+        A.sweep_phase += step;
+        A.sweep_phase -= floorf(A.sweep_phase);
+    }
+    if (A.sweep_at >= total) {
+        A.sweep_at = -1;
+        ESP_LOGI(TAG, "sweep: done");
+    }
+}
+
+void cue(uint8_t c)
+{
+    if (c == WAKE) {
+        A.asked.store(false);
+    } else if (c == SWEEP) {
+        A.sweep_at = A.sweep_at >= 0 ? -1 : 0, A.sweep_phase = 0, A.sweep_octave = -1;  // (again while it plays: stopped)
+    } else if (c & CALL) {
+        A.mixer.call(games::Call(c >> 4 & 7), (c & 15) * 17);
+    } else if (c < games::SND_COUNT) {
+        A.mixer.play(games::Sound(c));
+    }
+}
 
 void wake()
 {
@@ -63,11 +108,12 @@ games::AudioState state()
     };
     if (now < A.engine_until.load()) {
         const uint32_t q = A.engine.load();
-        s.engine = true, s.revs = f(q, 24), s.load = f(q, 16), s.whine = f(q, 8), s.slip = f(q, 0), s.engine_kind = A.engine_kind.load() & 7, s.engine_tier = A.engine_kind.load() >> 3 & 3;
+        const uint16_t k = A.engine_kind.load();
+        s.engine = true, s.revs = f(q, 24), s.load = f(q, 16), s.whine = f(q, 8), s.slip = f(q, 0), s.engine_kind = k & 7, s.engine_tier = k >> 3 & 3, s.miss = f(k, 8);
     }
     if (now < A.ambient_until.load()) {
         const uint32_t q = A.ambient.load();
-        s.bed = true, s.wind = f(q, 24), s.rain = f(q, 16), s.birds = f(q, 8), s.crickets = f(q, 0);
+        s.bed = true, s.wind = f(q, 24), s.rain = f(q, 16), s.birds = f(q, 8), s.crickets = f(q, 0), s.land = A.land.load();
     }
     if (now < A.tyres_until.load()) {
         const uint32_t q = A.tyres.load();
@@ -76,7 +122,10 @@ games::AudioState state()
     if (now < A.world_until.load()) {
         const uint32_t q = A.world.load(), m = A.music.load();
         s.crunch = f(q, 24), s.wade = f(q, 16), s.reel = f(q, 8), s.strain = f(q, 0);
-        s.ground = uint8_t(m >> 16 & 0xFF), s.music = uint8_t(m >> 8 & 0xFF), s.key = uint8_t(m & 0xFF);
+        s.ground = uint8_t(m >> 16 & 0xFF), s.music = uint8_t(m >> 8 & 0xFF), s.key = uint8_t(m & 0xFF), s.pulse = f(m, 24);
+    }
+    if (!A.music_on.load()) {  // (the music off: its tunes and a run's pulse; the rest plays on)
+        s.music = 0, s.pulse = 0;
     }
     return s;
 }
@@ -84,11 +133,11 @@ games::AudioState state()
 void worker(void *)
 {
     for (;;) {
-        uint8_t cue;
-        if (xQueueReceive(A.queue, &cue, portMAX_DELAY) != pdTRUE) {
+        uint8_t c;
+        if (xQueueReceive(A.queue, &c, portMAX_DELAY) != pdTRUE) {
             continue;
         }
-        if (cue == WAKE) {
+        if (c == WAKE) {
             A.asked.store(false);
         }
         if (!A.amp) {
@@ -103,25 +152,29 @@ void worker(void *)
             continue;
         }
         esp_codec_dev_set_out_vol(A.speaker, 80);
-        if (cue < games::SND_COUNT) {
-            A.mixer.play(games::Sound(cue));
+        if (c != WAKE) {
+            cue(c);
         }
         A.live.store(true);
         bool ok = true;
         int idle = 0;
         int64_t worst = 0, log_at = esp_timer_get_time() + 60000000;  // (the mix's longest, a minute at a time: what the panel's sender waits)
         while (ok) {
-            while (xQueueReceive(A.queue, &cue, 0) == pdTRUE) {
-                if (cue == WAKE) {
-                    A.asked.store(false);
-                } else if (cue < games::SND_COUNT) {
-                    A.mixer.play(games::Sound(cue));
-                }
+            while (xQueueReceive(A.queue, &c, 0) == pdTRUE) {
+                cue(c);
             }
             A.mixer.set(state());
-            idle = A.mixer.busy() ? 0 : idle + 1;
+            idle = A.mixer.busy() || A.sweep_at >= 0 ? 0 : idle + 1;
             if (idle > int(RATE * 0.6f) / BLOCK) {  // about 0.6 s of quiet: close
                 break;
+            }
+            if (A.sweep_at >= 0) {  // (the speaker's test: the mixer waits)
+                sweep_block(A.mono);
+                for (int i = 0; i < BLOCK; ++i) {
+                    A.pcm[2 * i] = A.pcm[2 * i + 1] = A.mono[i];
+                }
+                ok = esp_codec_dev_write(A.speaker, A.pcm, int(sizeof(A.pcm))) == ESP_CODEC_DEV_OK;
+                continue;
             }
             const int64_t t0 = esp_timer_get_time();
             A.mixer.mix(A.mono, BLOCK);
@@ -191,9 +244,31 @@ void rb_audio_effect(rb_sound_t sound)
     }
 }
 
-void rb_audio_engine(float revs, float load, float whine, float slip, int kind)
+void rb_audio_call(int call, float level)
 {
-    A.engine_kind.store(uint8_t(std::clamp(kind & 7, 0, 5) | (kind & 0x18)));  // (its voice, and the garage's engine tier << 3)
+    const uint32_t l = uint32_t(std::clamp(level, 0.f, 1.f) * 15 + 0.5f);
+    const uint8_t cue = uint8_t(CALL | uint32_t(call & 7) << 4 | l);
+    if (A.queue && A.amp && l > 0 && call >= 0 && call <= games::CALL_PATTER) {
+        xQueueSend(A.queue, &cue, 0);
+    }
+}
+
+void rb_audio_music(bool on)
+{
+    A.music_on.store(on);  // (before the start too: the switch's setting from the first frame)
+}
+
+void rb_audio_sweep(void)
+{
+    const uint8_t c = SWEEP;
+    if (A.queue && A.amp) {
+        xQueueSend(A.queue, &c, 0);
+    }
+}
+
+void rb_audio_engine(float revs, float load, float whine, float slip, int kind, float miss)
+{
+    A.engine_kind.store(uint16_t(byte(miss) << 8 | uint32_t(std::clamp(kind & 7, 0, 5) | (kind & 0x18))));  // (its voice, the garage's engine tier << 3)
     if (!A.queue || !A.amp) {
         return;
     }
@@ -202,11 +277,12 @@ void rb_audio_engine(float revs, float load, float whine, float slip, int kind)
     wake();
 }
 
-void rb_audio_ambient(float wind, float rain, float birds, float crickets)
+void rb_audio_ambient(float wind, float rain, float birds, float crickets, int land)
 {
     if (!A.queue || !A.amp) {
         return;
     }
+    A.land.store(uint8_t(std::clamp(land, 0, 2)));
     A.ambient.store(byte(wind) << 24 | byte(rain) << 16 | byte(birds) << 8 | byte(crickets));
     A.ambient_until.store(esp_timer_get_time() + 300000);
     wake();
@@ -222,13 +298,14 @@ void rb_audio_tyres(float hiss, float pump)
     wake();
 }
 
-void rb_audio_world(float crunch, int ground, float wade, float reel, float strain, int music, int key)
+void rb_audio_world(float crunch, int ground, float wade, float reel, float strain, int music, int key, float pulse)
 {
     if (!A.queue || !A.amp) {
         return;
     }
     A.world.store(byte(crunch) << 24 | byte(wade) << 16 | byte(reel) << 8 | byte(strain));
-    A.music.store(uint32_t(ground & 0xFF) << 16 | uint32_t(music & 0xFF) << 8 | uint32_t(key & 0xFF));
+    const uint32_t beat = pulse > 0 ? std::max<uint32_t>(1, byte(pulse)) : 0;  // (a run's pulse: never 0 while one is on)
+    A.music.store(beat << 24 | uint32_t(ground & 0xFF) << 16 | uint32_t(music & 0xFF) << 8 | uint32_t(key & 0xFF));
     A.world_until.store(esp_timer_get_time() + 300000);
     wake();
 }

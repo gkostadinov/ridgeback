@@ -517,6 +517,10 @@ private:
     static constexpr int LOCKER_PRICE = 300;  // (the garage's first lockers: PARTS)
     static constexpr float STRIKE = 4.4f, STRIKE_K = 0.7f; // a wheel's travel closing faster than this (m/s): a strike
     float air_t_ = 0;  // how long all four wheels have been off the ground
+    float thud_ = 0;   // this step's landing, how hard (0..1)
+    uint8_t heard_ = 0;        // this step's animal heard (games::Call), how near (0: none)
+    float heard_level_ = 0;
+    float heard_wait_ = 0;     // (till another may call: a call now and then, not a chorus)
     float cam_speed_k_ = 0, cam_kick_ = 0;  // the camera: how far speed has pulled it back (0..1); its dip on a landing (m)
     Weather weather_, weather_goal_;
     float weather_wait_ = 60;
@@ -524,6 +528,7 @@ private:
     // autumn woods, a sandstorm on the mesas, a blizzard in the snow): building for a minute, raging for two to four,
     // clearing for one. Driven through while it rages, it pays.
     float storm_wait_ = DAY, storm_t_ = -1, storm_len_ = 0, storm_run_ = 0, flash_wait_ = 0, thunder_in_ = -1;
+    bool thunder_far_ = false;  // (the last flash's thunder: far off, a rumble)
     float gust_ = 0, gust_to_ = 0, gust_wait_ = 0;  // the wind's gusts (0..1), eased
     uint8_t ground_told_ = 0;                       // the ground's changes said (bits: soaked, drifted, snowed in)
     float sheet_due_ = 0;                           // a sandstorm's or a blizzard's next sheet of sand or snow
@@ -579,12 +584,14 @@ private:
     V3 run_last_{0, 0, 0};
     int ghost_e_ = -1;           // the entry raced: its ghost shown on this run
     int ghost_shift_ = 0;
+    int ghost_seg_ = 0;          // (its sample by the last flag passed)
     V3 ghost_pts_[GHOST_MAX + 1];  // its run as points (the trailhead's ground under them)
     int board_find(uint32_t seed, int trail) const;
     void run_begin();
     void run_sample(float dt);
     void run_end();
     bool ghost_at(V3 *p, float *yaw) const;
+    uint32_t ghost_flag(const V3 &flag, float ring);  // a flag passed racing a ghost: EV_AHEAD or EV_BEHIND of it (0: no ghost)
     int board_write(uint8_t *out, int cap) const;
     void board_read(const uint8_t *d, int len);
     int sign_hint_ = -1;    // the trail sign last told about
@@ -642,6 +649,10 @@ private:
     V3 streak_from_{0, 1, 0}, streak_to_{0, 1, 0};
     int hooked_ = -1;  // the meteorite on the winch
     float revs_ = 0.14f, spin_prev_ = 0, base_mass_ = 1650;
+    // the engine running (as the world last stepped: it starts again, EV_CRANK, when it can), and stalling (s left of
+    // stall_len_: out of fuel it coughs and dies over a second, wrecked over half of one)
+    bool engine_on_ = true;
+    float stall_t_ = 0, stall_len_ = 1;
     V3 accel_mean_{0, 0, 0};  // the body's acceleration, its running mean (a jolt is off it), and the jolt, 0..1
     float jolt_ = 0;
     static constexpr float JOLT_FROM = 1.2f, JOLT_SPAN = 10;  // m/s/s off the mean: from nothing to a full shake

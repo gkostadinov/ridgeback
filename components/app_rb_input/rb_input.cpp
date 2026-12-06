@@ -69,12 +69,14 @@ struct {
     std::atomic<int64_t> chart_until{0};
     // a developer's command (op << 8 | arg; -1: none)
     std::atomic<int> dev{-1};
-    // the vibration motor: a pattern playing (its steps, the one at, how far into it in ms) and a rumble held
-    // (permille, until), the strength last set; a 10 ms tick runs it
+    // the vibration motor: a pattern playing (its steps, the one at, how far into it in ms, its strength in permille)
+    // and a rumble held (permille, until), the strength last set; a 10 ms tick runs it; the game's level (0 off, 1
+    // light, 2 full)
     bool haptics = false;
     esp_timer_handle_t motor_tick = nullptr;
     portMUX_TYPE haptic_lock = portMUX_INITIALIZER_UNLOCKED;
-    int pattern = -1, step = 0, step_ms = 0;
+    int pattern = -1, step = 0, step_ms = 0, strength = 1000;
+    std::atomic<int> level{1};
     std::atomic<int> rumble{0};
     std::atomic<int64_t> rumble_until{0};
     int motor_pct = -1;
@@ -224,15 +226,19 @@ const HapticStep PATTERNS[][MAX_STEPS] = {
     {{90, 20}, {0, 35}, {70, 25}, {0, 0}},                                 // clunk: two sharp knocks
     {{60, 40}, {0, 60}, {85, 90}, {0, 0}},                                 // find: a lift
     {{70, 50}, {0, 70}, {70, 50}, {0, 70}, {100, 160}, {0, 0}},            // cheer
-    {{100, 55}, {55, 60}, {30, 60}, {0, 0}},                               // thud: a landing, felt through the frame
-    {{100, 45}, {50, 35}, {0, 0}},                                         // knock
+    {{100, 50}, {55, 50}, {30, 50}, {0, 0}},                               // thud: a landing, felt through the frame (as hard as it was)
+    {{100, 80}, {75, 60}, {45, 80}, {0, 0}},                               // knock: the heaviest blow, longer than any landing
     {{100, 130}, {0, 90}, {75, 260}, {35, 200}, {0, 0}},                   // over
 };
 
 void motor_tick(void *)
 {
     int pct = 0;
+    const int level = I.level.load(std::memory_order_relaxed);
     portENTER_CRITICAL(&I.haptic_lock);
+    if (level <= 0) {  // (turned off: what plays stops)
+        I.pattern = -1;
+    }
     if (I.pattern >= 0) {
         I.step_ms += 10;
         while (I.step < MAX_STEPS && PATTERNS[I.pattern][I.step].ms && I.step_ms >= PATTERNS[I.pattern][I.step].ms) {
@@ -242,13 +248,16 @@ void motor_tick(void *)
             I.pattern = -1;
         } else {
             pct = PATTERNS[I.pattern][I.step].pct;
+            // (at its strength, from where the motor first turns, ~28 %; full: a third stronger)
+            pct = pct > 28 ? 28 + (pct - 28) * I.strength / 1000 : pct;
+            pct = level >= 2 ? std::min(100, pct * 4 / 3) : pct;
         }
     }
     portEXIT_CRITICAL(&I.haptic_lock);
-    // the rumble: from where the motor first turns (~28 %) up
-    const int r = esp_timer_get_time() < I.rumble_until.load() ? I.rumble.load() : 0;
+    // the rumble: from where the motor first turns (~28 %) up (full: to 100 %)
+    const int r = level > 0 && esp_timer_get_time() < I.rumble_until.load() ? I.rumble.load() : 0;
     if (r > 40) {
-        pct = std::max(pct, 28 + r * 52 / 1000);
+        pct = std::max(pct, 28 + r * (level >= 2 ? 72 : 52) / 1000);
     }
     if (pct != I.motor_pct) {
         bsp_motor_set_strength(uint8_t(pct));  // (only the strength: bsp_motor_set(true) would be 100 %)
@@ -444,17 +453,28 @@ bool rb_input_dev(int *op, int *arg)
     return true;
 }
 
-void rb_input_haptic_play(rb_haptic_t pattern)
+void rb_input_haptic_strength(rb_haptic_t pattern, float strength)
 {
     const int p = int(pattern);
-    if (!I.haptics || p < 0 || p >= int(sizeof(PATTERNS) / sizeof(PATTERNS[0]))) {
+    if (!I.haptics || I.level.load(std::memory_order_relaxed) <= 0 || p < 0 || p >= int(sizeof(PATTERNS) / sizeof(PATTERNS[0]))) {
         return;
     }
     portENTER_CRITICAL(&I.haptic_lock);
     if (I.pattern < 0 || p >= I.pattern) {
         I.pattern = p, I.step = 0, I.step_ms = -10;  // (the tick adds its 10 ms before the first step's time counts)
+        I.strength = int(std::clamp(strength, 0.f, 1.f) * 1000);
     }
     portEXIT_CRITICAL(&I.haptic_lock);
+}
+
+void rb_input_haptic_play(rb_haptic_t pattern)
+{
+    rb_input_haptic_strength(pattern, 1);
+}
+
+void rb_input_haptic_level(int level)
+{
+    I.level.store(std::clamp(level, 0, 2), std::memory_order_relaxed);
 }
 
 void rb_input_rumble(float level)

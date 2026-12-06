@@ -342,10 +342,10 @@ void update_lights(const games::Hud &h, uint32_t ev, float dt, int64_t now)
 }
 
 // ---- the vibration motor --------------------------------------------------------------------------
-// Each of the game's moments its own feel (the weightiest of a frame's): a knock, a hard landing, the winch's clunk,
-// a splash, thunder rolling, a find, a trail run, a warning, a tick for a pickup. Under them, on the road, a rumble:
-// rough ground shaking the truck, its tyres spinning, the winch straining, and a rollover coming felt as pulses
-// with the lights' red.
+// Each of the game's moments its own feel (the weightiest of a frame's): a knock (the heaviest; a wreck's too), a
+// landing as hard as it was (by its air time), the winch's clunk, a splash, thunder rolling (far off, lighter), a find,
+// a trail run, a warning, a tick for a pickup. Under them, on the road, a rumble: rough ground shaking the truck, its
+// tyres spinning, the winch straining, and a rollover coming felt as pulses with the lights' red.
 void update_haptics(const games::Hud &h, uint32_t ev, int64_t now)
 {
     if (S.mode != Mode::Play) {
@@ -356,7 +356,7 @@ void update_haptics(const games::Hud &h, uint32_t ev, int64_t now)
         uint32_t bits;
         rb_haptic_t pattern;
     } ORDER[] = {{games::EV_OVER, RB_HAPTIC_OVER},
-        {games::EV_HIT, RB_HAPTIC_KNOCK},
+        {games::EV_HIT | games::EV_WRECK, RB_HAPTIC_KNOCK},
         {games::EV_THUD, RB_HAPTIC_THUD},
         {games::EV_FANFARE, RB_HAPTIC_CHEER},
         {games::EV_SHIMMER | games::EV_DISCOVER | games::EV_LEVEL, RB_HAPTIC_FIND},
@@ -368,7 +368,8 @@ void update_haptics(const games::Hud &h, uint32_t ev, int64_t now)
     };
     for (const auto &o : ORDER) {
         if (ev & o.bits) {
-            rb_input_haptic_play(o.pattern);
+            const float k = o.pattern == RB_HAPTIC_THUD ? (h.thud > 0 ? h.thud : 0.6f) : o.pattern == RB_HAPTIC_THUNDER && (ev & games::EV_RUMBLE) ? 0.5f : 1.f;
+            rb_input_haptic_strength(o.pattern, k);
             break;
         }
     }
@@ -1512,9 +1513,6 @@ void start_title()
 
 void start_play(bool fresh)
 {
-    if (S.prefs.sound) {
-        rb_audio_effect(RB_SOUND_START);
-    }
     if (fresh) {
         const uint32_t seed = uint32_t(esp_timer_get_time()) ^ 0x5A5A1234u;
         const int d = S.prefs.driver;
@@ -1538,6 +1536,11 @@ void start_play(bool fresh)
         S.board_seq = games::ridgeback_board_set(*S.game, S.board, S.board_len, d, DRIVER_NAMES);  // (whose runs: theirs)
         S.title_card = TC_NONE;
         S.game->take_events();
+    }
+    // (a fresh start: the starter once the land is made, the engine catching as the countdown starts; seconds earlier,
+    // while it was made, the catch would come with no engine to hear)
+    if (S.prefs.sound) {
+        rb_audio_effect(fresh ? RB_SOUND_CRANK : RB_SOUND_START);
     }
     S.mode = Mode::Ready;
     S.ready_left = COUNTDOWN;
@@ -2203,6 +2206,9 @@ void game_task(void *)
                 if (op == 90) {  // (a test of the heat: these degrees added to the chip's from now; 0 ends it)
                     S.heat_test = std::clamp(arg, 0, 60), S.heat_at = 0;
                     ESP_LOGI(TAG, "debug 90: the chip read %d C warmer", S.heat_test);
+                } else if (op == 91) {  // (the speaker's low end: a sweep, 60 Hz to 2 kHz over 16 s; again stops it)
+                    rb_audio_sweep();
+                    ESP_LOGI(TAG, "debug 91: the speaker's sweep");
                 } else {
                     ESP_LOGI(TAG, "debug %d %d: %s", op, arg, S.game->debug(op, arg) ? "done" : "not known");
                 }
@@ -2271,24 +2277,34 @@ void game_task(void *)
         rb_camera_open(camera_wanted);
         const uint32_t ev = S.game->take_events();
         if (S.prefs.sound && S.mode == Mode::Play) {  // two sounds a frame (the mixer's two voices), the weightiest first
+            // (in the mixer's own order of weight, games_audio.cpp's RANK)
             static const struct {
                 uint32_t bit;
                 rb_sound_t sound;
-            } ORDER[] = {{games::EV_OVER, RB_SOUND_OVER},       {games::EV_THUNDER, RB_SOUND_THUNDER}, {games::EV_SHIMMER, RB_SOUND_SHIMMER},
-                {games::EV_FANFARE, RB_SOUND_FANFARE},
-                {games::EV_HIT, RB_SOUND_HIT},         {games::EV_DISCOVER, RB_SOUND_DISCOVER}, {games::EV_LEVEL, RB_SOUND_LEVEL},
-                {games::EV_THUD, RB_SOUND_THUD},   {games::EV_CLUNK, RB_SOUND_CLUNK},   {games::EV_POWER, RB_SOUND_POWER},
-                {games::EV_PICKUP, RB_SOUND_PICKUP}, {games::EV_SPLASH, RB_SOUND_SPLASH}, {games::EV_WARN, RB_SOUND_WARN}
+            } ORDER[] = {{games::EV_OVER, RB_SOUND_OVER}, {games::EV_WRECK, RB_SOUND_WRECK}, {games::EV_HIT, RB_SOUND_HIT},
+                {games::EV_FANFARE, RB_SOUND_FANFARE}, {games::EV_THUD, RB_SOUND_THUD}, {games::EV_SHIMMER, RB_SOUND_SHIMMER},
+                {games::EV_CRANK, RB_SOUND_CRANK}, {games::EV_SPLASH, RB_SOUND_SPLASH},
+                {games::EV_CLUNK, RB_SOUND_CLUNK}, {games::EV_THUNDER, RB_SOUND_THUNDER}, {games::EV_DISCOVER, RB_SOUND_DISCOVER},
+                {games::EV_LEVEL, RB_SOUND_LEVEL}, {games::EV_WARN, RB_SOUND_WARN}, {games::EV_RADIO, RB_SOUND_RADIO},
+                {games::EV_RUMBLE, RB_SOUND_RUMBLE}, {games::EV_STAR, RB_SOUND_STAR}, {games::EV_POWER, RB_SOUND_POWER},
+                {games::EV_AHEAD, RB_SOUND_AHEAD}, {games::EV_BEHIND, RB_SOUND_BEHIND}, {games::EV_PICKUP, RB_SOUND_PICKUP}
             };
             int played = 0;
-            const uint32_t heard = ev & (games::EV_SHIMMER | games::EV_FANFARE | games::EV_DISCOVER)
-                                   ? ev & ~(games::EV_LEVEL | games::EV_PICKUP)  // (the stinger in place of the plain jingle)
-                                   : ev;
+            uint32_t heard = ev & (games::EV_SHIMMER | games::EV_FANFARE | games::EV_DISCOVER)
+                             ? ev & ~(games::EV_LEVEL | games::EV_PICKUP)  // (the stinger in place of the plain jingle)
+                             : ev;
+            heard &= ev & games::EV_RUMBLE ? ~uint32_t(games::EV_THUNDER) : ~0u;  // (thunder far off: its rumble, no crack)
+            heard &= ev & (games::EV_STAR | games::EV_RADIO) ? ~uint32_t(games::EV_POWER) : ~0u;  // (their own, not the flare's)
+            heard &= ev & games::EV_WRECK ? ~uint32_t(games::EV_HIT) : ~0u;  // (the blow that wrecks it: its clank)
+            heard &= ev & (games::EV_AHEAD | games::EV_BEHIND) ? ~uint32_t(games::EV_PICKUP) : ~0u;  // (a flag against the ghost)
             for (const auto &o : ORDER) {
                 if ((heard & o.bit) && played < 2) {
                     rb_audio_effect(o.sound);
                     ++played;
                 }
+            }
+            if (ev & games::EV_CALL) {  // an animal heard (on a voice of its own, under the effects)
+                rb_audio_call(S.hud.call, S.hud.call_level);
             }
         }
         update_lights(S.hud, ev, dt, now);
@@ -2304,11 +2320,11 @@ void game_task(void *)
                 S.engine_load += ((aside ? 0.f : S.hud.engine_load) - S.engine_load) * k;
                 S.engine_whine += ((aside ? 0.f : S.hud.engine_whine) - S.engine_whine) * k;
                 S.engine_slip += ((aside ? 0.f : S.hud.engine_slip) - S.engine_slip) * k;
-                rb_audio_engine(S.engine_revs, S.engine_load, S.engine_whine, S.engine_slip, S.hud.engine_kind);
+                rb_audio_engine(S.engine_revs, S.engine_load, S.engine_whine, S.engine_slip, S.hud.engine_kind, S.hud.engine_miss);
             }
             if (S.hud.ambient_wind + S.hud.ambient_rain + S.hud.ambient_birds + S.hud.ambient_crickets > 0) {  // the land goes on under a card, softer
                 const float k = aside ? 0.6f : 1.f;
-                rb_audio_ambient(S.hud.ambient_wind * k, S.hud.ambient_rain * k, S.hud.ambient_birds * k, S.hud.ambient_crickets * k);
+                rb_audio_ambient(S.hud.ambient_wind * k, S.hud.ambient_rain * k, S.hud.ambient_birds * k, S.hud.ambient_crickets * k, S.hud.ambient_land);
             }
             if (!aside && (S.hud.hiss > 0 || S.hud.pump > 0)) {  // the tyres' air, let out or pumped in (not while paused)
                 rb_audio_tyres(S.hud.hiss, S.hud.pump);
@@ -2316,11 +2332,11 @@ void game_task(void *)
             if (S.hud.music || S.hud.crunch > 0 || S.hud.wade > 0 || S.hud.reel > 0 || S.hud.strain > 0) {  // round the truck, and the music (on under a card)
                 const bool still = aside;
                 rb_audio_world(still ? 0 : S.hud.crunch, S.hud.ground, still ? 0 : S.hud.wade, still ? 0 : S.hud.reel, still ? 0 : S.hud.strain,
-                               S.hud.music, S.hud.key);
+                               S.hud.music, S.hud.key, S.hud.pulse);
             }
         } else if (S.prefs.sound && S.mode == Mode::Title) {  // the title: its own music (every region's tunes in turn), the land soft under it
-            rb_audio_ambient(S.hud.ambient_wind * 0.4f, S.hud.ambient_rain * 0.4f, S.hud.ambient_birds * 0.5f, S.hud.ambient_crickets * 0.5f);
-            rb_audio_world(0, 0, 0, 0, 0, 6, 0);
+            rb_audio_ambient(S.hud.ambient_wind * 0.4f, S.hud.ambient_rain * 0.4f, S.hud.ambient_birds * 0.5f, S.hud.ambient_crickets * 0.5f, S.hud.ambient_land);
+            rb_audio_world(0, 0, 0, 0, 0, 6, 0, 0);
         }
         if ((ev & games::EV_SAVE) && S.mode != Mode::Title) {
             keep_save();

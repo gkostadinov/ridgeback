@@ -60,6 +60,7 @@ void Ridgeback::start(bool demo, bool keep_land)
     reveal_t_ = 0;  // (a part's reveal ends with its run: not on into the title or the next driver's)
     welcome_ = !demo;
     way_n_ = way_n_open_ = 0;  // (Easy's way along the trails: the last driver's no more)
+    engine_on_ = true, stall_t_ = 0;
     feats_ = feats_due_ = 0, night_m_ = 0, hooks_ = flips_ = 0, feat_wait_ = 2, feat_page_ = 0;  // (a new driver: nothing earned yet)
     days_ = daily_done_ = daily_told_ = 0, dailies_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
@@ -319,6 +320,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
         tow_at_ = distance_;  // (Self-reliant from the tow just made: the record was kept before it)
     }
     score_ = marks_;
+    engine_on_ = fuel_ > 0 && condition_ > 0, stall_t_ = 0;  // (left empty or wrecked: it stays quiet till it can start)
     refresh_hud_line();
     refused_ = false;
     return true;
@@ -660,6 +662,8 @@ void Ridgeback::step(float dt, const Input &input_in)
     }
     dt = std::min(dt, 0.1f);
     toasts(dt);
+    stall_t_ = std::max(0.f, stall_t_ - dt);  // (a stall dies away under a card or the map too)
+    thud_ = 0, heard_level_ = 0;
     // a part just fitted: the card set aside, the view swung round to the truck's front to see it on, then the
     // garage again (a tap brings it back sooner); the controls rest meanwhile
     bool swallow = false;  // (the tap that ends it ends it, and does nothing else)
@@ -792,6 +796,16 @@ void Ridgeback::step(float dt, const Input &input_in)
     prof_step_.mark(3);
     if (!demo_) {
         progress(dt);
+        // out of fuel it coughs and stalls, wrecked it dies with a clank (in the step of the blow that did it, its knock's
+        // place); it starts when it can again (fuel, a repair)
+        const bool can_run = fuel_ > 0 && condition_ > 0;
+        if (engine_on_ && !can_run) {
+            stall_t_ = stall_len_ = condition_ <= 0 ? 0.5f : 1.f;
+            events_ |= condition_ <= 0 ? uint32_t(EV_WRECK) : 0u;
+        } else if (!engine_on_ && can_run) {
+            events_ |= EV_CRANK;
+        }
+        engine_on_ = can_run;
     }
     way_step(dt);
     chase(dt, input);
@@ -1040,7 +1054,10 @@ void Ridgeback::hud(Hud *out) const
     out->hiss = !waits && air_down_ && tyre_air_ < 0.98f ? 0.55f : 0;
     out->pump = !waits && !air_down_ && tyre_air_ > 0.02f ? 0.6f : 0;
     out->toast_seq = toast_seq_;
-    out->engine = demo_ || fuel_ <= 0 || condition_ <= 0 ? -1.f : map_open_ ? std::min(revs_, 0.12f) : revs_;  // (the map up: idling)
+    // (the map up: idling; stalling: under its idle to nothing, coughing; the fuel all but gone, it stumbles)
+    out->engine = demo_ || (!engine_on_ && stall_t_ <= 0) ? -1.f : !engine_on_ ? std::min(revs_, 0.14f) * stall_t_ / stall_len_
+                  : map_open_ ? std::min(revs_, 0.12f) : revs_;
+    out->engine_miss = out->engine < 0 ? 0.f : !engine_on_ ? 0.7f : fuel_ < 0.5f ? 0.65f - fuel_ : 0.f;  // (under half a litre: 15% to 65%)
     out->engine_load = map_open_ ? 0.f : fabsf(truck_.ctl.throttle) * (shift_t_ > 0 ? 0.3f : 1.f);  // (a gear change eases it off)
     // (as ENGINES reads: the Ridgeback and the Burro a four, from the 4.0 a V6; the Bison a V8, the Jackal a turbo
     // four, the Ox a diesel six; the garage's engine tier on top, << 3)
@@ -1051,6 +1068,8 @@ void Ridgeback::hud(Hud *out) const
     out->tip = demo_ || map_open_ ? 0.f : truck_.by.y < 0.25f ? 1.f : clampf((lean - 24) / 14, 0, 1);
     out->reversing = !demo_ && truck_.ctl.throttle < -0.05f;
     out->jolt = demo_ || map_open_ ? 0.f : jolt_;
+    out->thud = thud_;
+    out->call = heard_, out->call_level = heard_level_;
     out->engine_whine = truck_.winch_on && truck_.reeling ? clampf(0.35f + 0.65f * truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0.f;
     float slip = 0;
     for (const VehicleWheel &wh : truck_.wheel) {  // tyres spinning under power: grit in the hum
@@ -1066,7 +1085,9 @@ void Ridgeback::hud(Hud *out) const
         const float night = dusk(), height = clampf((truck_.p.y - 6) / 30, 0, 1);
         out->ambient_wind = clampf(0.36f + 0.35f * height + 0.6f * weather_.dust + 0.15f * weather_.snow + 0.3f * weather_.rain + 0.55f * weather_.storm * (0.6f + 0.6f * gust_), 0, 1);
         out->ambient_rain = weather_.rain;
-        out->ambient_birds = (reg == PINE || reg == AUTUMN) && night < 0.3f && weather_.rain < 0.3f ? 0.7f : 0.f;
+        out->ambient_birds = (reg == PINE || reg == AUTUMN) && night < 0.3f && weather_.rain < 0.3f ? 0.7f
+                             : reg == DESERT && night < 0.3f && weather_.dust < 0.5f ? 0.6f : 0.f;  // (the desert's insects)
+        out->ambient_land = uint8_t(reg == DESERT ? 1 : reg == SNOW ? 2 : 0);
         out->ambient_crickets = night > 0.6f && reg != SNOW && weather_.rain < 0.3f ? 0.6f : 0.f;
         // round the truck: the tyres on what they roll on (the most wheels' ground), water, the winch
         int kinds[8] = {}, best = 0, on = 0;
@@ -1091,6 +1112,7 @@ void Ridgeback::hud(Hud *out) const
         const int base = nearest_base(truck_.p);
         out->music = uint8_t(vista_cam_ > 0.5f || moment_t_ > 0 ? 4 : swell_t_ > 0 ? 5 : night > 0.6f ? 3 : base >= 0 && flat_dist(world_.site(base).p, truck_.p) < 30 ? 2 : 1);
         out->key = uint8_t(reg);
+        out->pulse = ch_ >= 0 ? clampf(fabsf(truck_.speed()) / top_base_, 0.01f, 1) : 0.f;  // (a run under way: the pulse, by the truck's top speed)
     }
     out->cinematic = map_open_ || menu_.open ? 0.f : smoothstep(0.4f, 0.9f, vista_cam_);
     snprintf(out->title, sizeof(out->title), "%s", view_title_);
@@ -1133,6 +1155,19 @@ bool Ridgeback::debug(int op, int arg)
         ch_ = arg % 16, ch_time_ = float(arg / 16) / 10, run_n_ = run_shift_ = 0;
         run_end();
         ch_ = -1;
+        return true;
+    }
+    if (op == 92) {  // the fuel, in tenths of a litre (3: its firings miss; 0: it coughs and stalls; more again: the starter)
+        fuel_ = std::min(tank(), float(std::max(arg, 0)) / 10);
+        return true;
+    }
+    if (op == 93) {  // the truck's condition, in percent (0: wrecked, a clank; more again: the starter)
+        condition_ = float(std::clamp(arg, 0, 100)) / 100;
+        return true;
+    }
+    if (op == 94) {  // the truck dropped from arg tenths of a metre where it stands: a landing to feel, as hard as its fall
+        truck_.place({truck_.p.x, world_.ground(truck_.p.x, truck_.p.z) + 1.2f + float(std::max(arg, 0)) / 10, truck_.p.z}, atan2f(truck_.bz.x, truck_.bz.z));
+        truck_.v = truck_.w = V3{0, 0, 0};
         return true;
     }
     if (op == 5) {  // a storm now (arg: how long it rages, in tens of seconds; 0 as it would)

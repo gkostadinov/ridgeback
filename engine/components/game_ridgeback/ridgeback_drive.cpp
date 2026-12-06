@@ -2,6 +2,8 @@
 // Ridgeback's light and weather, its driving and what happens as it drives (the class: ridgeback_game.h).
 #include "ridgeback_game.h"
 
+#include "games_audio.h"
+
 namespace games {
 namespace rb {
 
@@ -51,11 +53,13 @@ void Ridgeback::storm_step(float dt)
     if (s > 0.6f && !menu_.open && !map_open_) {
         storm_run_ += fabsf(truck_.speed()) * dt;  // (driven while it raged)
     }
-    // lightning in a thunderstorm and a gale's rain: a flash now and then, its thunder after (later, further off)
+    // lightning in a thunderstorm and a gale's rain: a flash now and then, its thunder after (later, further off:
+    // past ~500 m, 1.4 s, only a low rumble)
     if (s > 0.5f && (region_ == PINE || region_ == AUTUMN) && (flash_wait_ -= dt) <= 0) {
         flash_wait_ = rng_.range(5, 14);
         weather_.flash = 1;
         thunder_in_ = rng_.range(0.3f, 3.f);
+        thunder_far_ = thunder_in_ > 1.4f;
     }
     if (storm_t_ >= storm_len_) {
         storm_t_ = -1, storm_wait_ = rng_.range(1.f, 3.f) * DAY;
@@ -94,7 +98,7 @@ void Ridgeback::weather_step(float dt)
     storm_step(dt);
     weather_.flash = std::max(0.f, weather_.flash - dt * 5);
     if (thunder_in_ >= 0 && (thunder_in_ -= dt) < 0) {
-        events_ |= EV_THUNDER;
+        events_ |= EV_THUNDER | (thunder_far_ ? uint32_t(EV_RUMBLE) : 0u);
     }
     // the ground as the weather leaves it: rain soaks it (a storm's in seconds, a shower's in minutes) and it dries
     // over minutes; a sandstorm drifts loose sand over it, a snowfall leaves it deep; both settle after
@@ -1029,6 +1033,7 @@ void Ridgeback::progress(float dt)
         if (wh.contact && closing > strike * 0.6f && closing <= strike && rattle_t_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {
             // (a hard jolt that did no harm yet: a thud, and the warning, before one does harm)
             events_ |= EV_THUD;
+            thud_ = std::max(thud_, 0.3f + 0.3f * (closing - strike * 0.6f) / (strike * 0.4f));
             rattle_t_[k] = 0.3f;
             knock_cargo(0.003f);  // (a load rattled about: a little worse each time)
             if (wh.rock && rattle_tip_ < 3 && rattle_wait_ <= 0 && level_ > 0) {  // (the words only for rock: any jolt thuds; Easy never breaks)
@@ -1125,6 +1130,8 @@ void Ridgeback::progress(float dt)
     const bool aired = truck_.airborne();
     if ((!aired && air_t_ > 0.35f) || (truck_.impact > 1.6f && !in_hit_ && !in_thud_)) {  // a landing: a thud
         events_ |= EV_THUD;
+        // (how hard: a hop light, a second in the air or a blow of 3.2 m/s full)
+        thud_ = std::max(thud_, std::max(0.35f + 0.65f * clampf((air_t_ - 0.35f) / 0.65f, 0, 1), clampf(truck_.impact / 3.2f, 0.35f, 1)));
         in_thud_ = true;
         cam_kick_ = std::max(cam_kick_, clampf(air_t_ * 0.45f + truck_.impact * 0.06f, 0.08f, 0.45f));  // (the camera dips with it)
     } else if (truck_.impact < 1.f) {
@@ -1196,6 +1203,7 @@ void Ridgeback::progress(float dt)
     if (region_ != last_region_) {
         toast("%s", region_name(region_));
         last_region_ = region_;
+        swell_t_ = std::max(swell_t_, 5.f);  // (the music swells: the new region's motif, in its key)
     }
     {
         const int open = open_regions();
@@ -1469,7 +1477,7 @@ void Ridgeback::meteorites(float dt)
             streak_to_ = norm(dir + V3{0, 0.06f, 0});
             static const char *const WAY[8] = {"north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"};
             toast("A falling star came down to the %s!", WAY[int(fmodf(atan2f(dir.x, dir.z) / TAU * 8 + 8.5f, 8))]);
-            events_ |= EV_POWER;
+            events_ |= EV_POWER | EV_STAR;
             break;
         }
     }
@@ -1596,6 +1604,7 @@ void Ridgeback::wildlife(float dt)
     int n = 0;
     hint_wait_ = std::max(0.f, hint_wait_ - dt);
     spot_t_ = std::max(0.f, spot_t_ - dt);
+    heard_wait_ = std::max(0.f, heard_wait_ - dt);
     for (Animal &a : animals_) {
         if (!a.on) {
             continue;
@@ -1609,8 +1618,29 @@ void Ridgeback::wildlife(float dt)
         ++n;
         static const float SCARE[NSPECIES] = {16, 10, 13, 7, 12, 15, 6};  // (the small ones sit tight longer)
         const float scare = SCARE[a.kind] * (fabsf(truck_.speed()) > 5 ? 1.6f : 1.f);
+        const bool bolting = d < scare && a.flee <= 0;
         if (d < scare) {
             a.flee = 4;
+        }
+        // heard: one bolting, a snort and its hooves (a small one's quick feet); now and then a call out to 100 m (a
+        // deer's bark, a boar's grunts, a goat's bleat; a fox's yelps and a coyote's yips mostly by night), as loud
+        // as it is near (the nearest of a step's)
+        static const uint8_t CALL_OF[NSPECIES] = {CALL_DEER, CALL_FOX, CALL_BOAR, CALL_COUNT, CALL_COYOTE, CALL_GOAT, CALL_COUNT};
+        static const float CALL_EVERY[NSPECIES] = {40, 35, 14, 0, 30, 25, 0};  // (about, s: a boar grunts as it roots; 0 never)
+        static const bool HOOVES[NSPECIES] = {true, false, true, false, false, true, false};
+        uint8_t heard = CALL_COUNT;
+        if (bolting) {
+            heard = HOOVES[a.kind] ? CALL_HOOVES : CALL_PATTER;
+        } else if (CALL_EVERY[a.kind] > 0 && (a.call -= dt) <= 0) {
+            a.call = CALL_EVERY[a.kind] * rng_.range(0.6f, 1.4f);
+            const bool by_night = a.kind == FOX || a.kind == COYOTE;
+            heard = d < 100 && heard_wait_ <= 0 && (night == by_night || rng_.f() < 0.25f) ? CALL_OF[a.kind] : uint8_t(CALL_COUNT);
+            heard_wait_ = heard < CALL_COUNT ? rng_.range(12, 30) : heard_wait_;
+        }
+        const float near = clampf(18 / std::max(d, 18.f), 0.1f, 1);
+        if (heard < CALL_COUNT && near > heard_level_) {
+            heard_ = heard, heard_level_ = near;
+            events_ |= EV_CALL;
         }
         static const float RUN[NSPECIES] = {8.5f, 6.5f, 5.5f, 9.f, 7.5f, 5.5f, 8.f};
         float want_speed, want_yaw = a.yaw;
@@ -1677,7 +1707,7 @@ void Ridgeback::wildlife(float dt)
                 a.on = true, a.kind = kind;
                 a.p = at + V3{rng_.range(-4, 4), 0, rng_.range(-4, 4)};
                 a.p.y = world_.ground(a.p.x, a.p.z);
-                a.yaw = rng_.range(0, TAU), a.turn_wait = rng_.range(0.5f, 3);
+                a.yaw = rng_.range(0, TAU), a.turn_wait = rng_.range(0.5f, 3), a.call = rng_.range(1, 8);  // (heard soon: often before seen)
                 break;
             }
         }
@@ -1723,7 +1753,8 @@ void Ridgeback::challenges(float dt)
     const float d = flat_dist(c.flag[ch_next_], truck_.p);
     // (the last flag, at a place: a wider ring; a crawl's in its rock: a narrow one, the rock driven, not gone round)
     const bool last = ch_next_ + 1 >= c.n;
-    if (d < (c.level >= 4 ? (last ? 4.5f : 3.f) : last ? 7.5f : 5.5f)) {
+    const float ring = c.level >= 4 ? (last ? 4.5f : 3.f) : last ? 7.5f : 5.5f;
+    if (d < ring) {
         if (++ch_next_ >= c.n) {
             const bool first = !(ch_done_ >> ch_ & 1), clean = ch_clean_ && !(clean_paid_ >> ch_ & 1);  // (its clean bonus: once, on the first clean finish)
             const float base = 120 * float(c.level) * REGION_PAY[c.region];
@@ -1747,7 +1778,8 @@ void Ridgeback::challenges(float dt)
             ch_ = -1;  // (a pass it opened: said as the next frame finds it open)
             return;
         }
-        events_ |= EV_PICKUP;  // (the flag's count is on the status line: a chime, no message)
+        // (the flag's count is on the status line: a chime, no message; racing a ghost, rising ahead of it, falling behind)
+        events_ |= EV_PICKUP | ghost_flag(c.flag[ch_next_ - 1], ring);
     } else if (d > 70 && ch_lost_wait_ <= 0) {
         toast("Off the trail: flag %d is %d m away", ch_next_, int(d));
         ch_lost_wait_ = 10;
