@@ -991,6 +991,7 @@ void Scenery::draw_cell(uint16_t *fb, const Camera &cam, World &w, const View &v
         auto wl = [&](float x) {
             return w0 + (w1 - w0) * (x - x0) * (1 / CELL);
         };
+        C3 wc{0, 0, 0};  // (the water's colour: its foam's too)
         for (int pass = 0; pass < 2; ++pass) {
             for (int k = 0; k < 2; ++k) {
                 const V3 ctr = (tris[k][0] + tris[k][1] + tris[k][2]) * (1.f / 3);
@@ -1001,13 +1002,20 @@ void Scenery::draw_cell(uint16_t *fb, const Camera &cam, World &w, const View &v
             if (pass == 1) {
                 break;
             }
-            if (reg != SNOW) {  // water over what is under it, glints running downstream
+            if (reg != SNOW) {  // water over what is under it, the sky in it, glints running downstream
                 V3 q[4] = {{x0, w0, z0}, {x0 + CELL, w1, z0}, {x0 + CELL, w1, z0 + CELL}, {x0, w0, z0 + CELL}};
                 for (V3 &p : q) {
                     p.y += 0.035f * sinf(v.time * 1.6f + p.x * 0.9f + p.z * 0.5f);
                 }
-                const C3 wc = l.lit(palette(reg).water, {0, 1, 0}, q[0], cam.pos, 1.2f);
-                cam.tint_world(fb, q, 4, to565(mixc(wc, c3(l.haze), l.fog(dist) * 0.7f)), 21);
+                // its own colour lit, the sky's zenith in it (as the ruts' puddles hold it), more of it seen at a slant,
+                // the sun's glint and a soft rim; the deeper, the less of its bed through it (by day a bright rim and
+                // the bed's sand through a pale blue made it look like ice; by night the rim is the moonlit sheen)
+                const V3 to = cam.pos - q[0];
+                const float slant = ipow(1 - fabsf(to.y) / std::max(0.1f, length(to)), 3);
+                wc = mixc(l.lit(palette(reg).water, {0, 1, 0}, q[0], cam.pos), v.sky.zenith * 0.8f, (0.5f + 0.3f * slant) * (1 - 0.7f * v.dusk));
+                wc = wc + l.shine({0, 1, 0}, q[0], cam.pos, 2.13f, 30) + l.amb_col * (mixf(0.07f, 0.21f, v.dusk) * slant);
+                const float depth = (w0 + w1) * 0.5f - (p00.y + p10.y + p01.y + p11.y) * 0.25f;
+                cam.tint_world(fb, q, 4, to565(mixc(wc, c3(l.haze), l.fog(dist) * 0.7f)), std::clamp(int(20 + 8 * depth + 0.5f), 20, 28));
                 const float u = fmodf(hash2(i, j, 71) + v.time * 0.35f, 1.f);
                 if (sinf(v.time * 2.3f + hash2(i, j, 76) * 20) > 0.2f) {
                     const float gx = x0 + CELL * u;
@@ -1023,6 +1031,27 @@ void Scenery::draw_cell(uint16_t *fb, const Camera &cam, World &w, const View &v
                     const uint16_t cc = to565(mixc(c3(0xFFFFFF), c3(l.haze), l.fog(dist)));
                     cam.edge_world(fb, a, {ax + 0.7f, wl(ax + 0.7f) + 0.01f, az + 0.4f}, cc);
                     cam.edge_world(fb, a, {ax - 0.3f, wl(ax - 0.3f) + 0.01f, az + 0.6f}, cc);
+                }
+            }
+        }
+        if (reg != SNOW && dist < 28) {  // foam where it meets the bank, in pieces, lapping up and back
+            const float lap = 0.04f * sinf(v.time * 1.7f + hash2(i, j, 87) * 6);
+            const uint16_t fc = to565(mixc(mixc(wc, modulate(C3{240, 246, 250}, l.light_at({0, 1, 0})), 0.5f), c3(l.haze), l.fog(dist)));
+            for (int k = 0; k < 2; ++k) {
+                if (hash2(i * 2 + k, j, 88) > 0.7f) {
+                    continue;
+                }
+                V3 ends[2];
+                int ne = 0;
+                for (int e = 0; e < 3; ++e) {  // (where the triangle's edges cross the water's line)
+                    const V3 a = tris[k][e], b = tris[k][(e + 1) % 3];
+                    const float da = wl(a.x) + lap - a.y, db = wl(b.x) + lap - b.y;
+                    if ((da > 0) != (db > 0) && ne < 2) {
+                        ends[ne++] = a + (b - a) * (da / (da - db)) + V3{0, 0.03f, 0};
+                    }
+                }
+                if (ne == 2) {
+                    cam.edge_world(fb, ends[0], ends[1], fc);
                 }
             }
         }
