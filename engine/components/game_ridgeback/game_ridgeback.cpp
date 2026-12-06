@@ -587,6 +587,7 @@ void Ridgeback::step(float dt, const Input &input_in)
     dt = std::min(dt, 0.1f);
     toasts(dt);
     stall_t_ = std::max(0.f, stall_t_ - dt);  // (a stall dies away under a card or the map too)
+    thud_ = 0;
     // a part just fitted: the card set aside, the view swung round to the truck's front to see it on, then the
     // garage again (a tap brings it back sooner); the controls rest meanwhile
     bool swallow = false;  // (the tap that ends it ends it, and does nothing else)
@@ -978,6 +979,7 @@ void Ridgeback::hud(Hud *out) const
     out->tip = demo_ || map_open_ ? 0.f : truck_.by.y < 0.25f ? 1.f : clampf((lean - 24) / 14, 0, 1);
     out->reversing = !demo_ && truck_.ctl.throttle < -0.05f;
     out->jolt = demo_ || map_open_ ? 0.f : jolt_;
+    out->thud = thud_;
     out->engine_whine = truck_.winch_on && truck_.reeling ? clampf(0.35f + 0.65f * truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0.f;
     float slip = 0;
     for (const VehicleWheel &wh : truck_.wheel) {  // tyres spinning under power: grit in the hum
@@ -1062,6 +1064,11 @@ bool Ridgeback::debug(int op, int arg)
     }
     if (op == 93) {  // the truck's condition, in percent (0: wrecked, a clank; more again: the starter)
         condition_ = float(std::clamp(arg, 0, 100)) / 100;
+        return true;
+    }
+    if (op == 94) {  // the truck dropped from arg tenths of a metre where it stands: a landing to feel, as hard as its fall
+        truck_.place({truck_.p.x, world_.ground(truck_.p.x, truck_.p.z) + 1.2f + float(std::max(arg, 0)) / 10, truck_.p.z}, atan2f(truck_.bz.x, truck_.bz.z));
+        truck_.v = truck_.w = V3{0, 0, 0};
         return true;
     }
     if (op == 5) {  // a storm now (arg: how long it rages, in tens of seconds; 0 as it would)

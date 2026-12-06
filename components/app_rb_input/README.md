@@ -33,6 +33,14 @@ publishes snapshots under a spinlock.
   plays a pattern (a tap, a splash, thunder, a warning, a clunk, a find, a
   cheer, a landing, a knock, the end; a weightier one cuts in on a lighter
   one) over the rumble `rb_input_rumble()` holds (0..1, gone 250 ms after it
-  was last given).
+  was last given). `rb_input_haptic_strength()` plays one softer (a landing
+  as hard as it was, by its air time; thunder far off): each step from where
+  the motor first turns (~28 %) up to its own. The knock is the heaviest
+  pattern, longer and stronger than any landing.
+- **Haptic level:** `rb_input_haptic_level()` is the game's setting, at any
+  time: 0 off (nothing plays, no rumble), 1 light (as above: the default), 2
+  full (each pattern a third stronger, up to 100 %; the rumble from 28 % up to
+  100 % instead of 80 %). Glimdock's own setting off still keeps the motor
+  off at every level.
 - **Dependencies:** esp-mosaico-bsp, mosaico_module_interact, mosaico_module_mgr,
   esp_lcd, esp_timer, esp_iris, nvs_flash, touch_sensor_lowlevel.

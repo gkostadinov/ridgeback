@@ -305,10 +305,10 @@ void update_lights(const games::Hud &h, uint32_t ev, float dt, int64_t now)
 }
 
 // ---- the vibration motor --------------------------------------------------------------------------
-// Each of the game's moments its own feel (the weightiest of a frame's): a knock, a hard landing, the winch's clunk,
-// a splash, thunder rolling, a find, a trail run, a warning, a tick for a pickup. Under them, on the road, a rumble:
-// rough ground shaking the truck, its tyres spinning, the winch straining, and a rollover coming felt as pulses
-// with the lights' red.
+// Each of the game's moments its own feel (the weightiest of a frame's): a knock (the heaviest; a wreck's too), a
+// landing as hard as it was (by its air time), the winch's clunk, a splash, thunder rolling (far off, lighter), a find,
+// a trail run, a warning, a tick for a pickup. Under them, on the road, a rumble: rough ground shaking the truck, its
+// tyres spinning, the winch straining, and a rollover coming felt as pulses with the lights' red.
 void update_haptics(const games::Hud &h, uint32_t ev, int64_t now)
 {
     if (S.mode != Mode::Play) {
@@ -319,7 +319,7 @@ void update_haptics(const games::Hud &h, uint32_t ev, int64_t now)
         uint32_t bits;
         rb_haptic_t pattern;
     } ORDER[] = {{games::EV_OVER, RB_HAPTIC_OVER},
-        {games::EV_HIT, RB_HAPTIC_KNOCK},
+        {games::EV_HIT | games::EV_WRECK, RB_HAPTIC_KNOCK},
         {games::EV_THUD, RB_HAPTIC_THUD},
         {games::EV_FANFARE, RB_HAPTIC_CHEER},
         {games::EV_SHIMMER | games::EV_DISCOVER | games::EV_LEVEL, RB_HAPTIC_FIND},
@@ -331,7 +331,8 @@ void update_haptics(const games::Hud &h, uint32_t ev, int64_t now)
     };
     for (const auto &o : ORDER) {
         if (ev & o.bits) {
-            rb_input_haptic_play(o.pattern);
+            const float k = o.pattern == RB_HAPTIC_THUD ? (h.thud > 0 ? h.thud : 0.6f) : o.pattern == RB_HAPTIC_THUNDER && (ev & games::EV_RUMBLE) ? 0.5f : 1.f;
+            rb_input_haptic_strength(o.pattern, k);
             break;
         }
     }

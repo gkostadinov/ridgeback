@@ -49,8 +49,9 @@ void rb_input_lights(const uint32_t rgb[4]);
 // The colours the LEDs under its keys light while each is held (0xRRGGBB; 0: their own, the brake red and the
 // throttle amber). A key lights the moment it goes down, in the colour last given.
 void rb_input_key_lights(uint32_t left, uint32_t right);
-// The vibration motor, unless haptics are off: a pattern played (a weightier one cuts in on a lighter one, not the
-// other way), over a rumble the caller holds (0..1; it dies away 250 ms after it was last given).
+// The vibration motor, unless haptics are off (Glimdock's setting, or the game's level): a pattern played (a weightier
+// one cuts in on a lighter one, not the other way), over a rumble the caller holds (0..1; it dies away 250 ms after it
+// was last given).
 typedef enum {
     RB_HAPTIC_TAP,      // a light tick: a button, a row, a pickup
     RB_HAPTIC_SPLASH,   // into water
@@ -59,12 +60,18 @@ typedef enum {
     RB_HAPTIC_CLUNK,    // metal on metal: a hook on, a winch let go, a stake driven
     RB_HAPTIC_FIND,     // a place found, a treasure, a level
     RB_HAPTIC_CHEER,    // a trail run, a big step
-    RB_HAPTIC_THUD,     // a hard landing
-    RB_HAPTIC_KNOCK,    // a hit
+    RB_HAPTIC_THUD,     // a hard landing (played as hard as it was: rb_input_haptic_strength())
+    RB_HAPTIC_KNOCK,    // a hit: the heaviest blow
     RB_HAPTIC_OVER,     // the end
 } rb_haptic_t;
 void rb_input_haptic_play(rb_haptic_t pattern);
+// A pattern at a strength, 0..1 of its own (each step from where the motor first turns, ~28 %, up to its own).
+void rb_input_haptic_strength(rb_haptic_t pattern, float strength);
 void rb_input_rumble(float level);
+// How strong the motor is, the game's setting: 0 off (nothing plays, no rumble), 1 light (the patterns and the rumble
+// as they come: the default), 2 full (each a third stronger, up to the motor's 100 %; the rumble up to 100 % too).
+// Any time, before rb_input_start() too.
+void rb_input_haptic_level(int level);
 // A buzz (strong: a knock, else a tick).
 void rb_input_haptic(bool strong);
 // A developer's command from the RPC 0x4744/49 (two bytes: op, arg), for the game's debug(); true once per

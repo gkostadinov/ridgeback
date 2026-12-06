@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Ridgeback's self-check on a desktop (it never ends, so it is checked for its pilot, its menus and its saved
 // progress): the pilot drives the trails for minutes and finds places that pay; a played run opens its camp's menu,
-// takes a job, keeps the job and the Marks through save() and load() (its progress readable at the save's end), and pays
-// for paint; a save in a new land goes on from the title (resume) as reset() and load() have it, its land made once,
-// and the title keeps the land. Its sound, rendered as the board's audio task would: what a small speaker gives back of
-// the low sounds, the effects by weight, thunder near and far, a falling star's and a radio call's own sounds, sand,
-// rain and the tyres' air each its own, the winch's clicks and creak, the engine's misses, stall and starter, a run's
-// pulse quickening with the truck and its flags' chimes (rising ahead of the ghost, falling behind). 30 steps a second
-// with fixed seeds; exits non-zero when a check fails.
+// takes a job, keeps the job and the Marks through save() and load() (its progress readable at the save's end), and
+// pays for paint; a save in a new land goes on from the title (resume) as reset() and load() have it, its land made
+// once, and the title keeps the land; a landing is felt as hard as it was. Its sound, rendered as the board's audio
+// task would: what a small speaker gives back of the low sounds, the effects by weight, thunder near and far, a falling
+// star's and a radio call's own sounds, sand, rain and the tyres' air each its own, the winch's clicks and creak, the
+// engine's misses, stall and starter, a run's pulse quickening with the truck and its flags' chimes (rising ahead of
+// the ghost, falling behind). 30 steps a second with fixed seeds; exits non-zero when a check fails.
 //   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
 #include <math.h>
 #include <stdio.h>
@@ -227,6 +227,37 @@ void records()
     const bool loaded = shaped && ga->load(blob, n) && gb->load(more, n + int(sizeof(later)));
     const int na = ga->save(plain, sizeof(plain)), nb = gb->save(skipped, sizeof(skipped));
     check(loaded && na == n && nb == n && !memcmp(plain, skipped, size_t(n)), "a save's records: one from a later build is skipped, the rest kept");
+}
+
+// A landing felt as hard as it was (Hud::thud, the motor's strength): a hop light, a long drop full (the truck dropped
+// where it stands, as the developer's command 94 has it).
+void landings()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    auto settle = [&] {
+        for (int i = 0; i < 60; ++i) {
+            g->step(DT, {});
+            g->take_events();
+        }
+    };
+    settle();
+    auto drop = [&](int tenths) {  // (its first thud, as it lands)
+        g->debug(94, tenths);
+        float thud = 0;
+        for (int i = 0; i < 90 && thud == 0; ++i) {
+            g->step(DT, {});
+            const bool landed = g->take_events() & games::EV_THUD;
+            Hud h;
+            g->hud(&h);
+            thud = landed ? h.thud : 0;
+        }
+        settle();
+        return thud;
+    };
+    const float hop = drop(10), jump = drop(30), fall = drop(80);
+    printf("    a landing's strength: from 1 m %.2f, from 3 m %.2f, from 8 m %.2f\n", hop, jump, fall);
+    check(hop > 0.3f && hop < 0.55f && jump > hop + 0.15f && fall > 0.95f, "a landing is felt as hard as it was: a hop light, a long drop full");
 }
 
 // ---- the sound (the mixer, rendered here as the board's audio task would) ----
@@ -590,6 +621,7 @@ int main()
     scanned();
     lands();
     records();
+    landings();
     low_sounds();
     ranked();
     thunder();

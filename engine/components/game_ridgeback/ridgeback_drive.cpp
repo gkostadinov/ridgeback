@@ -1030,6 +1030,7 @@ void Ridgeback::progress(float dt)
         if (wh.contact && closing > strike * 0.6f && closing <= strike && rattle_t_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {
             // (a hard jolt that did no harm yet: a thud, and the warning, before one does harm)
             events_ |= EV_THUD;
+            thud_ = std::max(thud_, 0.3f + 0.3f * (closing - strike * 0.6f) / (strike * 0.4f));
             rattle_t_[k] = 0.3f;
             knock_cargo(0.003f);  // (a load rattled about: a little worse each time)
             if (wh.rock && rattle_tip_ < 3 && rattle_wait_ <= 0 && level_ > 0) {  // (the words only for rock: any jolt thuds; Easy never breaks)
@@ -1126,6 +1127,8 @@ void Ridgeback::progress(float dt)
     const bool aired = truck_.airborne();
     if ((!aired && air_t_ > 0.35f) || (truck_.impact > 1.6f && !in_hit_ && !in_thud_)) {  // a landing: a thud
         events_ |= EV_THUD;
+        // (how hard: a hop light, a second in the air or a blow of 3.2 m/s full)
+        thud_ = std::max(thud_, std::max(0.35f + 0.65f * clampf((air_t_ - 0.35f) / 0.65f, 0, 1), clampf(truck_.impact / 3.2f, 0.35f, 1)));
         in_thud_ = true;
         cam_kick_ = std::max(cam_kick_, clampf(air_t_ * 0.45f + truck_.impact * 0.06f, 0.08f, 0.45f));  // (the camera dips with it)
     } else if (truck_.impact < 1.f) {

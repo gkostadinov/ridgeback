@@ -35,8 +35,10 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   `debug 90 N` (the dev RPC) adds N degrees to the reading, to try it.
   `debug 91` plays the speaker's sweep (60 Hz to 2 kHz, app_rb_audio's).
   The game's `debug 92 N` sets the fuel to N tenths of a litre (3: the engine
-  misses; 0: it stalls; more again: the starter) and `debug 93 N` the truck's
-  condition in percent (0: wrecked).
+  misses; 0: it stalls; more again: the starter), `debug 93 N` the truck's
+  condition in percent (0: wrecked), and `debug 94 N` drops the truck from N
+  tenths of a metre where it stands: a landing to feel, the motor as hard as
+  the fall (`Hud::thud`).
 - **The camera (app_rb_camera):** open only while one of its cards is up: the
   title's photo card, or the paint shop's scan (the game asks with
   `Hud::scan`; the card shows the camera's view with a ring in its middle, the
