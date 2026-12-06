@@ -151,6 +151,7 @@ public:
     // the trails, softer mud (0, the first land, as it always was). The land already built: nothing to do (false),
     // as all of it follows from these two (on the board, making one takes seconds).
     bool build(uint32_t seed, float rough = 0);
+    uint64_t digest();  // the land in one number (not const: the caches answer, as they do for the game)
     bool built() const
     {
         return built_;

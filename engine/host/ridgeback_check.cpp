@@ -487,6 +487,37 @@ void flag_set_downs()
     check(flags >= 200 && bad == 0, "back to the last flag: set down where the truck stands still");
 }
 
+// Lands made after others: 24 later lands (as a new land's seed comes) each the same made in a world of its own, after
+// the first land and after the land before it, and the first land the same again after each (World::digest); what one
+// land left behind once made the next differ, or crash. ridgeback-lands does it for 500 seeds.
+void land_history()
+{
+    using games::rb::FIRST_LAND;
+    using games::rb::World;
+    const auto t0 = std::chrono::steady_clock::now();
+    std::unique_ptr<World> after_first(new World), after_other(new World);
+    after_first->build(FIRST_LAND, 0);
+    const uint64_t first = after_first->digest();
+    constexpr int SEEDS = 24;
+    int differ = 0;
+    for (int k = 0; k < SEEDS; ++k) {
+        int lands = 0;
+        const uint32_t seed = later_land(k, &lands);
+        const float rough = land_rough(lands);
+        std::unique_ptr<World> fresh(new World);
+        fresh->build(seed, rough);
+        after_first->build(seed, rough);
+        after_other->build(seed, rough);
+        const uint64_t a = fresh->digest();
+        differ += a != after_first->digest() || a != after_other->digest() ? 1 : 0;
+        after_first->build(FIRST_LAND, 0);
+        differ += after_first->digest() != first ? 1 : 0;
+    }
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    printf("    %d lands made in %.1f s: %d came out otherwise\n", 1 + 4 * SEEDS, s, differ);
+    check(differ == 0, "a land comes out the same made fresh, after the first land and after another");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -499,6 +530,7 @@ int main()
     trails_by_name();
     board_stamps();
     flag_set_downs();
+    land_history();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

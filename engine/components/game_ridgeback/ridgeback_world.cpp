@@ -290,6 +290,147 @@ void World::index_trails()
     }
 }
 
+namespace {
+// FNV-1a, 64 bits, fed a value at a time (World::digest)
+struct Fnv {
+    uint64_t h = 14695981039346656037ull;
+    void bytes(const void *p, size_t n)
+    {
+        for (size_t i = 0; i < n; ++i) {
+            h = (h ^ static_cast<const uint8_t *>(p)[i]) * 1099511628211ull;
+        }
+    }
+    void i(int32_t v)
+    {
+        bytes(&v, 4);
+    }
+    void f(float v)
+    {
+        bytes(&v, 4);
+    }
+    void v3(V3 v)
+    {
+        f(v.x), f(v.y), f(v.z);
+    }
+};
+}  // namespace
+
+// The land in one number: its places, trails, trail flags, landforms, breaks and their crossings, ledges, crawls and
+// their rocks, crates, posts, rivers and its height every 16 m, and what the caches answer: the ground, its cells
+// and trees every 66 m (33 cells, 11 tree blocks: no two of those share a cache slot, so an answer left from the
+// land before is read back here as the game would read it) and a few blocks of the far land. A seed makes the
+// same land fresh or after any other (ridgeback-lands, ridgeback-check).
+uint64_t World::digest()
+{
+    Fnv d;
+    d.i(int32_t(seed_)), d.f(rough_), d.i(int32_t(salt_));
+    for (int k = 0; k < NREGIONS; ++k) {
+        d.f(gate_x_[k]), d.f(water_[k]), d.i(n_knolls_[k]);
+        for (int i = 0; i < n_knolls_[k]; ++i) {
+            d.f(knoll_x_[k][i]), d.f(knoll_z_[k][i]), d.f(knoll_h_[k][i]);
+        }
+        d.bytes(river_lv_[k], sizeof(river_lv_[k]));
+    }
+    d.i(n_sites_);
+    for (int i = 0; i < n_sites_; ++i) {
+        d.v3(sites_[i].p), d.i(sites_[i].kind << 16 | sites_[i].region << 8 | sites_[i].name);
+    }
+    d.i(n_trail_);
+    for (int i = 0; i < n_trail_; ++i) {
+        d.v3(trail_[i]), d.i(trail_link_[i] * 2 + trail_graded_[i]);
+    }
+    d.bytes(joint_a_.data(), joint_a_.size() * 2), d.bytes(joint_b_.data(), joint_b_.size() * 2);
+    d.i(n_landforms_);
+    for (int i = 0; i < n_landforms_; ++i) {
+        const Landform &f = landforms_[i];
+        d.f(f.x), d.f(f.z), d.f(f.h), d.f(f.r), d.f(f.len), d.f(f.ca), d.f(f.sa), d.f(f.top);
+        for (const V3 &w : f.way) {
+            d.v3(w);
+        }
+        d.i(f.track), d.i(f.kind << 16 | f.region << 8 | f.landmark << 1 | f.marked);
+    }
+    d.i(n_breaks_);
+    for (int i = 0; i < n_breaks_; ++i) {
+        const Break &b = breaks_[i];
+        d.i(b.n), d.f(b.len), d.f(b.depth), d.f(b.half), d.i(b.n_notch), d.f(b.x0), d.f(b.z0), d.f(b.x1), d.f(b.z1), d.i(b.kind << 8 | b.region);
+        for (int k = 0; k < b.n; ++k) {
+            d.v3(b.p[k]), d.f(b.s[k]);
+        }
+        d.bytes(b.notch, size_t(b.n_notch) * 4), d.bytes(b.shown, sizeof(b.shown));
+    }
+    d.i(n_crossings_);
+    for (int i = 0; i < n_crossings_; ++i) {
+        const Crossing &c = crossings_[i];
+        d.v3(c.p), d.f(c.dx), d.f(c.dz), d.f(c.span), d.i(c.brk);
+    }
+    d.i(n_ledges_);
+    for (int i = 0; i < n_ledges_; ++i) {
+        const Ledge &l = ledges_[i];
+        d.i(l.n), d.f(l.len), d.f(l.in), d.f(l.out), d.f(l.x0), d.f(l.z0), d.f(l.x1), d.f(l.z1), d.i(l.region);
+        for (int k = 0; k < l.n; ++k) {
+            d.v3(l.p[k]), d.v3(l.up[k]), d.f(l.s[k]);
+        }
+    }
+    d.i(n_crawls_);
+    for (int i = 0; i < n_crawls_; ++i) {
+        d.v3(crawl_a_[i]), d.v3(crawl_b_[i]);
+    }
+    d.i(n_crawl_rocks_);
+    for (int i = 0; i < n_crawl_rocks_; ++i) {
+        const CrawlRock &c = crawl_rocks_[i];
+        d.i(c.key), d.f(c.x), d.f(c.z), d.f(c.r), d.f(c.ry), d.f(c.sink);
+    }
+    d.i(n_challenges_);
+    for (int i = 0; i < n_challenges_; ++i) {
+        const Challenge &c = challenges_[i];
+        d.i(c.n), d.i(c.region << 16 | c.level << 8 | c.name);
+        for (int k = 0; k < c.n; ++k) {
+            d.v3(c.flag[k]);
+        }
+    }
+    for (int i = 0; i < CRATES; ++i) {
+        d.v3(crates_[i]), d.i(crate_up_[i]);
+    }
+    d.i(n_posts_);
+    for (int i = 0; i < n_posts_; ++i) {
+        d.v3(posts_[i]);
+    }
+    d.bytes(coarse_.data(), coarse_.size() * 2);
+    for (float z = 33; z < WORLD_Z; z += 66) {
+        for (float x = 31 - HALF_W; x < HALF_W - 30; x += 66) {
+            const CellInfo &c = cell(int(floorf(x / CELL)), int(floorf(z / CELL)));
+            d.f(c.trail), d.f(c.water), d.bytes(c.col, sizeof(c.col)), d.v3(c.n[0]), d.v3(c.n[1]), d.f(c.tdx), d.f(c.tdz), d.f(c.toff);
+            d.i(c.mat[0] << 24 | c.mat[1] << 16 | c.wet << 8 | c.rock);
+            if (c.rock) {
+                d.v3(c.rk.c), d.f(c.rk.r), d.f(c.rk.ry), d.i(int32_t(c.rk.seed)), d.i(c.rk.region);
+            }
+            const Contact t = touch(x, z);
+            d.f(ground(x, z)), d.f(t.h), d.v3(t.n), d.i(t.surface << 2 | t.rock << 1 | t.ice);
+            const Tree *tr = tree(int(floorf(x / (CELL * 3))), int(floorf(z / (CELL * 3))));
+            d.i(tr != nullptr);
+            if (tr) {
+                d.v3(tr->base), d.f(tr->h), d.i(tr->kind), d.i(int32_t(tr->tone)), d.i(int32_t(tr->seed));
+            }
+        }
+    }
+    const int budget = far_budget;
+    far_budget = 8;
+    for (int b = 0; b < 8; ++b) {
+        const int i0 = (2 + 5 * b % 11) * FAR_B, j0 = (1 + 3 * b) * FAR_B, j1 = std::min(FAR_NZ, j0 + FAR_B);
+        far_ready(i0, j0);
+        for (int j = j0; j <= j1; ++j) {
+            for (int i = i0; i <= i0 + FAR_B; ++i) {
+                d.f(far_h(i, j)), d.i(i < i0 + FAR_B && j < j1 ? int32_t(far_col(i, j)) : 0);
+            }
+        }
+    }
+    far_budget = budget;
+    for (int k = 0; k < 24; ++k) {
+        d.i(int32_t(outer_block_colour(1 + 5 * k % 26, 1 + k * 43 / 24)));
+    }
+    return d.h;
+}
+
 bool World::build(uint32_t seed, float rough)
 {
     if (built_ && seed == seed_ && clampf(rough, 0, 1) == rough_) {
