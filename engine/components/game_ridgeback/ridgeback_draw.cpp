@@ -1263,71 +1263,70 @@ void Scenery::draw_tree(uint16_t *fb, const Camera &cam, World &w, const View &v
     auto sway = [&](float frac) {  // how far the wind leans a height
         return V3{v.wind.x, 0, v.wind.z} * (0.05f * frac * frac * t.h * (0.6f + 0.4f * g));
     };
-    if (dist < 16) {  // its shadow, cast away from the sun
-        const V3 sf = norm(V3{l.sun.x, 0, l.sun.z});
-        const float len = std::min(3.f, t.h * 0.35f / std::max(0.25f, l.sun.y));
-        const float rr = t.kind == 3 ? t.h * 0.6f : t.kind == 2 ? 0.35f : t.h * 0.22f;
-        V3 q[8];
-        static constexpr float C8[8] = {1, 0.7071f, 0, -0.7071f, -1, -0.7071f, 0, 0.7071f}, S8[8] = {0, 0.7071f, 1, 0.7071f, 0, -0.7071f, -1, -0.7071f};
-        for (int k = 0; k < 8; ++k) {
-            const V3 p = t.base - sf * len + V3{rr * C8[k] * 1.2f, 0, rr * S8[k] * 1.2f};
-            q[k] = {p.x, w.hf.ground(p.x, p.z).h + 0.05f, p.z};
+    auto as = [&](float k, auto &&draw) {  // draws at k of its strength (seen through below 1: coming in, or going)
+        const int fade = int(float(cam.fade) * std::min(1.f, k) + 0.5f);
+        if (fade >= cam.fade) {
+            draw(cam);
+        } else if (fade > 0) {
+            Camera c = cam;
+            c.fade = fade;
+            draw(c);
         }
-        cam.tint_world(fb, q, 8, 0, int(9 * l.sun_k + 2));
-    }
-    const bool far = dist > 15, med = dist > 8;
-    switch (t.kind) {
-    case 2: {  // a cactus: a column, arms out then up
-        prism(t.base, 0.2f, t.h, 6, t.tone, 0.17f, sway(1));
-        solid(fb, cam, l, 0, 0, dist);
-        for (int arm = 0; arm < 2 && !far; ++arm) {
-            if (hash2(int(t.seed), arm, 7) < 0.25f) {
-                continue;
+    };
+    if (dist < 16) {  // its shadow, cast away from the sun (coming in over 2 m)
+        as((16 - dist) * 0.5f, [&](const Camera & c) {
+            const V3 sf = norm(V3{l.sun.x, 0, l.sun.z});
+            const float len = std::min(3.f, t.h * 0.35f / std::max(0.25f, l.sun.y));
+            const float rr = t.kind == 3 ? t.h * 0.6f : t.kind == 2 ? 0.35f : t.h * 0.22f;
+            V3 q[8];
+            static constexpr float C8[8] = {1, 0.7071f, 0, -0.7071f, -1, -0.7071f, 0, 0.7071f}, S8[8] = {0, 0.7071f, 1, 0.7071f, 0, -0.7071f, -1, -0.7071f};
+            for (int k = 0; k < 8; ++k) {
+                const V3 p = t.base - sf * len + V3{rr * C8[k] * 1.2f, 0, rr * S8[k] * 1.2f};
+                q[k] = {p.x, w.hf.ground(p.x, p.z).h + 0.05f, p.z};
             }
-            const float s = arm == 0 ? -1.f : 1.f, y = t.h * (0.35f + 0.2f * hash2(int(t.seed), arm, 8));
-            const V3 out = t.base + V3{s * 0.55f, y, 0};
-            prism(out, 0.13f, t.h * 0.35f, 6, mixhex(t.tone, 0xFFFFFF, 0.05f), 0.11f, sway(0.9f));
-            const V3 h0 = t.base + V3{s * 0.15f, y - 0.05f, 0}, h1 = out + V3{0, 0.15f, 0};
-            f3({h0 + V3{0, 0, -0.11f}, h1 + V3{0, 0, -0.11f}, h1 + V3{0, 0, 0.11f}, h0 + V3{0, 0, 0.11f}}, h0 + V3{0, -1, 0}, t.tone);
-            f3({h0 + V3{0, -0.2f, 0}, h1 + V3{0, -0.2f, 0}, h1 + V3{0, 0, -0.11f}, h0 + V3{0, 0, -0.11f}}, h0 + V3{0, 0, 1}, t.tone);
-            solid(fb, cam, l, 0, 0, dist);
-        }
-        return;
+            c.tint_world(fb, q, 8, 0, int(9 * l.sun_k + 2));
+        });
     }
-    case 3:  // a bush
-        blob(t.base + V3{0, t.h * 0.4f, 0}, t.h * 0.7f, t.h * 0.5f, t.tone, t.seed, sway(0.6f));
-        solid(fb, cam, l, 0, 0, dist);
-        return;
-    case 1: {  // a birch: a white trunk with dark marks, three rounded crowns
-        const float tr = 0.09f * std::max(1.f, t.h / 6.5f);
-        prism(t.base, tr, t.h * 0.75f, 5, 0xE8E2D6, tr * 0.66f, sway(0.75f));
-        solid(fb, cam, l, 0, 0, dist);
-        if (!far) {
-            for (int k = 0; k < 4; ++k) {
-                const float y = t.h * (0.12f + 0.15f * float(k));
-                const V3 p = t.base + sway(y / t.h) + V3{0, y, 0};
-                const V3 side = norm(cross(V3{0, 1, 0}, cam.fwd)) * 0.07f;
-                const V3 q[4] = {p - side, p + side * 0.4f, p + side * 0.4f + V3{0, 0.05f, 0}, p - side + V3{0, 0.05f, 0}};
-                cam.poly_world(fb, q, 4, l.px(0x2A2622, {0, 0, -1}, p, cam.pos));
+    // what changes with distance (lod 0 within 8 m, 1 to 15 m, 2 past): a cactus's arms, a birch's marks and crowns, a
+    // pine's tiers
+    auto shape = [&](const Camera & c, int lod) {
+        const bool far = lod == 2, med = lod > 0;
+        if (t.kind == 2) {  // a cactus's arms, out then up
+            for (int arm = 0; arm < 2 && !far; ++arm) {
+                if (hash2(int(t.seed), arm, 7) < 0.25f) {
+                    continue;
+                }
+                const float s = arm == 0 ? -1.f : 1.f, y = t.h * (0.35f + 0.2f * hash2(int(t.seed), arm, 8));
+                const V3 out = t.base + V3{s * 0.55f, y, 0};
+                prism(out, 0.13f, t.h * 0.35f, 6, mixhex(t.tone, 0xFFFFFF, 0.05f), 0.11f, sway(0.9f));
+                const V3 h0 = t.base + V3{s * 0.15f, y - 0.05f, 0}, h1 = out + V3{0, 0.15f, 0};
+                f3({h0 + V3{0, 0, -0.11f}, h1 + V3{0, 0, -0.11f}, h1 + V3{0, 0, 0.11f}, h0 + V3{0, 0, 0.11f}}, h0 + V3{0, -1, 0}, t.tone);
+                f3({h0 + V3{0, -0.2f, 0}, h1 + V3{0, -0.2f, 0}, h1 + V3{0, 0, -0.11f}, h0 + V3{0, 0, -0.11f}}, h0 + V3{0, 0, 1}, t.tone);
+                solid(fb, c, l, 0, 0, dist);
             }
+            return;
         }
-        for (int k = far ? 1 : 0; k < (far ? 2 : 3); ++k) {
-            const float fr = 0.55f + 0.17f * float(k);
-            const V3 off{(hash2(int(t.seed), k, 11) - 0.5f) * 0.9f, 0, (hash2(int(t.seed), k, 12) - 0.5f) * 0.9f};
-            const uint32_t col = k == 1 ? mixhex(t.tone, 0xFFE080, 0.25f) : t.tone;
-            const float sc = far ? 1.25f : 1;
-            ball(t.base + off + V3{0, t.h * fr, 0} + sway(fr), t.h * (0.25f - 0.035f * float(k)) * sc, t.h * 0.19f * sc, col, t.seed + uint32_t(k), med);
-            solid(fb, cam, l, 0, 0.35f, dist);
+        if (t.kind == 1) {  // a birch's dark marks and three rounded crowns (one, bigger, far off)
+            if (!far) {
+                for (int k = 0; k < 4; ++k) {
+                    const float y = t.h * (0.12f + 0.15f * float(k));
+                    const V3 p = t.base + sway(y / t.h) + V3{0, y, 0};
+                    const V3 side = norm(cross(V3{0, 1, 0}, c.fwd)) * 0.07f;
+                    const V3 q[4] = {p - side, p + side * 0.4f, p + side * 0.4f + V3{0, 0.05f, 0}, p - side + V3{0, 0.05f, 0}};
+                    c.poly_world(fb, q, 4, l.px(0x2A2622, {0, 0, -1}, p, c.pos));
+                }
+            }
+            for (int k = far ? 1 : 0; k < (far ? 2 : 3); ++k) {
+                const float fr = 0.55f + 0.17f * float(k);
+                const V3 off{(hash2(int(t.seed), k, 11) - 0.5f) * 0.9f, 0, (hash2(int(t.seed), k, 12) - 0.5f) * 0.9f};
+                const uint32_t col = k == 1 ? mixhex(t.tone, 0xFFE080, 0.25f) : t.tone;
+                const float sc = far ? 1.25f : 1;
+                ball(t.base + off + V3{0, t.h * fr, 0} + sway(fr), t.h * (0.25f - 0.035f * float(k)) * sc, t.h * 0.19f * sc, col, t.seed + uint32_t(k), med);
+                solid(fb, c, l, 0, 0.35f, dist);
+            }
+            return;
         }
-        return;
-    }
-    default: {  // pines (snowy in the pass)
-        const float tr = 0.13f * std::max(1.f, t.h / 6.f);
-        if (dist < 30) {
-            prism(t.base, tr, t.h * 0.32f, 5, 0x5C4631, tr * 0.8f);
-            solid(fb, cam, l, 0, 0, dist);
-        }
-        // the crowns' rings, worked out once: N 5 or 6 points, turned a radian more each layer
+        // a pine's tiers (snowy in the pass); their rings worked out once: N 5 or 6 points, turned a radian more each tier
         static float ring_c[2][3][7], ring_s[2][3][7];
         static bool rings = false;
         if (!rings) {
@@ -1358,21 +1357,54 @@ void Scenery::draw_tree(uint16_t *fb, const Camera &cam, World &w, const View &v
                     const V3 q0 = p0 + (apex - p0) * 0.16f, q1 = p1 + (apex - p1) * 0.16f;
                     f3({p0, p1, q1, q0}, mid, 0xF2F6FA);
                     if (nf3_ > fi + 1) {
-                        f3_[nf3_ - 1].c = face.c - (face.c - cam.pos) * 0.001f;
+                        f3_[nf3_ - 1].c = face.c - (face.c - c.pos) * 0.001f;
                         f3_[nf3_ - 1].nrm = face.nrm;
                     }
                     const V3 c0 = p0 + (apex - p0) * 0.62f, c1 = p1 + (apex - p1) * 0.62f;
                     f3({c0, c1, apex}, mid, 0xF4F7FA);
                     if (nf3_ > fi + 2) {
-                        f3_[nf3_ - 1].c = face.c - (face.c - cam.pos) * 0.002f;
+                        f3_[nf3_ - 1].c = face.c - (face.c - c.pos) * 0.002f;
                         f3_[nf3_ - 1].nrm = face.nrm;
                     }
                 }
             }
-            solid(fb, cam, l, 0, 0, dist);
+            solid(fb, c, l, 0, 0, dist);
+        }
+    };
+    switch (t.kind) {  // what stays: the trunk, a cactus's column, a bush
+    case 2:  // a cactus: a column, arms out then up
+        prism(t.base, 0.2f, t.h, 6, t.tone, 0.17f, sway(1));
+        solid(fb, cam, l, 0, 0, dist);
+        break;
+    case 3:  // a bush
+        blob(t.base + V3{0, t.h * 0.4f, 0}, t.h * 0.7f, t.h * 0.5f, t.tone, t.seed, sway(0.6f));
+        solid(fb, cam, l, 0, 0, dist);
+        return;
+    case 1: {  // a birch: a white trunk with dark marks, three rounded crowns
+        const float tr = 0.09f * std::max(1.f, t.h / 6.5f);
+        prism(t.base, tr, t.h * 0.75f, 5, 0xE8E2D6, tr * 0.66f, sway(0.75f));
+        solid(fb, cam, l, 0, 0, dist);
+        break;
+    }
+    default:  // pines: a trunk (coming in over 2 m) under tiers
+        if (dist < 30) {
+            as((30 - dist) * 0.5f, [&](const Camera & c) {
+                const float tr = 0.13f * std::max(1.f, t.h / 6.f);
+                prism(t.base, tr, t.h * 0.32f, 5, 0x5C4631, tr * 0.8f);
+                solid(fb, c, l, 0, 0, dist);
+            });
         }
     }
-    }
+    // over the 2 m about each change the two shapes cross-fade, not one turning into the other in a frame: the plainer
+    // under, coming in over the band's first half, the fuller over it, going over its second
+    const int fuller = dist < 11.5f ? 0 : 1;  // (the fuller shape about the nearer change)
+    const float f = std::clamp((dist - (fuller ? 14.f : 7.f)) * 0.5f, 0.f, 1.f);  // (0 all it, 1 all the plainer)
+    as(2 * f, [&](const Camera & c) {
+        shape(c, fuller + 1);
+    });
+    as(2 - 2 * f, [&](const Camera & c) {
+        shape(c, fuller);
+    });
 }
 
 // ---- places, gates, the beam ---------------------------------------------------------------------
