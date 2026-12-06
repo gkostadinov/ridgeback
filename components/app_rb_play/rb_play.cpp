@@ -1343,7 +1343,7 @@ void draw_title_card(rb_overlay_t *o)
             return;
         }
         rb_text(o, RB_TEXT_13, TC_X + 30, TC_ROW0 + RB_DRIVERS * (TC_DRV_H + 6) + 10, TC_W - 60, RB_ALIGN_CENTER, INK2, 255, 1, 3,
-                "Tap a driver to drive, their level to change it. Easy: cheap tows, no damage. Hard: dear fuel, a short slate.");
+                "Tap a driver to drive, their level to change it. Easy: cheap tows, no damage. Hard: dear fuel, half the slate.");
         return;
     }
     draw_settings(o);
