@@ -2083,7 +2083,9 @@ void Scenery::draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v
     draw_model(fb, cam, v.light, own ? looks_[look] : open ? cabin_open_ : props_[site.kind], xf, frame_, sh, o, nullptr, nullptr, nullptr);
     if (cairn && !looks_[look].parts.empty()) {  // (what it has on top, unpainted)
         sh.paint_k = 0;
+        frame_.order.n = -1;  // (in an order of its own: the frame keeps the stones' while the eye stays put)
         draw_model(fb, cam, v.light, looks_[look], xf, frame_, sh, o, nullptr, nullptr, nullptr);
+        frame_.order.n = -1;  // (and the stones theirs next time)
     }
     const float facing = dot(xf.z, cam.pos - xf.at({0, 0, -1}));
     if (site.kind == FALLS && dist < 45 && facing > -1) {
