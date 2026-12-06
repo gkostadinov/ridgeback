@@ -1619,15 +1619,15 @@ void Ridgeback::wildlife(float dt)
         // deer's bark, a boar's grunts, a goat's bleat; a fox's yelps and a coyote's yips mostly by night), as loud
         // as it is near (the nearest of a step's)
         static const uint8_t CALL_OF[NSPECIES] = {CALL_DEER, CALL_FOX, CALL_BOAR, CALL_COUNT, CALL_COYOTE, CALL_GOAT, CALL_COUNT};
-        static const float CALL_EVERY[NSPECIES] = {40, 35, 14, 0, 30, 25, 0};  // (about, s: a boar grunts as it roots)
+        static const float CALL_EVERY[NSPECIES] = {40, 35, 14, 0, 30, 25, 0};  // (about, s: a boar grunts as it roots; 0 never)
         static const bool HOOVES[NSPECIES] = {true, false, true, false, false, true, false};
         uint8_t heard = CALL_COUNT;
         if (bolting) {
             heard = HOOVES[a.kind] ? CALL_HOOVES : CALL_PATTER;
-        } else if ((a.call -= dt) <= 0) {
+        } else if (CALL_EVERY[a.kind] > 0 && (a.call -= dt) <= 0) {
             a.call = CALL_EVERY[a.kind] * rng_.range(0.6f, 1.4f);
             const bool by_night = a.kind == FOX || a.kind == COYOTE;
-            heard = d < 100 && heard_wait_ <= 0 && (night == by_night || rng_.f() < 0.25f) ? CALL_OF[a.kind] : CALL_COUNT;
+            heard = d < 100 && heard_wait_ <= 0 && (night == by_night || rng_.f() < 0.25f) ? CALL_OF[a.kind] : uint8_t(CALL_COUNT);
             heard_wait_ = heard < CALL_COUNT ? rng_.range(12, 30) : heard_wait_;
         }
         const float near = clampf(18 / std::max(d, 18.f), 0.1f, 1);
