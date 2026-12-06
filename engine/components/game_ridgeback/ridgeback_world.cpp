@@ -619,6 +619,11 @@ float World::softness(float x, float z) const
     return vnoise(x / 26, z / 26, 40 + salt_);
 }
 
+float World::woods(float x, float z) const
+{
+    return vnoise(x / 40, z / 40, 31 + salt_);
+}
+
 // Each region's three challenge trails: from a trailhead near a camp or a
 // place, a route of flags picked step by step through the hardest ground that
 // is still drivable (no slope past about 32 degrees, no water past the

@@ -286,6 +286,7 @@ public:
     }
     float rockiness(float x, float z) const;  // > 0.68: a rock field
     float softness(float x, float z) const;   // > 0.7: mud, soft sand, deep snow
+    float woods(float x, float z) const;      // > 0.55: woods (in the desert, sparse)
     // The breaks (ravines and walls) and the trails' crossings of them.
     int break_count() const
     {

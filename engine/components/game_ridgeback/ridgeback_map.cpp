@@ -425,22 +425,50 @@ void Ridgeback::draw_compass(uint16_t *fb) const
     fill_poly(fb, tri, 3, rgb(255, 170, 70));
 }
 
-// The map opens: each 20 m cell's colour worked out once (the world waits while it is up): the land's
-// shape everywhere (hill shade, water), bright where the truck has been, dim where not yet.
+// The map's woods, a region's (none on the desert's sand): its trees' canopy, darker
+constexpr uint32_t MAP_WOODS[NREGIONS] = {0x24482A, 0xB0602A, 0, 0x2E4E3C};
+
+// The map opens (the world waits while it is up): the land's 20 m cells, their ground or water, what covers them
+// (woods, rock, a bog), shaded by their relief; bright where the truck has been, dim where not yet (as it is drawn).
 void Ridgeback::open_map()
 {
-    for (int cz = 0; cz < EXZ; ++cz) {
-        for (int cx = 0; cx < EXX; ++cx) {
-            const int b = cz * EXX + cx;
+    // (made the first time the map opens on a land, each cell's relief from its neighbours' heights a row at a
+    // time: about 0.3 s on the board, every time it opened before)
+    if (relief_seed_ != world_.seed() || relief_rough_ != world_.rough()) {
+        relief_seed_ = world_.seed(), relief_rough_ = world_.rough();
+        const float rough = world_.rough();
+        float rows[3][EXX + 2];  // the ground at the middles of a row of cells and of the rows on either side
+        auto heights = [&](float * out, int cz) {
+            for (int cx = -1; cx <= EXX; ++cx) {
+                out[cx + 1] = world_.ground((float(cx) + 0.5f) * EXC - HALF_W, (float(cz) + 0.5f) * EXC);
+            }
+        };
+        float *south = rows[0], *row = rows[1], *north = rows[2];
+        heights(south, -1), heights(row, 0);
+        for (int cz = 0; cz < EXZ; ++cz) {
+            heights(north, cz + 1);
             const int reg = region_at((float(cz) + 0.5f) * EXC);
-            const bool seen = explored_[b >> 3] >> (b & 7) & 1;
-            const float x = (float(cx) + 0.5f) * EXC - HALF_W, z = (float(cz) + 0.5f) * EXC, e = EXC;
-            const float shade = clampf(1 + (world_.ground(x - e, z) - world_.ground(x + e, z) + world_.ground(x, z + e) - world_.ground(x, z - e)) * 0.03f,
-                                       0.6f, 1.4f);
-            float level;
-            const bool wet = world_.water(x, z, &level) && level > world_.ground(x, z) + 0.15f;
-            const C3 tone = c3(wet ? palette(reg).water : palette(reg).ground[1]);
-            relief_[b] = to565(tone * ((seen ? 0.62f : reg < world_.open_regions ? 0.2f : 0.09f) * (wet ? 1.f : shade)));
+            const Palette &pal = palette(reg);
+            for (int cx = 0; cx < EXX; ++cx) {
+                const float x = (float(cx) + 0.5f) * EXC - HALF_W, z = (float(cz) + 0.5f) * EXC;
+                const float *h = row + cx + 1, ew = h[-1] - h[1], ns = north[cx + 1] - south[cx + 1];
+                const float shade = clampf(1 + (ew + ns) * 0.03f, 0.6f, 1.4f);
+                float level;
+                const bool wet = world_.water(x, z, &level) && level > h[0] + 0.15f;
+                C3 tone = c3(wet ? pal.water : pal.ground[1]);
+                if (!wet) {  // woods, rock (a rock field, a crag), a bog (mud, soft sand, deep snow) on the flat
+                    const float steep = smoothstep(0.5f, 0.8f, sqrtf(ew * ew + ns * ns) / (2 * EXC));
+                    const float rock = std::max(steep, smoothstep(0.66f - 0.07f * rough, 0.74f - 0.07f * rough, world_.rockiness(x, z)));
+                    const float bog = (1 - steep) * smoothstep(0.68f - 0.05f * rough, 0.76f - 0.05f * rough, world_.softness(x, z));
+                    if (reg != DESERT) {
+                        tone = mixc(tone, c3(MAP_WOODS[reg]), 0.7f * smoothstep(0.55f, 0.68f, world_.woods(x, z)));
+                    }
+                    tone = mixc(mixc(tone, c3(pal.stone[0]), 0.5f * rock), c3(pal.soft[0]), 0.55f * bog);
+                }
+                relief_[cz * EXX + cx] = to565(tone * (0.62f * (wet ? 1.f : shade)));
+            }
+            float *was = south;
+            south = row, row = north, north = was;
         }
     }
     map_open_ = true;
@@ -690,12 +718,14 @@ void Ridgeback::draw_map(uint16_t *fb) const
     for (int i = 0; i < W * H; ++i) {
         fb[i] = rgb(8, 10, 14);
     }
-    for (int cz = 0; cz < EXZ; ++cz) {  // the land (open_map() shaded it)
+    for (int cz = 0; cz < EXZ; ++cz) {  // the land (open_map() made it), dim where not yet seen, dimmer past a closed pass
+        const int dim = region_at((float(cz) + 0.5f) * EXC) < world_.open_regions ? 10 : 5;
         for (int cx = 0; cx < EXX; ++cx) {
             float x0, y0, x1, y1;
             to_px(float(cx) * EXC - HALF_W, float(cz) * EXC, &x0, &y0);
             to_px(float(cx + 1) * EXC - HALF_W, float(cz + 1) * EXC, &x1, &y1);
-            const uint16_t col = relief_[cz * EXX + cx];
+            const int b = cz * EXX + cx;
+            const uint16_t col = explored_[b >> 3] >> (b & 7) & 1 ? relief_[b] : scale565(relief_[b], dim);
             for (int y = int(y1); y < int(y0); ++y) {
                 for (int x = int(x0); x < int(x1); ++x) {
                     px(fb, x, y, col);

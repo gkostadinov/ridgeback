@@ -407,7 +407,9 @@ private:
     bool map_dragging_ = false, map_neutral_ = false;
     float map_x0_ = 0, map_y0_ = 0;  // the tilt as the map opened
     int map_hints_ = 0;
-    uint16_t relief_[EXX * EXZ] = {};  // the map's cells, shaded when it opens
+    uint16_t relief_[EXX * EXZ] = {};  // the map's cells (ground, cover, relief), made the first time it opens on a land
+    uint32_t relief_seed_ = 0;         // (the land they were made for: its seed and roughness)
+    float relief_rough_ = -1;
     int region_ = 0, last_region_ = 0;
     float knock_wait_ = 0, flipped_for_ = 0, explore_wait_ = 0, low_fuel_warned_ = 0, gate_wait_ = 0, deep_wait_ = 0, save_wait_ = 0;
     int fuel_stage_ = 0;  // the fuel warnings given (1 low, 2 very low, 3 empty)

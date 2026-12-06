@@ -313,6 +313,41 @@ void puffs()
     check(px(165, 120) == ground && px(80, 120) == ground && px(120, 88) == ground, "nothing is drawn past its edge");
 }
 
+// The map's land (its ground, woods, rock and bogs, by its relief) is made the first time the map opens on a land
+// (about 0.3 s on the board, every time before): opened again it comes at once, the same.
+void mapped()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    static uint16_t a[games::W * games::H], b[games::W * games::H];
+    auto step = [&](Input in) {
+        in.absolute = true;
+        g->step(DT, in);
+        g->take_events();
+    };
+    for (int i = 0; i < 30; ++i) {
+        step({});
+    }
+    using C = std::chrono::steady_clock;
+    auto open = [&](uint16_t *f) {
+        Input mini;
+        mini.tap_x = 31, mini.tap_y = 179;  // (the minimap)
+        const C::time_point t0 = C::now();
+        step(mini);
+        const double ms = std::chrono::duration<double, std::milli>(C::now() - t0).count();
+        Hud h;
+        g->hud(&h);
+        g->render(f);
+        Input close;
+        close.action = true;
+        step(close);
+        return h.map ? ms : -1;
+    };
+    const double first = open(a), again = open(b);
+    printf("    the map opened in %.2f ms, again in %.3f ms\n", first, again);
+    check(first > 0 && again >= 0 && again * 4 < first && !memcmp(a, b, sizeof(a)), "the map's land is made once: opened again at once, the same");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -323,6 +358,7 @@ int main()
     records();
     held();
     puffs();
+    mapped();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
