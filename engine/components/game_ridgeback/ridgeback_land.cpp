@@ -375,6 +375,9 @@ float World::height_fn(float x, float z) const
     if (n_ledges_ > 0) {  // a shelf along a flank
         h = ledge_h(x, z, h);
     }
+    if (n_streams_ > 0) {  // a falls' pool
+        h = pool_h(x, z, h);
+    }
     // the ridges between regions, crossed at a gate; mountains at the sides and ends
     for (int k = 0; k < NREGIONS - 1; ++k) {
         const float zb = BAND * float(k + 1), dzb = (z - zb) / 16;

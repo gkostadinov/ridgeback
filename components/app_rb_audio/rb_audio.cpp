@@ -40,6 +40,7 @@ struct {
     std::atomic<uint32_t> engine{0}, ambient{0}, world{0}, music{0}, tyres{0};  // levels packed a byte each
     std::atomic<uint16_t> engine_kind{0};  // (its voice and tier, the low byte; its missed firings, the high one)
     std::atomic<uint8_t> land{0};          // (whose bed)
+    std::atomic<uint8_t> falls{0};         // (a falls' roar in it)
     std::atomic<int64_t> engine_until{0}, ambient_until{0}, world_until{0}, tyres_until{0};
     std::atomic<bool> live{false}, asked{false};
     std::atomic<bool> music_on{true};  // (the music's switch)
@@ -114,6 +115,7 @@ games::AudioState state()
     if (now < A.ambient_until.load()) {
         const uint32_t q = A.ambient.load();
         s.bed = true, s.wind = f(q, 24), s.rain = f(q, 16), s.birds = f(q, 8), s.crickets = f(q, 0), s.land = A.land.load();
+        s.falls = f(A.falls.load(), 0);
     }
     if (now < A.tyres_until.load()) {
         const uint32_t q = A.tyres.load();
@@ -277,12 +279,13 @@ void rb_audio_engine(float revs, float load, float whine, float slip, int kind, 
     wake();
 }
 
-void rb_audio_ambient(float wind, float rain, float birds, float crickets, int land)
+void rb_audio_ambient(float wind, float rain, float birds, float crickets, int land, float falls)
 {
     if (!A.queue || !A.amp) {
         return;
     }
     A.land.store(uint8_t(std::clamp(land, 0, 2)));
+    A.falls.store(uint8_t(byte(falls)));
     A.ambient.store(byte(wind) << 24 | byte(rain) << 16 | byte(birds) << 8 | byte(crickets));
     A.ambient_until.store(esp_timer_get_time() + 300000);
     wake();

@@ -3674,6 +3674,518 @@ void far_outlines()
           "forests go on past the land as outlines: 64 a frame at most, none while slow, none over the world's rim");
 }
 
+// "Back to the last flag" in a storm at its height (each region's own: a gale's gusts shove hardest), at every flag of
+// the first land's trails and the family's second land's: set down where the truck stands against the storm's
+// strongest gust (from a second on, under half a metre in the next three), as it stands in calm weather.
+void flag_set_downs_in_storms()
+{
+    constexpr int OPENED = TRAIL_BITS + 10, TRUCK_AT = TRAIL_BITS + 17, ROLLED = TRAIL_BITS + 38 + games::rb::MAX_SITES;
+    int flags = 0, bad = 0;
+    for (int land = 0; land < 2; ++land) {
+        auto g = games::make_ridgeback();
+        g->reset(1, false);
+        welcomed(*g);
+        if (land == 1) {
+            g->debug(7, 8);  // the new expedition card: a new land, same trucks (tapped twice)
+            Input pick;
+            pick.choice = 0;
+            g->step(DT, pick);
+            g->step(DT, pick);
+            welcomed(*g);
+        }
+        static uint8_t blob[2048];
+        const int n = g->save(blob, sizeof(blob));
+        blob[OPENED] = uint8_t(games::rb::NREGIONS);
+        const bool loaded = n > ROLLED && g->load(blob, n);
+        auto run = [&](int frames) {
+            for (int i = 0; i < frames; ++i) {
+                g->step(DT, {});
+                g->take_events();
+            }
+        };
+        struct At {
+            float x, z;
+            bool rolled;
+        };
+        auto at = [&]() {
+            At a;
+            g->save(blob, sizeof(blob));
+            memcpy(&a.x, blob + TRUCK_AT, 4), memcpy(&a.z, blob + TRUCK_AT + 4, 4);
+            a.rolled = blob[ROLLED] != 0;
+            return a;
+        };
+        int here = 0;
+        for (int t = 0; t < games::rb::MAX_CHALLENGES && loaded; ++t) {
+            for (int k = 1; g->debug(8, t + 16 * k); ++k, ++here) {
+                if (here % 120 == 0) {  // a storm (twelve minutes long), at its height a minute on
+                    g->debug(5, 60);
+                    run(30 * 62);
+                    g->debug(8, t + 16 * k);
+                }
+                run(30);
+                const At a = at();
+                run(90);
+                const At b = at();
+                ++flags;
+                bad += b.rolled || (b.x - a.x) * (b.x - a.x) + (b.z - a.z) * (b.z - a.z) > 0.25f ? 1 : 0;
+            }
+        }
+    }
+    printf("    back at %d flags of two lands in storms: %d left to roll or slide\n", flags, bad);
+    check(flags >= 400 && bad == 0, "back to the last flag in a storm: set down where the truck stands against its strongest gust");
+}
+
+// The falls: each turned to face its river (where the river's line passes nearest), its stream running from the pool
+// at its foot into the river's water or, where the river runs dry, to a pool on its bed by its line, never over ground
+// much above the foot (a falls in a hollow: only its pool, sunk level); the pool and the stream's end its water on the
+// land's cells. A falls stood any way once (site_yaw), a dark box on flat grass.
+void falls_by_their_rivers()
+{
+    using games::rb::World;
+    std::unique_ptr<World> w(new World);
+    int falls = 0, facing = 0, into = 0, bed = 0, hollow = 0, ends = 0, watered = 0;
+    float longest = 0;
+    for (int k = -1; k < 24; ++k) {
+        int lands = 0;
+        const uint32_t seed = k < 0 ? games::rb::FIRST_LAND : later_land(k, &lands);
+        w->build(seed, k < 0 ? 0 : land_rough(lands), k % 2 == 0);
+        for (int s = 0; s < w->site_count(); ++s) {
+            const games::rb::Site &site = w->site(s);
+            if (site.kind != games::rb::FALLS) {
+                continue;
+            }
+            ++falls;
+            float best = 1e18f, bx = 0, bz = 0;  // (the river's line nearest, a metre at a time 24 m either way)
+            for (int i = -24; i <= 24; ++i) {
+                const float x = site.p.x + float(i), z = w->river_z(site.region, x), d = (x - site.p.x) * (x - site.p.x) + (z - site.p.z) * (z - site.p.z);
+                if (d < best) {
+                    best = d, bx = x, bz = z;
+                }
+            }
+            const float yaw = w->place_yaw(s);
+            facing += (sinf(yaw) * (bx - site.p.x) + cosf(yaw) * (bz - site.p.z)) / sqrtf(best) > 0.99f ? 1 : 0;
+            for (int m = 0; m < w->stream_count(); ++m) {
+                const World::Stream &st = w->stream(m);
+                if (st.site != s) {
+                    continue;
+                }
+                const games::V3 e = st.p[World::Stream::N - 1];
+                const float len = sqrtf((e.x - site.p.x) * (e.x - site.p.x) + (e.z - site.p.z) * (e.z - site.p.z)), h = w->ground(e.x, e.z);
+                float high = -1e9f;
+                for (const games::V3 &q : st.p) {
+                    high = std::max(high, w->ground(q.x, q.z));
+                }
+                longest = std::max(longest, len);
+                bool ok = high < site.p.y + 0.8f;
+                if (!st.dry) {
+                    ++into, ok = ok && h < w->river_top(site.region, e.x);
+                } else if (len > 6.5f) {
+                    ++bed, ok = ok && h < site.p.y + 0.1f && fabsf(e.z - w->river_z(site.region, e.x)) < 5;
+                } else {
+                    ++hollow, ok = ok && h < site.p.y + 0.4f;
+                }
+                ends += ok ? 1 : 0;
+                const float px = site.p.x + sinf(yaw) * 0.9f, pz = site.p.z + cosf(yaw) * 0.9f;  // (the pool's middle)
+                const games::rb::CellInfo &pool = w->cell(int(floorf(px / games::rb::CELL)), int(floorf(pz / games::rb::CELL)));
+                const games::rb::CellInfo &end = w->cell(int(floorf(e.x / games::rb::CELL)), int(floorf(e.z / games::rb::CELL)));
+                watered += pool.stream == m + 1 && (end.stream == m + 1 || end.wet) ? 1 : 0;
+            }
+        }
+    }
+    printf("    %d falls in 25 lands: %d face their rivers; %d streams run into the water, %d to a pool on a dry bed, %d only a pool "
+           "(in a hollow); %d end where they should, %d with their pools and ends wet; up to %.0f m long\n", falls, facing, into, bed, hollow,
+           ends, watered, longest);
+    check(falls >= 40 && facing == falls && into + bed + hollow == falls && into > 0 && hollow * 3 < falls && ends == falls && watered == falls,
+          "each falls faces its river, its stream running from its pool down to the river (or a pool on its dry bed)");
+}
+
+// A falls heard: the sound bed's roar as near as the falls is (the hud's: all of it within 14 m, a third at 40 m, none
+// past 120 m; debug op 40 sets the truck down by one), and the mixer's roar steady (each quarter second within a fifth
+// of the rest), louder than the wind beside it, a good share of it over 300 Hz for the small speaker; none without it.
+// A falls made no sound once.
+void falls_heard()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    static const int AT[4] = {9, 40, 100, 160};
+    float level[4] = {-1, -1, -1, -1};
+    for (int k = 0; k < 4; ++k) {
+        if (g->debug(40, AT[k])) {
+            g->step(DT, {});
+            g->take_events();
+            games::Hud h;
+            g->hud(&h);
+            level[k] = h.ambient_falls;
+        }
+    }
+    games::AudioState st;
+    st.bed = true, st.wind = 0.5f;
+    render(st);
+    const double wind = rms(sound + 24000, 72000);
+    st.wind = 0, st.falls = 1;
+    render(st);
+    const double roar = rms(sound + 24000, 72000), high = above(sound + 24000, 72000);
+    double lo = 1e9, hi = 0;
+    for (int q = 2; q < 8; ++q) {
+        const double r = rms(sound + q * 12000, 12000);
+        lo = std::min(lo, r), hi = std::max(hi, r);
+    }
+    st.falls = 0;
+    render(st);
+    const double none = rms(sound + 24000, 72000);
+    printf("    a falls heard %.2f at 9 m, %.2f at 40 m, %.2f at 100 m, %.2f at 160 m; its roar %.0f (the wind at a half %.0f, "
+           "none %.0f), each quarter second %.0f-%.0f, %.0f%% of it above 300 Hz\n", level[0], level[1], level[2], level[3], roar, wind, none,
+           lo, hi, high * 100);
+    check(level[0] > 0.95f && level[1] > 0.25f && level[1] < 0.45f && level[2] < level[1] && level[3] == 0 && roar > 1.3 * wind &&
+          hi < 1.2 * lo && high > 0.2 && none == 0, "a falls is heard as near as it is: a steady roar over the wind, silent without one");
+}
+
+// A storm coming: in its last two minutes its front comes up the sky upwind (west-southwest, where the wind comes from),
+// the sky dark that way and not the other; it is said once, as the front shows (not again as it breaks), and in a
+// thunderstorm its far lightning is heard as soft rumbles (no crack) before it breaks.
+void storm_front()
+{
+    constexpr int TRUCK_AT = TRAIL_BITS + 17;
+    static uint16_t fb[games::W * games::H];
+    auto sky = [&](games::Game & g) { // (the frame's top third: how bright)
+        g.render(fb);
+        double sum = 0;
+        for (int i = 0; i < games::W * games::H / 3; ++i) {
+            sum += double((fb[i] >> 11) & 31) * 2 + double((fb[i] >> 5) & 63) * 2 + double(fb[i] & 31);
+        }
+        return sum / (games::W * games::H / 3);
+    };
+    double drop[2] = {};
+    for (int way = 0; way < 2; ++way) {  // facing it, then away
+        auto g = games::make_ridgeback();
+        g->reset(1, false);
+        static uint8_t blob[2048];
+        const int n = g->save(blob, sizeof(blob));
+        const float yaw = atan2f(-1.1f, -0.35f) + (way ? games::PI : 0.f);
+        memcpy(blob + TRUCK_AT + 8, &yaw, 4);
+        if (n <= TRUCK_AT + 12 || !g->load(blob, n)) {
+            break;
+        }
+        welcomed(*g);
+        g->debug(3, 50);    // noon
+        g->debug(41, 600);  // a storm due in ten minutes: no front yet
+        for (int i = 0; i < 30; ++i) {
+            g->step(DT, {});
+            g->take_events();
+        }
+        const double clear = sky(*g);
+        g->debug(41, 8);  // due in eight seconds: its front all but up
+        for (int i = 0; i < 15; ++i) {
+            g->step(DT, {});
+            g->take_events();
+        }
+        drop[way] = 1 - sky(*g) / clear;
+    }
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    g->debug(41, 125);
+    int said = 0, said_late = 0, rumbles = 0, cracks = 0;
+    uint32_t seq = 0;
+    for (int i = 0; i < 30 * 130; ++i) {  // (to five seconds after it breaks)
+        g->step(DT, {});
+        const uint32_t ev = g->take_events();
+        games::Hud h;
+        g->hud(&h);
+        if (h.toast_seq != seq) {
+            seq = h.toast_seq;
+            const bool coming = strstr(h.toast, "storm is coming") != nullptr;
+            said += coming, said_late += coming && i > 30 * 20;
+        }
+        if (i < 30 * 124) {
+            rumbles += (ev & games::EV_RUMBLE) && !(ev & games::EV_THUNDER), cracks += (ev & games::EV_THUNDER) != 0;
+        }
+    }
+    printf("    the sky's top third %.0f%% darker facing a storm's front, %.0f%% facing away; said %d time(s) (%d late), %d rumbles "
+           "and %d cracks before it broke\n", drop[0] * 100, drop[1] * 100, said, said_late, rumbles, cracks);
+    check(drop[0] > 0.12 && fabs(drop[1]) < 0.04 && said == 1 && said_late == 0 && rumbles >= 3 && cracks == 0,
+          "a storm's front comes up the sky upwind before it breaks, said as it shows, its lightning far off rumbling");
+}
+
+// A gale (an autumn storm) leaves a tree down across a woodland trail near the truck, said where: its middle on the
+// trail, its ends off it, trees by it. The truck can't drive through it; hooked from too close (where it would swing
+// round into the truck) it is said so; from 15 m the winch swings it off the trail for a small pay (once), and the trail
+// is open again. It is kept in the save, there the same day, gone the morning after once the truck is away; what is
+// said of it fits the app's note. Storms left no trace once.
+void gale_trunk()
+{
+    using games::V3;
+    using games::rb::World;
+    constexpr int OPENED = TRAIL_BITS + 10, SPOT = TRAIL_BITS + 16, TRUCK_AT = TRAIL_BITS + 17, TAG_FALLEN = 80;
+    std::unique_ptr<World> w(new World);
+    w->build(games::rb::FIRST_LAND, 0, false);
+    const V3 *pts = w->trail_points();
+    auto flat = [](V3 a, V3 b) {
+        return sqrtf((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z));
+    };
+    V3 spot{0, 0, -1};
+    for (int i = 0; i < w->trail_count() && spot.z < 0; ++i) {  // (on a trail in the autumn woods, away from places)
+        float level;
+        bool clear = games::rb::region_at(pts[i].z) == games::rb::AUTUMN && fabsf(pts[i].x) < games::rb::HALF_W - 60 && !w->water(pts[i].x, pts[i].z, &level);
+        for (int s = 0; clear && s < w->site_count(); ++s) {
+            clear = flat(w->site(s).p, pts[i]) > 40;
+        }
+        spot = clear ? pts[i] : spot;
+    }
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    static uint8_t blob[2048];
+    int n = g->save(blob, sizeof(blob));
+    blob[OPENED] = uint8_t(games::rb::NREGIONS), blob[SPOT] = 1;
+    poke<float>(blob, TRUCK_AT, spot.x), poke<float>(blob, TRUCK_AT + 4, spot.z);
+    if (spot.z < 0 || !g->load(blob, n)) {
+        check(false, "a gale leaves a tree down across a woodland trail");
+        return;
+    }
+    welcomed(*g);
+    struct Down {
+        bool on;
+        V3 root, top, truck;
+        int marks, swung, kind;
+    };
+    auto down = [&]() {  // (the save's record of it, the truck's spot, the Marks)
+        n = g->save(blob, sizeof(blob));
+        const int at = record_at(blob, n, TAG_FALLEN);
+        Down d{at >= 0 && blob[at] != 0, {}, {}, {peek<float>(blob, TRUCK_AT), 0, peek<float>(blob, TRUCK_AT + 4)}, peek<int32_t>(blob, AT_MARKS), 0, 0};
+        if (d.on) {
+            d.root = {peek<float>(blob, at + 1), 0, peek<float>(blob, at + 5)}, d.top = {peek<float>(blob, at + 9), 0, peek<float>(blob, at + 13)};
+            d.swung = blob[at + 21], d.kind = blob[at + 22];
+        }
+        return d;
+    };
+    uint32_t seq = 0;
+    char said[1024] = "";  // (what was said, in turn)
+    int unfit = 0;
+    auto run = [&](int frames, Input in) {
+        for (int i = 0; i < frames; ++i) {
+            g->step(DT, in);
+            g->take_events();
+            in.button = -1;
+            Hud h;
+            g->hud(&h);
+            if (h.toast[0] && h.toast_seq != seq) {
+                const size_t l = strlen(said);
+                snprintf(said + l, sizeof(said) - l, "%s|", h.toast);
+#ifdef APP_FONT
+                unfit += note_fits(h.toast) ? 0 : 1;
+#endif
+            }
+            seq = h.toast_seq;
+        }
+    };
+    const bool before = down().on;
+    g->debug(3, 40);  // mid-morning
+    g->debug(5, 1);   // a gale now, its shortest (two minutes and ten seconds)
+    said[0] = 0;
+    run(30 * 140, {});
+    const Down a = down();
+    char told[160] = "";
+    const char *at = strstr(said, "The gale brought");
+    snprintf(told, sizeof(told), "%.*s", at ? int(strcspn(at, "|")) : 0, at ? at : "");
+    // across the trail in the woods, its middle 50-260 m from the truck, in the way it was said to be
+    const V3 m = a.root + (a.top - a.root) * (4.2f / 9.8f);
+    V3 way{0, 0, 1};
+    const float on_trail = w->trail_distance(m.x, m.z, &way), root_off = w->trail_distance(a.root.x, a.root.z), top_off = w->trail_distance(a.top.x, a.top.z);
+    const float len = flat(a.root, a.top), slant = fabsf(((a.top.x - a.root.x) * way.x + (a.top.z - a.root.z) * way.z) / std::max(len, 0.1f));
+    int trees = 0;
+    for (int bj = int(floorf((m.z - 16) / 6)); bj <= int(floorf((m.z + 16) / 6)); ++bj) {
+        for (int bi = int(floorf((m.x - 16) / 6)); bi <= int(floorf((m.x + 16) / 6)); ++bi) {
+            games::rb::Tree t;
+            trees += w->tree_in(bi, bj, &t) && t.kind != 2 && t.kind != 3 && flat(t.base, m) < 16 ? 1 : 0;
+        }
+    }
+    static const char *const WAY[8] = {"north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"};
+    char where[48];
+    const V3 mid = (a.root + a.top) * 0.5f;
+    snprintf(where, sizeof(where), "to the %s:", WAY[int(fmodf(atan2f(mid.x - a.truck.x, mid.z - a.truck.z) / games::TAU * 8 + 8.5f, 8))]);
+    const float off = flat(mid, a.truck);
+    const bool lies = a.on && on_trail < 1 && root_off > 2.5f && top_off > 2.5f && len > 9 && len < 10.5f && slant < 0.1f && trees >= 3 && off >= 50 &&
+                      off <= 260 && strstr(told, where) != nullptr && !before;
+    // driven at from 6 m (in low range: a woodland trail can be steep): held off it
+    auto along = [&](const Down & d) {
+        return (d.truck.x - m.x) * way.x + (d.truck.z - m.z) * way.z;
+    };
+    Input go;
+    go.button = 0;
+    run(1, go);
+    go.button = -1, go.y = 1;
+    g->debug(43, 6);
+    const float from = along(down());
+    float nearest = 1e9f;
+    for (int k = 0; k < 5 * 3; ++k) {
+        run(10, go);
+        nearest = std::min(nearest, fabsf(along(down())));
+    }
+    const bool held_off = from * along(down()) > 0 && nearest > 1.8f;
+    // the winch from 6 m: too close (said, not hooked); from 15 m: swung off the trail, paid; then driven past
+    Input tap;
+    tap.button = 3;
+    g->debug(43, 6);
+    run(10, {});
+    said[0] = 0;
+    run(1, tap);
+    run(30 * 3, {});
+    const bool too_close = strstr(said, "Too close to swing") != nullptr && strstr(said, "A chain round") == nullptr;
+    g->debug(43, 15);
+    run(10, {});
+    const int marks0 = down().marks;
+    said[0] = 0;
+    run(1, tap);
+    for (int k = 0; k < 20 && !strstr(said, "trail is clear"); ++k) {
+        run(30, {});
+    }
+    const Down b = down();
+    const int pay = b.marks - marks0;
+    const bool paid = strstr(said, "A chain round the fallen trunk") && strstr(said, "trail is clear");
+    float cleared = 1e9f;
+    for (int k = 0; k <= 10; ++k) {  // (all along it)
+        const V3 p = b.root + (b.top - b.root) * (float(k) / 10);
+        cleared = std::min(cleared, w->trail_distance(p.x, p.z));
+    }
+    g->debug(43, 6);
+    const float from2 = along(down());
+    run(30 * 5, go);
+    const bool past = from2 * along(down()) < 0;
+    g->debug(43, 15);  // (tried again, from the other side: no more pay)
+    run(10, {});
+    const int marks1 = down().marks;
+    run(1, tap);
+    run(30 * 10, {});
+    const int again = down().marks - marks1;
+    // kept in the save; there the same day, far off; gone the next morning, once the truck is away
+    static uint8_t kept[2048];
+    const int kn = g->save(kept, sizeof(kept));
+    auto h = games::make_ridgeback();
+    h->reset(2, false);
+    const int ka = h->load(kept, kn) ? record_at(kept, kn, TAG_FALLEN) : -1;
+    uint8_t back[2048];
+    const int bn = h->save(back, sizeof(back)), ba = record_at(back, bn, TAG_FALLEN);
+    const bool saved = ka >= 0 && ba >= 0 && kept[ka] == 1 && memcmp(kept + ka, back + ba, 23) == 0 && back[ba + 21] == 255;
+    auto far_off = [&]() {  // (back at the spot it started from, or a trail point well away)
+        n = g->save(blob, sizeof(blob));
+        V3 p = spot;
+        for (int i = 0; i < w->trail_count() && flat(p, m) < 80; ++i) {
+            p = games::rb::region_at(pts[i].z) == games::rb::AUTUMN && flat(pts[i], m) > 80 && flat(pts[i], m) < 200 ? pts[i] : p;
+        }
+        poke<float>(blob, TRUCK_AT, p.x), poke<float>(blob, TRUCK_AT + 4, p.z), blob[SPOT] = 1;
+        g->load(blob, n);
+        run(5, {});
+    };
+    far_off();
+    const bool same_day = down().on;
+    g->debug(43, 12);  // (by it again)
+    g->debug(3, 99);   // to past midnight
+    run(30 * 16, {});
+    g->debug(3, 30);  // the next morning
+    run(5, {});
+    const bool next_day_near = down().on;  // (left while the truck is near it)
+    far_off();
+    const bool gone = !down().on;
+    printf("    after a gale: a %s trunk %.1f m long, its middle %.1f m off a trail %.0f m %s (ends %.1f and %.1f m off, "
+           "%.2f slant, %d trees by it); driven at from %.0f m it held the truck %.1f m off; hooked from 6 m: too close %s; "
+           "from 15 m: +%d Marks, the trunk %.1f m off the trail, driven past %s; again +%d; saved %s, there the same day %s, "
+           "the next morning %s by it, %s away; %d message(s) too long\n",
+           a.kind ? "birch" : "pine", len, on_trail, off, where, root_off, top_off, slant, trees, fabsf(from), nearest, too_close ? "said" : "not said",
+           pay, cleared, past ? "yes" : "no", again, saved ? "yes" : "no", same_day ? "yes" : "no", next_day_near ? "there" : "gone", gone ? "gone" : "there",
+           unfit);
+    check(lies && held_off && too_close && paid && pay > 0 && pay < 100 && cleared > 2.4f && past && again == 0 && saved && same_day && next_day_near &&
+          gone && unfit == 0,
+          "a gale leaves a tree down across a woodland trail: in the way till the winch swings it off, for small pay; gone the next day");
+}
+
+// Places that look as their names say: The Snowcat, The Lost Bus and The Hay Wain each their own (all three were the
+// same teal pickup), Old Windpump a windpump (a fire lookout), Ivy Bridge its own bridge (the desert's red arch), a
+// lookout still a lookout; every look some name's. In the first land and 24 more (half of mixed places) each place's
+// look is its name's, the looks a land's places have built for it and no others (built again, the first land holds
+// what it held), the first land's in about 32 KB, any land's in 60 KB. Debug op 44 sets the truck down before each.
+void named_looks()
+{
+    using games::rb::Scenery;
+    using games::rb::site_look;
+    using games::rb::site_name;
+    auto named = [](const char *name) {  // a name's look (-1: no such name)
+        for (int i = 0; i == 0 || site_name(i) != site_name(i - 1); ++i) {
+            if (!strcmp(site_name(i), name)) {
+                return site_look(i);
+            }
+        }
+        return -1;
+    };
+    const int snowcat = named("The Snowcat"), bus = named("The Lost Bus"), wain = named("The Hay Wain"), windpump = named("Old Windpump"),
+              ivy = named("Ivy Bridge"), lookout = named("Bear Hill Lookout");
+    bool used[Scenery::NLOOKS] = {}, seen[Scenery::NLOOKS] = {};
+    int names = 0, with_look = 0;
+    for (int i = 0; i == 0 || site_name(i) != site_name(i - 1); ++i, ++names) {
+        used[site_look(i)] = true;
+        with_look += site_look(i) != 0 ? 1 : 0;
+    }
+    std::unique_ptr<games::rb::World> w(new games::rb::World);
+    std::unique_ptr<Scenery> sc(new Scenery);
+    int places = 0, own = 0, wrong = 0, first_own = 0;
+    size_t first_bytes = 0, most = 0, least = 1 << 30, sum = 0;
+    for (int k = -1; k < 24; ++k) {
+        int lands = 0;
+        const uint32_t seed = k < 0 ? games::rb::FIRST_LAND : later_land(k, &lands);
+        w->build(seed, k < 0 ? 0 : land_rough(lands), k % 2 == 0);
+        sc->build(*w);
+        int here = 0;
+        for (int s = 0; s < w->site_count(); ++s) {
+            const int look = site_look(w->site(s).name);
+            ++places, wrong += sc->look(s) == look ? 0 : 1;
+            if (look != 0) {
+                ++here, seen[look] = true;
+            }
+        }
+        own += here;
+        const size_t bytes = sc->look_bytes();
+        if (k < 0) {
+            first_own = here, first_bytes = bytes;
+        }
+        most = std::max(most, bytes), least = std::min(least, bytes), sum += bytes;
+    }
+    w->build(games::rb::FIRST_LAND, 0);
+    sc->build(*w);
+    const size_t again = sc->look_bytes();
+    int unused = 0, unseen = 0;
+    for (int k = 1; k < Scenery::NLOOKS; ++k) {
+        unused += used[k] ? 0 : 1, unseen += seen[k] ? 0 : 1;
+    }
+    auto g = games::make_ridgeback();  // (a new game: its first region open)
+    g->reset(1, false);
+    welcomed(*g);
+    int set = 0, near = 0, open = 0;
+    for (int s = 0; s < w->site_count(); ++s) {
+        if (sc->look(s) == 0 || w->site(s).region != 0) {
+            continue;
+        }
+        const games::rb::Site &site = w->site(s);
+        const bool tall = site.kind == games::rb::TOWER || site.kind == games::rb::ARCH || site.kind == games::rb::GIANT;
+        if (g->debug(44, open++)) {
+            const Where at = where(*g);
+            const float d = sqrtf((at.x - site.p.x) * (at.x - site.p.x) + (at.z - site.p.z) * (at.z - site.p.z));
+            ++set, near += fabsf(d - (tall ? 18.f : 10.f)) < 1.5f && fabsf(at.speed) < 0.3f && at.up > 0.9f ? 1 : 0;
+        }
+    }
+    const bool past = g->debug(44, open);
+    printf("    %d of %d names have a look of their own (%d looks, %d used by none): The Snowcat %d, The Lost Bus %d, The Hay Wain %d, "
+           "Old Windpump %d, Ivy Bridge %d, Bear Hill Lookout %d; %d of %d places in 25 lands with their own (%d unlike their names', "
+           "%d looks never met); the first land's %d in %zu B (again %zu B), any land's %zu-%zu B (%zu mean); op 44 set down before "
+           "%d of the first region's %d (%d at rest out in front), none past them %s\n",
+           with_look, names, Scenery::NLOOKS - 1, unused, snowcat, bus, wain, windpump, ivy, lookout, own, places, wrong, unseen, first_own, first_bytes,
+           again, least, most, sum / 25, set, open, near, past ? "no" : "yes");
+    check(snowcat > 0 && bus > 0 && wain > 0 && snowcat != bus && bus != wain && wain != snowcat && windpump > 0 && ivy > 0 && lookout == 0 &&
+          unused == 0 && wrong == 0 && unseen == 0 && first_own >= 10 && first_bytes <= 36000 && again == first_bytes && most <= 60000 && open >= 2 &&
+          set == open && near == open && !past,
+          "named places look as their names say (a snowcat, a bus, a hay wain, a windpump, an ivy bridge), each land's looks built for it alone");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3742,6 +4254,12 @@ int main()
     counted_one();
     grip_dots();
     far_outlines();
+    flag_set_downs_in_storms();
+    falls_by_their_rivers();
+    falls_heard();
+    storm_front();
+    gale_trunk();
+    named_looks();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

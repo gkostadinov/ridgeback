@@ -11,13 +11,21 @@ namespace rb {
 // whose ground under all of the truck, rocks included, is level enough and dry (above the river: water() answers for
 // its dry banks too), the nearest and most level, about as high as at p (never up a bank, a free climb, nor down a
 // cliff), clear of trunks, no steeper than the tyres hold it braked on that ground (on ice, snow or mud a slope it
-// would stand on on rock slides it away: any such only when nothing else is in reach, s.holds false), short of a
-// closed pass, and not by a spot it slid from (n_slid of them). s.level false: none.
+// would stand on on rock slides it away: any such only when nothing else is in reach, s.holds false; in a storm, with
+// its strongest gust shoving it as well), short of a closed pass, and not by a spot it slid from (n_slid of them).
+// s.level false: none.
 Ridgeback::SetDown Ridgeback::set_down_spot(V3 p, float yaw0, float reach, bool across, const V3 *to, float keep_off, const V3 *slid, int n_slid)
 {
     SetDown s{p, yaw0, world_.ground(p.x, p.z), false, false};
     float best = 1e9f;
     const float g0 = s.top, zmax = world_.open_regions < NREGIONS ? BAND * float(world_.open_regions) - 5 : 1e9f;  // (short of a closed pass's bar)
+    // (a storm's strongest gust, as the slope it adds: blowing from either end of the wind's slow swings, as it may
+    // in the minutes the truck stands there)
+    V3 shove[4];
+    const int n_shove = weather_.storm > 0 ? 4 : 0;
+    for (int k = 0; k < n_shove; ++k) {
+        shove[k] = storm_push(wind_in(1, (k & 1) ? 1.f : -1.f, (k & 2) ? 1.f : -1.f), 1) * (1 / (9.81f * truck_.spec.mass));
+    }
     auto trunk = [&](float x, float z) {
         const int bi = int(floorf(x / (CELL * 3))), bj = int(floorf(z / (CELL * 3)));
         for (int j = bj - 1; j <= bj + 1; ++j)
@@ -59,7 +67,12 @@ Ridgeback::SetDown Ridgeback::set_down_spot(V3 p, float yaw0, float reach, bool 
                 float steep = 0;
                 for (int q = 0; q < 2; ++q) {
                     const float *h = q ? wg : wh;
-                    steep = std::max(steep, sqrtf(sq((h[2] + h[3] - h[0] - h[1]) / (2 * 2.9f)) + sq((h[1] + h[3] - h[0] - h[2]) / (2 * 2.f))));
+                    const float along = (h[2] + h[3] - h[0] - h[1]) / (2 * 2.9f), side = (h[1] + h[3] - h[0] - h[2]) / (2 * 2.f);
+                    const float dx = -(along * sy + side * cy), dz = side * sy - along * cy;  // (downhill, on the map)
+                    steep = std::max(steep, sqrtf(dx * dx + dz * dz));
+                    for (int k = 0; k < n_shove; ++k) {
+                        steep = std::max(steep, sqrtf(sq(dx + shove[k].x) + sq(dz + shove[k].z)));
+                    }
                 }
                 const float slip = std::max(0.f, steep - 0.6f * grip);
                 const float cost = near + (hi - lo > 0.85f ? 6.f : 0.f) + 10 * std::max(0.f, hi - g0 - 1) + 1.5f * std::max(0.f, g0 - hi - 2) + (slip > 0 ? 100 + 60 * slip : 0.f);
@@ -75,11 +88,13 @@ Ridgeback::SetDown Ridgeback::set_down_spot(V3 p, float yaw0, float reach, bool 
 // The truck set down at s, above the highest ground under it (never into a bank or a rock: the body would be thrown
 // out of it), and settled there braked, stepped as drive() steps it (out of the trees and buildings it was set down
 // in, too); whether it then stands still on its wheels (a second more, still for the last half of it: else it is
-// sliding or rolling away).
-bool Ridgeback::set_down(const SetDown &s)
+// sliding or rolling away), in a storm against its strongest gust; *slide: how far it went in that half second.
+bool Ridgeback::set_down(const SetDown &s, float *slide)
 {
     truck_.place({s.at.x, s.top + 1.1f, s.at.z}, s.yaw);
     truck_.ctl.steer = truck_.ctl.throttle = 0, truck_.ctl.brake = 1;
+    const V3 push = truck_.push;
+    truck_.push = storm_push(wind_in(1, sinf(time_ * 0.31f), sinf(time_ * 0.17f)), 1);
     V3 half{0, 0, 0};
     for (int k = 0; k < 90 + 120; ++k) {
         truck_.step(STEP, world_);
@@ -93,17 +108,23 @@ bool Ridgeback::set_down(const SetDown &s)
         }
     }
     const bool still = flat_dist(truck_.p, half) < 0.04f && truck_.by.y > 0.6f;
+    if (slide) {
+        *slide = truck_.by.y > 0.6f ? flat_dist(truck_.p, half) : 1e9f;
+    }
     truck_.v = truck_.w = V3{0, 0, 0};
+    truck_.push = push;
     return still;
 }
 
 // The truck set down near p (as set_down_spot), on the best spot where it then stands still: four tried at most,
 // each under two seconds of the physics (about 0.5 ms on a desktop), and further out (twice the reach) when there is
-// nowhere it would hold within reach. Nowhere near level enough even there: at p, set down high and let it settle.
+// nowhere it would hold within reach; none of the four still (a storm's gusts on a steep slope), the one it slid
+// least on. Nowhere near level enough even there: at p, set down high and let it settle.
 void Ridgeback::set_down_near(V3 p, float yaw0, float reach, bool across, const V3 *to, float keep_off)
 {
     V3 slid[3];
-    float r = reach;
+    SetDown least{};
+    float r = reach, least_slide = 1e9f;
     for (int n = 0;;) {
         SetDown s = set_down_spot(p, yaw0, r, across, to, keep_off, slid, n);
         if (!s.holds && r == reach) {
@@ -113,7 +134,17 @@ void Ridgeback::set_down_near(V3 p, float yaw0, float reach, bool across, const 
         if (!s.level) {
             s.top = world_.ground(p.x, p.z) + 0.6f;
         }
-        if (set_down(s) || !s.level || n == 3) {
+        float slide;
+        if (set_down(s, &slide) || !s.level) {
+            return;
+        }
+        if (slide < least_slide) {
+            least = s, least_slide = slide;
+        }
+        if (n == 3) {
+            if (least_slide < slide) {
+                set_down(least);
+            }
             return;
         }
         slid[n++] = s.at;
@@ -291,6 +322,13 @@ bool Ridgeback::find_anchor(V3 *out, int *what, float *trunk) const
             }
         }
     }
+    if (fallen_.on && fallen_.swung < 1) {  // a gale's fallen trunk in view wins too (to swing off the trail)
+        const float before = best;
+        consider(fallen_hook());
+        if (best < before) {
+            best -= 10;
+        }
+    }
     for (const Meteorite &m : meteors_) {  // a meteorite in view wins (one too heavy says so when hooked)
         if (m.on) {
             const float before = best;
@@ -353,7 +391,7 @@ void Ridgeback::winch()
     }
     if (truck_.winch_on) {
         truck_.winch_on = truck_.reeling = false;
-        hooked_ = -1, stranded_hooked_ = false;
+        hooked_ = -1, stranded_hooked_ = false, fallen_.hooked = false;
         tow_ = tow_free_ ? tow_ : -1;
         events_ |= EV_CLUNK;
         toast("Winch released");
@@ -364,6 +402,19 @@ void Ridgeback::winch()
     if (job_.kind == J_RECOVER && length(stranded_ - truck_.p) < 6.5f && dot(norm(stranded_ - cam_.pos), cam_.fwd) > 0.55f) {
         toast("Too close to drag it: back off to 7 m or more, then hook it");
         return;
+    }
+    if (fallen_.on && fallen_.swung < 1 && length(fallen_hook() - truck_.p) <= reach && dot(norm(fallen_hook() - cam_.pos), cam_.fwd) > 0.55f) {
+        const V3 u = fallen_.top - fallen_.root;  // (a fallen trunk in view: its swing round well clear of the truck)
+        const float left = fallen_turn(truck_.p - fallen_hook());
+        bool hits = false;
+        for (int k = 1; k <= 12 && !hits; ++k) {
+            const float a = left * float(k) / 12;
+            hits = fallen_hits(fallen_.root + V3{u.x * cosf(a) - u.z * sinf(a), 0, u.x * sinf(a) + u.z * cosf(a)}, 2.3f);
+        }
+        if (hits) {
+            toast("Too close to swing it round: back off to 15 m or so, then hook it");
+            return;
+        }
     }
     int what = 0;
     float trunk = 0;
@@ -391,6 +442,12 @@ void Ridgeback::winch()
             toast("Hooked the old wreck: reel it in to drag it free");
             return;
         }
+    }
+    fallen_.hooked = fallen_.on && fallen_.swung < 1 && length(fallen_hook() - anchor) < 0.5f;
+    if (fallen_.hooked) {
+        fallen_.blocked = false;
+        toast("A chain round the fallen trunk: reel it in to swing it off the trail");
+        return;
     }
     static const char *const TREE[5] = {"pine", "birch", "cactus", "bush", "pine"};
     if (hooked_ >= 0) {

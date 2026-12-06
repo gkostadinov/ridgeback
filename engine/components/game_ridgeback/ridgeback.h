@@ -124,7 +124,7 @@ inline float post_lamp_height(int region)
 struct Tree {
     V3 base;
     float h;
-    uint8_t kind;  // 0 pine, 1 birch, 2 cactus, 3 bush, 4 snowy pine
+    uint8_t kind;  // 0 pine, 1 birch, 2 cactus, 3 bush, 4 snowy pine, 5 broadleaf (a named giant's)
     uint32_t tone, seed;
 };
 struct Rock {
@@ -147,6 +147,7 @@ struct CellInfo {
     Rock rk;
     mutable uint16_t lit[2];   // each triangle lit (before fog), for the light of
     mutable uint16_t lit_for;  // this light version (Scenery's; 0: none yet)
+    uint8_t stream;            // a falls' pool or stream in it (its triangles' colour: the water's): 1 + its index (0: none)
 };
 struct TreeSlot {
     bool has;
@@ -230,6 +231,32 @@ public:
     }
     // The nearest camp (in a region, or in any region open: below open_regions).
     int nearest_camp(V3 p, int region = -1) const;
+    // A falls' stream (World::build): from the pool at its foot down to its river and a little way into the water (a
+    // dry river: to a pool on its bed; a falls in a hollow: only its pool), its course on the ground (p's y: 0), the
+    // falls turned to face down it; its box (x0, z0 - x1, z1), its pools in it. The cells it crosses have its water's
+    // colour (World::cell: no more to draw).
+    struct Stream {
+        static constexpr int N = 7;
+        static constexpr float HALF = 0.75f;  // its half width by the pool (a third wider at the river)
+        V3 p[N];
+        float yaw;  // the falls' heading (+z of its frame: sin, cos): toward the river
+        float x0, z0, x1, z1;
+        int site;
+        bool dry;  // the river dry where it comes to it (its water low there): it ends in a pool in the bed
+    };
+    static constexpr int MAX_STREAMS = 8;
+    int stream_count() const
+    {
+        return n_streams_;
+    }
+    const Stream &stream(int k) const
+    {
+        return streams_[k];
+    }
+    // How a place's buildings stand: a falls faces its river, down its stream; the rest as site_yaw has them (and a
+    // falls' trail end and a truck's spot by it are still site_yaw's).
+    float place_yaw(int s) const;
+    int stream_at(float x, float z) const;  // a falls' pool or stream there (its water): its index (-1: none)
     int challenge_count() const
     {
         return n_challenges_;
@@ -451,6 +478,10 @@ private:
     void make_posts();  // the land's own noise (its ground, mud, rock fields and woods); the first land's is 0
     Site sites_[MAX_SITES];
     int n_sites_ = 0;
+    Stream streams_[MAX_STREAMS];
+    int n_streams_ = 0;
+    void make_streams();
+    float pool_h(float x, float z, float h) const;
     static constexpr int MAX_KNOLLS = 4;  // a region's lookouts and overlooks, on knolls
     float knoll_x_[NREGIONS][MAX_KNOLLS] = {}, knoll_z_[NREGIONS][MAX_KNOLLS] = {}, knoll_h_[NREGIONS][MAX_KNOLLS] = {};
     int n_knolls_[NREGIONS] = {};
@@ -618,6 +649,8 @@ struct Weather {
     float rain = 0, snow = 0, dust = 0, cloud = 0;  // 0..1 each
     float storm = 0;  // a storm's strength (0..1: building, raging, clearing)
     float flash = 0;  // lightning now (1 at the strike, gone in a fifth of a second)
+    float front = 0;      // a storm coming: its front on the skyline upwind (0..1 over its last two minutes; gone as it breaks)
+    float far_flash = 0;  // lightning in that front, far off (1 at the strike, gone in a quarter second)
 };
 // What a frame shows, set by the game.
 // A meteorite: a fallen star, glowing, to be winched out of the ground.
@@ -665,6 +698,9 @@ struct View {
     V3 tow_p{0, 0, 0}, tow_hitch{0, 0, 0};
     float tow_yaw = 0;
     bool tow_strap = false;  // on the strap: a line from the truck's hitch to it
+    bool fallen_on = false;  // a gale's fallen trunk: its ends on the ground (its root plate's, its crown's), its kind
+    V3 fallen_root{0, 0, 0}, fallen_top{0, 0, 0};
+    uint8_t fallen_kind = 0;  // (0 a pine, 1 a birch)
     bool beacon_on = false;  // where the job leads: a beam of light over it
     V3 beacon_at{0, 0, 0};
     bool ghost_on = false;  // the trail board's leader, where they were this far into their run
@@ -706,6 +742,13 @@ public:
     static constexpr float DRAW = 38, NEAR = 17;  // how far the land goes; full detail within NEAR
     static constexpr int FAR_TREES = 64;  // the far land's trees in outline, at most (while the frames have time)
     static constexpr float OUTER_EXTRA = 200, OUTER_MAX = 330;  // the outer ring's reach past the far land, and at most
+    // A place's own look, by its name (site_look): 0 its kind's model. This land's looks are built, the others hold nothing.
+    static constexpr int NLOOKS = 26;
+    int look(int s) const
+    {
+        return site_look_[s];
+    }
+    size_t look_bytes() const;  // what this land's looks hold
 
 private:
     Sky sky_;
@@ -798,6 +841,7 @@ private:
     void draw_post(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);    // a trail's marker
     void draw_bridge(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);  // a trail's rails over a ravine
     void draw_tow(uint16_t *fb, const Camera &cam, World &w, const View &v);                       // a wreck being salvaged
+    void draw_fallen(uint16_t *fb, const Camera &cam, World &w, const View &v);                    // a gale's fallen trunk
     void draw_animal(uint16_t *fb, const Camera &cam, World &w, const View &v, const Animal &a, float dist);
     // The far land from r0 to r1 (m), far first, over the sky and under the near land.
     void draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v, float r0, float r1);
@@ -825,6 +869,9 @@ private:
     Model trailhead_;
     Model cabin_open_;  // a cabin put back in use
     Model stranded_;    // an old work truck stuck in the mud
+    Model fallen_[2];   // a gale's fallen trunk, a pine's and a birch's: its root plate at the origin, lying along +z
+    Model looks_[NLOOKS];                // the named places' own looks (0: none)
+    uint8_t site_look_[MAX_SITES] = {};  // each place's
 };
 
 // ---- the game's facts, shared by the files ------------------------------------------------------
@@ -839,7 +886,8 @@ const PartInfo &part_info(int p);
 const char *site_kind_name(int k);
 const char *site_name(int i);  // by Site::name
 const char *site_lore(int i);  // a line of its story
-float site_yaw(int s);  // how a site's buildings stand (the draw and the game agree)
+int site_look(int i);          // its own look (Scenery's), if its name says more than its kind: 0 its kind's model
+float site_yaw(int s);  // where a site's trail ends (a truck's spot) and how its buildings stand: a falls' World::place_yaw
 
 }  // namespace rb
 }  // namespace games

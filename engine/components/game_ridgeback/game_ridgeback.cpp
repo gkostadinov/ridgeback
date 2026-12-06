@@ -613,6 +613,14 @@ void Ridgeback::save_records(Writer &w) const
     // drawing
     // how it looks
     // the world's places and weather
+    put_record(w, TAG_FALLEN, [&](Writer & o) {  // a gale's fallen trunk (none: only its 0)
+        o.put(uint8_t(fallen_.on ? 1 : 0));
+        if (fallen_.on) {
+            o.put(fallen_.root.x), o.put(fallen_.root.z), o.put(fallen_.top.x), o.put(fallen_.top.z);
+            o.put(fallen_.day);
+            o.put(uint8_t(fallen_.swung * 255 + 0.5f)), o.put(fallen_.kind);
+        }
+    });
     // sound
     // the app's settings
     put_record(w, TAG_BUILD, [](Writer & o) {  // (the build that wrote it)
@@ -670,6 +678,18 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
     // drawing
     // how it looks
     // the world's places and weather
+    case TAG_FALLEN: {  // (where it lay: on the ground as this land has it)
+        const bool on = r.get<uint8_t>() != 0;
+        const float rx = r.num(HALF_W, 1e9f), rz = r.num(WORLD_Z, 1e9f), tx = r.num(HALF_W, 1e9f), tz = r.num(WORLD_Z, 1e9f);
+        const uint32_t day = r.get<uint32_t>();
+        const uint8_t swung = r.get<uint8_t>(), kind = r.get<uint8_t>();
+        const float len = sqrtf(sq(tx - rx) + sq(tz - rz));
+        if (on && r.ok && len > 6 && len < 14) {
+            fallen_.root = {rx, world_.ground(rx, rz), rz}, fallen_.top = {tx, world_.ground(tx, tz), tz};
+            fallen_.day = day, fallen_.swung = float(swung) / 255, fallen_.kind = uint8_t(kind & 1), fallen_.on = true;
+        }
+        break;
+    }
     // sound
     // the app's settings
     case TAG_BUILD: {
@@ -699,6 +719,7 @@ void Ridgeback::reset_records()
     // drawing
     // how it looks
     // the world's places and weather
+    fallen_ = Fallen{};
     // sound
     // the app's settings
     save_build_ = 0;  // (none: a build from before it)
@@ -907,6 +928,7 @@ void Ridgeback::render(uint16_t *fb)
     v.salvaged = salvaged_;
     v.tow = tow_, v.tow_p = tow_p_, v.tow_yaw = tow_yaw_, v.tow_strap = tow_ >= 0 && tow_free_;
     v.tow_hitch = truck_.at({0, 0.4f, -2.3f});
+    v.fallen_on = fallen_.on, v.fallen_root = fallen_.root, v.fallen_top = fallen_.top, v.fallen_kind = fallen_.kind;
     v.beacon_on = pin_on_ || (job_.kind != J_NONE && !(job_.kind == J_RECOVER && flat_dist(stranded_, truck_.p) < 30));
     v.beacon_at = pin_on_ ? pin_ : job_spot();
     v.stranded_on = job_.kind == J_RECOVER || stranded_leave_ > 0, v.stranded = stranded_, v.stranded_yaw = stranded_yaw_;
@@ -1155,6 +1177,14 @@ void Ridgeback::hud(Hud *out) const
                              : reg == DESERT && night < 0.3f && weather_.dust < 0.5f ? 0.6f : 0.f;  // (the desert's insects)
         out->ambient_land = uint8_t(reg == DESERT ? 1 : reg == SNOW ? 2 : 0);
         out->ambient_crickets = night > 0.6f && reg != SNOW && weather_.rain < 0.3f ? 0.6f : 0.f;
+        float falls = 0;  // a falls: heard from about 120 m, roaring within 14
+        for (int s = 0; s < world_.site_count(); ++s) {
+            const float d = std::max(1.f, flat_dist(world_.site(s).p, truck_.p));
+            if (world_.site(s).kind == FALLS && d < 120) {
+                falls = std::max(falls, std::min(1.f, 14 / d) * smoothstep(120, 70, d));
+            }
+        }
+        out->ambient_falls = falls;
         // round the truck: the tyres on what they roll on (the most wheels' ground), water, the winch
         int kinds[8] = {}, best = 0, on = 0;
         for (const VehicleWheel &wh : truck_.wheel) {
@@ -1423,6 +1453,84 @@ bool Ridgeback::debug(int op, int arg)
         eye_set_ = false, vista_cam_ = 0, rest_t_ = 0;
         return true;
     }
+    // the world's places and weather (40-49)
+    if (op == 44) {  // set down at rest before the arg-th place in an open region with a look of its own (by site order), facing it
+        int f = -1;
+        for (int s = 0, n = 0; s < world_.site_count() && f < 0; ++s) {
+            if (scenery_.look(s) != 0 && world_.site(s).region < world_.open_regions && n++ == arg) {
+                f = s;
+            }
+        }
+        if (f < 0) {
+            return false;
+        }
+        const int kind = world_.site(f).kind;
+        const float yaw = world_.place_yaw(f), out = kind == TOWER || kind == ARCH || kind == GIANT ? 18.f : 10.f;  // (a tall one whole)
+        const V3 p = world_.site(f).p + V3{sinf(yaw), 0, cosf(yaw)} * out;
+        menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
+        truck_.ctl = VehicleControls{};
+        truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, yaw + PI);
+        for (int k = 0; k < 90; ++k) {
+            truck_.step(STEP, world_);
+        }
+        truck_.v = truck_.w = V3{0, 0, 0};
+        eye_set_ = false, vista_cam_ = 0, rest_t_ = 0;
+        return true;
+    }
+    if (op == 42) {  // a gale's tree down across a woodland trail near the truck now, as one comes down (arg: its dice)
+        return fell_trunk(uint32_t(arg));
+    }
+    if (op == 43 && fallen_.on) {  // set down at rest on the trail arg m before the fallen trunk (on the truck's side), facing it
+        V3 way{0, 0, 1};
+        float side = 0;
+        world_.trail_distance(fallen_.root.x, fallen_.root.z, &way, &side);
+        const V3 at = fallen_.root - V3{way.z, 0, -way.x} * side;  // (where it lay across the trail: off its root, swung or not)
+        const float s = dot(truck_.p - at, way) < 0 ? -1.f : 1.f;
+        V3 p = at + way * (s * float(std::max(arg, 0))), on = way;
+        for (int k = 0; k < 3; ++k) {  // (on the trail where it bends)
+            float off = 0;
+            world_.trail_distance(p.x, p.z, &on, &off);
+            p = p - V3{on.z, 0, -on.x} * off;
+        }
+        on = on * (dot(at - p, on) < 0 ? -1.f : 1.f);
+        menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
+        truck_.ctl = VehicleControls{};
+        truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, atan2f(on.x, on.z));
+        for (int k = 0; k < 90; ++k) {
+            truck_.step(STEP, world_);
+        }
+        truck_.v = truck_.w = V3{0, 0, 0};
+        eye_set_ = false, vista_cam_ = 0, rest_t_ = 0;
+        return true;
+    }
+    if (op == 41) {  // a storm due in arg s (its front up the sky from two minutes before; said as it shows)
+        storm_t_ = -1, storm_wait_ = float(std::max(arg, 1)), storm_told_ = false;
+        weather_.storm = weather_.front = 0;
+        return true;
+    }
+    if (op == 40) {  // set down at rest arg m out from the nearest falls in an open region, down its stream, facing it
+        int f = -1;
+        for (int s = 0; s < world_.site_count(); ++s) {
+            const Site &site = world_.site(s);
+            if (site.kind == FALLS && site.region < world_.open_regions && (f < 0 || flat_dist(site.p, truck_.p) < flat_dist(world_.site(f).p, truck_.p))) {
+                f = s;
+            }
+        }
+        if (f < 0) {
+            return false;
+        }
+        const float yaw = world_.place_yaw(f);
+        const V3 p = world_.site(f).p + V3{sinf(yaw), 0, cosf(yaw)} * float(std::max(arg, 0));
+        menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
+        truck_.ctl = VehicleControls{};
+        truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, yaw + PI);
+        for (int k = 0; k < 90; ++k) {
+            truck_.step(STEP, world_);
+        }
+        truck_.v = truck_.w = V3{0, 0, 0};
+        eye_set_ = false, vista_cam_ = 0, rest_t_ = 0;
+        return true;
+    }
     if (op != 1 || world_.landform_count() == 0) {
         return false;
     }
@@ -1525,11 +1633,12 @@ void Ridgeback::new_expedition(uint32_t land, float rough, bool mixed)
     auto_low_ = auto_air_ = false;
     weather_ = weather_goal_ = Weather{};
     weather_wait_ = 90;
+    fallen_ = Fallen{};  // (a new land: no tree down)
     world_.wet = world_.drift = world_.fresh = 0, ground_told_ = 0;
     {
         // (the first a little sooner: within half a day to a day, at a time of its own each time the game starts)
         const float k = clock_us ? float(uint32_t(clock_us()) % 997) / 997.f : rng_.f();
-        storm_t_ = -1, storm_wait_ = (0.5f + 0.7f * k) * DAY;
+        storm_t_ = -1, storm_wait_ = (0.5f + 0.7f * k) * DAY, storm_told_ = false;
     }
     menu_ = Menu{};
     menu_kind_ = M_NONE;

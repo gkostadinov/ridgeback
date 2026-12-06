@@ -28,7 +28,8 @@ mixer (`games_audio.h`, `games::Mixer`). The mixer does the following:
   cable creaks as it strains, higher than the motor's whine and over it (the
   whine sits back a little as the cable strains).
 - **Sound bed:** wind with gusts, rain falling in separate drops (a light
-  hiss under them only in a downpour), birds and crickets. Each land its own
+  hiss under them only in a downpour), birds and crickets, and a falls'
+  roar as near as it is (the `falls` of `rb_audio_ambient()`). Each land its own
   (the `land` of `rb_audio_ambient()`): the woods' birds by day; the
   desert's dry insects by day (a buzz swelling and dying away) and a hawk far
   off now and then; the snow's cold wind, sifting snow in its gusts and
