@@ -202,7 +202,7 @@ struct Stillness {
     float peak_deg = 0, peak_dps = 0, peak_raw = 0;  // the most of each since the last log line (raw: a sample, not averaged)
     float lay[3] = {0, 0, 1};           // where it last lay still (a Resume waits for it lifted from there), and when
     int64_t lay_at = -10000000;
-    int64_t quiet_at = 0;               // the last touch, button or stick
+    int64_t quiet_at = 0;               // the last touch, button or stick (or the count's end)
     int64_t log_at = 0;
 };
 
@@ -1877,9 +1877,11 @@ void start_play(bool fresh)
 
 // Resume (a tap, the AI key): at once, unless tilt steers and the board lies still (the count would level the tilt to
 // it lying there, and lifting it would read as full pedal): then once it is lifted. Asked again while it waits: at once.
+// (The Joystick module, once it has learned its stick, steers in the tilt's place: at once.)
 void resume(int64_t now)
 {
-    if (S.prefs.tilt && !S.lift_wait && lying(now) && !lifted()) {
+    const bool tilt = S.prefs.tilt && !(S.stick.fitted && S.stick.stage == 2);
+    if (tilt && !S.lift_wait && lying(now) && !lifted()) {
         S.lift_wait = true;
         ESP_LOGI(TAG, "resume: once the board is lifted");
         return;
@@ -2498,6 +2500,7 @@ void game_task(void *)
             const float steer = dz(pad.lx), drive = pad.triggers ? pad.rt - pad.lt : -dz(pad.ly);
             if (steer != 0 || fabsf(drive) > 0.05f) {  // the sticks drive while they are moved (else touch or tilt does)
                 in.x = steer, in.y = drive, in.absolute = true;
+                S.still.quiet_at = now;  // (a player at the controller, however gently: not a board set down)
             }
             in.pad = true;
             if (fabsf(pad.rx) > 0.15f || fabsf(pad.ry) > 0.15f) {
@@ -2548,6 +2551,9 @@ void game_task(void *)
             }
         }
         stick_input(in, stick_pressed);
+        if (stick_on && (S.stick.x != 0 || S.stick.y != 0)) {
+            S.still.quiet_at = now;  // (a thumb on the stick, however light: not a board set down)
+        }
         if (S.module) {  // the Interaction module: pedals (the game asks for them)
             in.module = true, in.module_left = left, in.module_right = right;
             in.left = in.left || left, in.right = in.right || right;
@@ -2583,6 +2589,7 @@ void game_task(void *)
             break;
         case Mode::Ready:
             S.level_now = true;  // the tilt levels to the board as held until the count ends
+            S.still.quiet_at = now;  // (a set-down's wait starts as play does: the count is no board left alone)
             if ((S.ready_left -= dt) <= 0) {
                 S.mode = Mode::Play;
             }
