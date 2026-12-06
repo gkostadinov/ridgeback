@@ -303,6 +303,26 @@ bool Ridgeback::target(V3 *t) const
     return false;
 }
 
+// With nothing to follow, what the compass suggests (dimmed): below a quarter tank the nearest camp, else the trail of
+// the day's sign (not yet run today).
+bool Ridgeback::guide(V3 *t) const
+{
+    if (fuel_ < 0.25f * tank()) {
+        const int b = nearest_base(truck_.p);
+        if (b < 0 || flat_dist(world_.site(b).p, truck_.p) < 18) {
+            return false;  // (there already)
+        }
+        *t = world_.site(b).p;
+        return true;
+    }
+    const int d = daily_done_ != daily_key() ? daily_trail() : -1;
+    if (d < 0 || flat_dist(world_.challenge(d).flag[0], truck_.p) < 8) {
+        return false;
+    }
+    *t = world_.challenge(d).flag[0];
+    return true;
+}
+
 // The tilt gauge, beside the minimap when the truck leans: the truck from behind (roll) and from the
 // side (pitch), amber past 30 degrees, red (blinking) past 38: a rollover warned before it comes.
 void Ridgeback::draw_tilt(uint16_t *fb) const
@@ -407,7 +427,8 @@ void Ridgeback::draw_spot(uint16_t *fb) const
 void Ridgeback::draw_compass(uint16_t *fb) const
 {
     V3 t;
-    if (!target(&t)) {
+    const bool sure = target(&t);
+    if (!sure && !guide(&t)) {
         return;
     }
     const float want = atan2f(t.x - truck_.p.x, t.z - truck_.p.z), have = atan2f(cam_.fwd.x, cam_.fwd.z);
@@ -422,7 +443,7 @@ void Ridgeback::draw_compass(uint16_t *fb) const
         back[i] = {CX + x * 1.35f, CY + y * 1.35f};
     }
     fill_poly(fb, back, 3, rgb(30, 20, 10));
-    fill_poly(fb, tri, 3, rgb(255, 170, 70));
+    fill_poly(fb, tri, 3, sure ? rgb(255, 170, 70) : rgb(160, 120, 75));  // (a suggestion: dimmer)
 }
 
 // The map opens: each 20 m cell's colour worked out once (the world waits while it is up): the land's

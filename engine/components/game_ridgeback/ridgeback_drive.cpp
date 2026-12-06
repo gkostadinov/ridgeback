@@ -1179,7 +1179,13 @@ void Ridgeback::progress(float dt)
     // (the pedal the player presses: a dead engine never takes it up, so ctl.throttle stays 0)
     const bool again = stage == 3 && fuel_stage_ == 3 && low_fuel_warned_ <= 0 && (fabsf(last_y_) > 0.3f || fabsf(pedal_) > 0.3f);
     if ((stage > fuel_stage_ || again) && vista_cam_ < 0.3f) {
-        toast(stage == 3 ? "Out of fuel: %s for a jerry can or a tow" : stage == 2 ? "Fuel very low: a camp or a jerry can soon" : "Fuel low", act(false));
+        const int base = nearest_base(truck_.p);  // (named: with nothing else to follow, the compass points there)
+        if (stage == 3 || base < 0) {
+            toast(stage == 3 ? "Out of fuel: %s for a jerry can or a tow" : stage == 2 ? "Fuel very low: a camp or a jerry can soon" : "Fuel low", act(false));
+        } else {
+            toast(stage == 2 ? "Fuel very low: %s is %d m away, or a jerry can" : "Fuel low: the nearest fuel is at %s, %d m", site_name(world_.site(base).name),
+                  int(flat_dist(world_.site(base).p, truck_.p)));
+        }
         fuel_stage_ = stage, low_fuel_warned_ = 60;
         events_ |= EV_WARN;
     }

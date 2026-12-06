@@ -958,6 +958,7 @@ private:
     void draw_minimap(uint16_t *fb) const;
 
     bool target(V3 *t) const;
+    bool guide(V3 *t) const;  // with no target: what the compass suggests (dimmed)
 
     void draw_tilt(uint16_t *fb) const;
 

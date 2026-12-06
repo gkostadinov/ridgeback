@@ -255,7 +255,7 @@ void reveal()
     check(clear[0] && clear[1], "a part's reveal ends with its run: not on the title or the next driver's run");
 }
 
-constexpr int SAVE_FOUND = 505;  // (the save's trails found: after the explored map and the job)
+constexpr int SAVE_FUEL = 460, SAVE_FOUND = 505;  // (in the save: the fuel after the explored map; the trails found after the job)
 
 // A save loaded with these trails found, driven on the given day until the trail of the day is told: its name (and
 // the save after, if asked for).
@@ -348,6 +348,68 @@ void first_steps()
     check(on && !g2->menu()->open, "a save gone on with: no first card");
 }
 
+// The compass's arrow in a frame: its pixels in the bright colour (a target) and in the dimmer one (a suggestion).
+void compass_pixels(games::Game &g, int *bright, int *dim)
+{
+    static uint16_t fb[games::W * games::H];
+    g.render(fb);
+    auto c565 = [](int r, int gr, int b) {
+        return uint16_t(((r & 0xF8) << 8) | ((gr & 0xFC) << 3) | (b >> 3));
+    };
+    *bright = *dim = 0;
+    for (int y = 78 - 14; y <= 78 + 14; ++y) {  // (the compass: in the middle, under the status line)
+        for (int x = games::W / 2 - 14; x <= games::W / 2 + 14; ++x) {
+            *bright += fb[y * games::W + x] == c565(255, 170, 70);
+            *dim += fb[y * games::W + x] == c565(160, 120, 75);
+        }
+    }
+}
+
+// With nothing to follow, the compass suggests (dimmer): the trail of the day's sign, or below a quarter tank the
+// nearest camp, which the fuel's warning names; with a job, it points at the job.
+void compass_hints()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    static uint8_t blob[2048], low[2048];
+    const int n = g->save(blob, sizeof(blob));
+    const uint16_t found = 1;  // (the first trail found: the trail of the day)
+    const float fuel = 9;      // (of 50 L)
+    memcpy(blob + SAVE_FOUND, &found, 2);
+    memcpy(low, blob, size_t(n));
+    memcpy(low + SAVE_FUEL, &fuel, 4);
+    int bright[3], dim[3];
+    bool named = false;
+    for (int k = 0; k < 2; ++k) {
+        auto gk = games::make_ridgeback();
+        gk->reset(2, false);
+        gk->load(k ? low : blob, n);
+        Input drive;
+        drive.y = 1;
+        for (int i = 0; i < 30 * 4; ++i) {  // (away from the camp, then stopped)
+            gk->step(DT, i < 30 * 3 ? drive : Input{});
+            gk->take_events();
+            Hud h;
+            gk->hud(&h);
+            named = named || (k && strstr(h.toast, "Fuel low: the nearest fuel is at "));
+        }
+        compass_pixels(*gk, &bright[k], &dim[k]);
+    }
+    Input pick;
+    pick.choice = 0;  // the first card's job board, its first job
+    g->step(DT, {});
+    g->step(DT, pick);
+    g->step(DT, pick);
+    for (int i = 0; i < 10; ++i) {
+        g->step(DT, {});
+    }
+    compass_pixels(*g, &bright[2], &dim[2]);
+    printf("    the compass's pixels, bright and dim: the trail of the day %d, %d; low fuel %d, %d; a job %d, %d\n", bright[0], dim[0], bright[1], dim[1],
+           bright[2], dim[2]);
+    check(dim[0] > 10 && !bright[0] && dim[1] > 10 && !bright[1] && named, "nothing to follow: the compass suggests, dimmer (the trail of the day; low, a camp: named)");
+    check(bright[2] > 10 && !dim[2], "a job: the compass points at it");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -359,6 +421,7 @@ int main()
     reveal();
     daily_held();
     first_steps();
+    compass_hints();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
