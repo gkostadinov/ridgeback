@@ -1006,6 +1006,13 @@ private:
         return world_.site(s).kind != FALLS ? "stop facing it" : before ? "stop at its foot" : "go round to the river side";
     }
     int card_in_view(float far) const;  // a place found, its postcard not taken, in the middle of the view and at its moment
+    // A place in the land's set of postcards: any but a camp, and but a wreck hauled away whose postcard was not taken
+    // (nothing left where it lay to take; one taken before stays)
+    bool card_in_set(int s) const
+    {
+        const Site &site = world_.site(s);
+        return site.kind != CAMP && !(site.kind == WRECK && (salvaged_ >> s & 1) && !(cards_ >> s & 1));
+    }
     bool postcard();
     void postcards(float dt);
 

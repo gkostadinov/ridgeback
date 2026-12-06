@@ -2195,8 +2195,8 @@ int Ridgeback::card_in_view(float far) const
         const Site &site = world_.site(s);
         const V3 to{site.p.x - cam_.pos.x, 0, site.p.z - cam_.pos.z};
         const float d = flat_dist(site.p, truck_.p);
-        if (site.kind == CAMP || !(found_ >> s & 1) || (cards_ >> s & 1) || d >= bd || dot(norm(to + V3{1e-4f, 0, 0}), fwd) < 0.9f || !moment_now(s) ||
-                !card_here(s, cam_.pos)) {
+        if (!card_in_set(s) || s == tow_ || !(found_ >> s & 1) || (cards_ >> s & 1) || d >= bd || dot(norm(to + V3{1e-4f, 0, 0}), fwd) < 0.9f ||
+                !moment_now(s) || !card_here(s, cam_.pos)) {  // (a wreck on the winch or the strap: not where it lay)
             continue;
         }
         bd = d, best = s;
@@ -2216,7 +2216,7 @@ bool Ridgeback::postcard()
     postcards_ = std::min(postcards_ + 1, 65535);
     int all = 0;
     for (int i = 0; i < world_.site_count(); ++i) {
-        all += world_.site(i).kind != CAMP;
+        all += card_in_set(i);
     }
     const int pay = int(80 * REGION_PAY[site.region]);
     earn(pay);
@@ -2243,7 +2243,7 @@ void Ridgeback::postcards(float dt)
         const float d = flat_dist(site.p, truck_.p);
         if (d > 120) {
             card_told_ &= ~bit;
-        } else if (still && d < 70 && site.kind != CAMP && !(card_told_ & bit) && (found_ & bit) && !(cards_ & bit) && moment_now(s)) {
+        } else if (still && d < 70 && card_in_set(s) && s != tow_ && !(card_told_ & bit) && (found_ & bit) && !(cards_ & bit) && moment_now(s)) {
             card_told_ |= bit, still = false;
             char said[32];
             moment_said(s, said, sizeof(said));

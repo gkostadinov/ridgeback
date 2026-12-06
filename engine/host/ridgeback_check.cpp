@@ -5248,6 +5248,110 @@ void falls_trail_ends()
           "a falls' postcard where its trail ends: behind it the way round to its foot said, a tap none; before it, a tap takes it");
 }
 
+// A wreck's postcard once it is hauled away. Its card not taken, it leaves the land's set: nothing said there at its
+// moment, a tap takes none, the postcards card counts one fewer and lists it as hauled away. Taken before, it stays in
+// the set, taken. (The same wreck not hauled away: said, and taken.)
+void wreck_hauled_card()
+{
+    using namespace games::rb;
+    std::unique_ptr<World> w(new World);
+    w->build(FIRST_LAND, 0, false);
+    int wreck = -1, all = 0;
+    for (int i = 0; i < w->site_count(); ++i) {
+        all += w->site(i).kind != CAMP;
+        wreck = wreck < 0 && w->site(i).kind == WRECK ? i : wreck;
+    }
+    constexpr int AT_SALVAGED = SAVE_GEN + 3;  // (the wrecks hauled away, by place: after the land's make and count)
+    Input tap;
+    tap.action = true;
+    auto closed = [](games::Game & g) {
+        Input out;
+        out.choice = -2;
+        for (int k = 0; k < 8 && g.menu()->open; ++k) {
+            g.step(DT, out);
+        }
+        g.take_events();
+    };
+    auto told = [](games::Game & g, const char *words, int steps) {  // (a message with these words said in the next steps)
+        Hud h;
+        g.hud(&h);
+        uint32_t seq = h.toast_seq;
+        for (int t = 0; t < steps; ++t) {
+            g.step(DT, {});
+            g.take_events();
+            g.hud(&h);
+            if (h.toast_seq != seq) {
+                seq = h.toast_seq;
+                if (strstr(h.toast, words)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    auto visit = [&](games::Game & g, bool * said) { // (stopped facing it at its moment: said; taps a second apart, taken)
+        g.debug(67, wreck);
+        *said = told(g, " for a postcard", 600);
+        for (int k = 0; k < 3; ++k) {
+            g.step(DT, tap);
+            closed(g);
+            if (told(g, "A postcard: ", k < 2 ? 30 : 600)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    struct Card {
+        char title[32], sub[48], note[20];
+        bool whole;
+    };
+    auto card = [&](games::Game & g) {  // (the postcards card's title, and the wreck's row on its first page; its words whole)
+        g.debug(7, M_POSTCARDS);
+        Card c{};
+        snprintf(c.title, sizeof(c.title), "%s", g.menu()->title);
+#ifdef APP_FONT
+        c.whole = !card_cut(*g.menu());
+#else
+        c.whole = true;
+#endif
+        for (int r = 0; r < 5; ++r) {
+            if (!strcmp(g.menu()->row[r], site_name(w->site(wreck).name))) {
+                snprintf(c.sub, sizeof(c.sub), "%s", g.menu()->sub[r]);
+                snprintf(c.note, sizeof(c.note), "%s", g.menu()->note[r]);
+            }
+        }
+        closed(g);
+        return c;
+    };
+    bool said = false, said_hauled = true;
+    Scene a;
+    const bool loaded = a.load();
+    const bool took = visit(*a.g, &said);
+    const Card before = card(*a.g);
+    static uint8_t b[2048];
+    const int n = a.save(b);
+    poke<uint64_t>(b, AT_SALVAGED, uint64_t(1) << wreck);  // (taken, then hauled away)
+    auto g = games::make_ridgeback();
+    g->reset(2, false);
+    const bool reloaded = g->load(b, n);
+    const Card kept = card(*g);
+    Scene c;
+    poke<uint64_t>(c.blob, AT_SALVAGED, uint64_t(1) << wreck);  // (hauled away before)
+    const bool loaded2 = c.load();
+    const bool took_hauled = visit(*c.g, &said_hauled);
+    const Card gone = card(*c.g);
+    char one[32], none[32];
+    snprintf(one, sizeof(one), "Postcards \xC2\xB7 1 of %d", all);
+    snprintf(none, sizeof(none), "Postcards \xC2\xB7 0 of %d", all - 1);
+    printf("    the first land's first wreck: said %d, taken %d, \"%s\"; then hauled away: \"%s\" (%s, %s); hauled away first: said %d, taken %d, \"%s\" "
+           "(%s, \"%s\")\n",
+           said, took, before.title, kept.title, kept.sub, kept.note, said_hauled, took_hauled, gone.title, gone.sub, gone.note);
+    check(wreck >= 0 && loaded && said && took && !strcmp(before.title, one) && reloaded && !strcmp(kept.title, one) && !strcmp(kept.note, "taken") &&
+          loaded2 && !said_hauled && !took_hauled && !strcmp(gone.title, none) && !strncmp(gone.sub, "Hauled away", 11) && !gone.note[0] && gone.whole &&
+          kept.whole,
+          "a wreck hauled away untaken leaves the land's postcards (none said or taken there, counted one fewer); taken before, it stays");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -5334,6 +5438,7 @@ int main()
     outlines_go_first();
     settings_note();
     falls_trail_ends();
+    wreck_hauled_card();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

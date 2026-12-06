@@ -1277,8 +1277,8 @@ void Ridgeback::open_menu(MenuKind k)
     case M_POSTCARDS: {  // this land's places found, five a page: each one's moment, its postcard taken or not
         int found[MAX_SITES], n = 0, all = 0, taken = 0;
         for (int i = 0; i < world_.site_count(); ++i) {
-            if (world_.site(i).kind != CAMP) {
-                ++all, taken += int(cards_ >> i & 1);
+            if (world_.site(i).kind != CAMP) {  // (a wreck hauled away untaken: found, but out of the set)
+                all += card_in_set(i), taken += int(cards_ >> i & 1);
                 if (found_ >> i & 1) {
                     found[n++] = i;
                 }
@@ -1292,7 +1292,7 @@ void Ridgeback::open_menu(MenuKind k)
         for (int r = 0; r < 5 && page * 5 + r < n; ++r) {
             const int i = found[page * 5 + r];
             char sub[48];
-            snprintf(sub, sizeof(sub), "%s", moment_name(i));
+            snprintf(sub, sizeof(sub), "%s", card_in_set(i) ? moment_name(i) : "hauled away: no postcard now");
             sub[0] = char(toupper(sub[0]));
             row(r, false, cards_ >> i & 1 ? "taken" : "", "%s", site_name(world_.site(i).name));
             deco(r, ICON_CAMERA, sub);
