@@ -33,6 +33,7 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   frame, so the board settles instead of climbing on. The pause card says so,
   and the log line every ten seconds gives the chip's temperature and the step.
   `debug 90 N` (the dev RPC) adds N degrees to the reading, to try it.
+  `debug 91` plays the speaker's sweep (60 Hz to 2 kHz, app_rb_audio's).
 - **The camera (app_rb_camera):** open only while one of its cards is up: the
   title's photo card, or the paint shop's scan (the game asks with
   `Hud::scan`; the card shows the camera's view with a ring in its middle, the

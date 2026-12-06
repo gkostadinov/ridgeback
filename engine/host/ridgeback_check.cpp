@@ -5,12 +5,15 @@
 // for paint; a save in a new land goes on from the title (resume) as reset() and load() have it, its land made once,
 // and the title keeps the land. 30 steps a second with fixed seeds; exits non-zero when a check fails.
 //   cmake -S host -B build-host && cmake --build build-host && build-host/ridgeback-check
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <chrono>
 
 #include "game_ridgeback.h"
+#include "games_audio.h"
 
 namespace {
 
@@ -222,6 +225,49 @@ void records()
     check(loaded && na == n && nb == n && !memcmp(plain, skipped, size_t(n)), "a save's records: one from a later build is skipped, the rest kept");
 }
 
+// ---- the sound (the mixer, rendered here as the board's audio task would) ----
+
+// The share of a sound's energy above 300 Hz (a second-order high-pass): what a small speaker gives back of it.
+double above_300(const int16_t *x, int n)
+{
+    const double w = 2 * 3.14159265358979 * 300 / 48000, al = sin(w) / (2 * 0.7071), c = cos(w), a0 = 1 + al;
+    const double b0 = (1 + c) / 2 / a0, b1 = -(1 + c) / a0, a1 = -2 * c / a0, a2 = (1 - al) / a0;
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0, all = 0, high = 0;
+    for (int i = 0; i < n; ++i) {
+        const double v = x[i], y = b0 * v + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1, x1 = v, y2 = y1, y1 = y;
+        all += v * v, high += y * y;
+    }
+    return all > 0 ? high / all : 0;
+}
+
+// The sounds heard most sit low (a landing, a knock, the mud's suck at 100-150 Hz): each rings through its harmonics
+// too, so a good share of it is where the board's small speaker plays.
+void low_sounds()
+{
+    static games::Mixer m;
+    static int16_t buf[48000];
+    auto effect = [&](games::Sound s) {
+        m = games::Mixer{};
+        m.init(18000);
+        m.play(s);
+        m.mix(buf, 24000);
+        return above_300(buf, 24000);
+    };
+    const double thud = effect(games::SND_THUD), hit = effect(games::SND_HIT);
+    m = games::Mixer{};
+    m.init(18000);
+    games::AudioState mud;
+    mud.crunch = 0.8f, mud.ground = 3;
+    for (int at = 0; at < 48000; at += 256) {
+        m.set(mud);
+        m.mix(buf + at, std::min(256, 48000 - at));
+    }
+    const double sucks = above_300(buf, 48000);
+    printf("    above 300 Hz: a landing %.0f%%, a knock %.0f%%, mud %.0f%%\n", thud * 100, hit * 100, sucks * 100);
+    check(thud > 0.2 && hit > 0.2 && sucks > 0.2, "a landing, a knock and the mud are heard on a small speaker (a fifth of each above 300 Hz)");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -230,6 +276,7 @@ int main()
     scanned();
     lands();
     records();
+    low_sounds();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

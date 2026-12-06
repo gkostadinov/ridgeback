@@ -3,7 +3,10 @@
 The speaker (ES8311 at 48 kHz, through the BSP), playing the games engine's
 mixer (`games_audio.h`, `games::Mixer`). The mixer does the following:
 
-- **Effects:** short tunes of gliding notes and noise, two at once.
+- **Effects:** short tunes of gliding notes and noise, two at once. The low
+  ones (a landing, a knock) start with a mid-range hit and ring through their
+  2nd to 4th harmonics, as the mud's suck does: the small speaker gives back
+  little under 300 Hz, and the ear hears the low note in its harmonics.
 - **Engine:** a firing pulse at 70-220 Hz with grit when the tyres spin, and a
   winch motor's whine.
 - **Under the tyres:** a crunch for each surface (stones, dirt, mud with its
@@ -34,5 +37,9 @@ costs a few percent of a core.
   - Call `rb_audio_engine()`, `rb_audio_ambient()` and `rb_audio_world()`
     about every frame while their sounds should play. Each layer fades out
     about 0.3 s after its last call.
+- **The speaker's sweep:** `rb_audio_sweep()` (the app's `debug 91`) plays a
+  sine from 60 Hz to 2 kHz over 16 s, rising evenly by octaves (each logged as
+  it starts), with the mixer held meanwhile: to hear where the speaker's low
+  end gives out.
 - **Dependencies:** games_engine (the mixer), esp-mosaico-bsp
   (`bsp_audio_codec_speaker_init`), esp_timer.

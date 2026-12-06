@@ -22,7 +22,8 @@
 namespace {
 const char *TAG = "rb_audio";
 constexpr int RATE = 48000, BLOCK = 128;  // (2.7 ms a block: short bursts over the panel's sender, which runs below it)
-constexpr uint8_t WAKE = 0x60;  // a queue item: something started (else an effect's index)
+constexpr uint8_t WAKE = 0x60, SWEEP = 0x61;  // queue items: something started, the speaker's sweep (else an effect's index)
+constexpr float SWEEP_LOW = 60, SWEEP_HIGH = 2000, SWEEP_S = 16;
 
 uint32_t byte(float v)
 {
@@ -41,7 +42,44 @@ struct {
     games::Mixer mixer;
     int16_t mono[BLOCK];
     int16_t pcm[BLOCK * 2];
+    int sweep_at = -1;  // the sweep: samples into it (-1: none), its phase (of a turn) and the octave last logged
+    float sweep_phase = 0;
+    int sweep_octave = -1;
 } A;
+
+// The speaker's sweep, a block of it: the pitch rising evenly by octaves (exponentially), faded in and out over 50 ms.
+void sweep_block(int16_t *out)
+{
+    const int total = int(SWEEP_S * RATE);
+    const float t = float(A.sweep_at) / float(total), hz = SWEEP_LOW * powf(SWEEP_HIGH / SWEEP_LOW, t);
+    const int octave = int(log2f(hz / SWEEP_LOW));
+    if (octave != A.sweep_octave) {
+        A.sweep_octave = octave;
+        ESP_LOGI(TAG, "sweep: %d Hz", int(SWEEP_LOW) << octave);
+    }
+    const float step = hz / RATE, peak = float(A.amp) * 0.7f;
+    for (int i = 0; i < BLOCK; ++i, ++A.sweep_at) {
+        const float edge = float(std::min(A.sweep_at, total - A.sweep_at)) / (0.05f * RATE);
+        out[i] = int16_t(peak * std::min(1.f, std::max(0.f, edge)) * sinf(6.2831853f * A.sweep_phase));
+        A.sweep_phase += step;
+        A.sweep_phase -= floorf(A.sweep_phase);
+    }
+    if (A.sweep_at >= total) {
+        A.sweep_at = -1;
+        ESP_LOGI(TAG, "sweep: done");
+    }
+}
+
+void cue(uint8_t c)
+{
+    if (c == WAKE) {
+        A.asked.store(false);
+    } else if (c == SWEEP) {
+        A.sweep_at = A.sweep_at >= 0 ? -1 : 0, A.sweep_phase = 0, A.sweep_octave = -1;  // (again while it plays: stopped)
+    } else if (c < games::SND_COUNT) {
+        A.mixer.play(games::Sound(c));
+    }
+}
 
 void wake()
 {
@@ -84,11 +122,11 @@ games::AudioState state()
 void worker(void *)
 {
     for (;;) {
-        uint8_t cue;
-        if (xQueueReceive(A.queue, &cue, portMAX_DELAY) != pdTRUE) {
+        uint8_t c;
+        if (xQueueReceive(A.queue, &c, portMAX_DELAY) != pdTRUE) {
             continue;
         }
-        if (cue == WAKE) {
+        if (c == WAKE) {
             A.asked.store(false);
         }
         if (!A.amp) {
@@ -103,25 +141,29 @@ void worker(void *)
             continue;
         }
         esp_codec_dev_set_out_vol(A.speaker, 80);
-        if (cue < games::SND_COUNT) {
-            A.mixer.play(games::Sound(cue));
+        if (c != WAKE) {
+            cue(c);
         }
         A.live.store(true);
         bool ok = true;
         int idle = 0;
         int64_t worst = 0, log_at = esp_timer_get_time() + 60000000;  // (the mix's longest, a minute at a time: what the panel's sender waits)
         while (ok) {
-            while (xQueueReceive(A.queue, &cue, 0) == pdTRUE) {
-                if (cue == WAKE) {
-                    A.asked.store(false);
-                } else if (cue < games::SND_COUNT) {
-                    A.mixer.play(games::Sound(cue));
-                }
+            while (xQueueReceive(A.queue, &c, 0) == pdTRUE) {
+                cue(c);
             }
             A.mixer.set(state());
-            idle = A.mixer.busy() ? 0 : idle + 1;
+            idle = A.mixer.busy() || A.sweep_at >= 0 ? 0 : idle + 1;
             if (idle > int(RATE * 0.6f) / BLOCK) {  // about 0.6 s of quiet: close
                 break;
+            }
+            if (A.sweep_at >= 0) {  // (the speaker's test: the mixer waits)
+                sweep_block(A.mono);
+                for (int i = 0; i < BLOCK; ++i) {
+                    A.pcm[2 * i] = A.pcm[2 * i + 1] = A.mono[i];
+                }
+                ok = esp_codec_dev_write(A.speaker, A.pcm, int(sizeof(A.pcm))) == ESP_CODEC_DEV_OK;
+                continue;
             }
             const int64_t t0 = esp_timer_get_time();
             A.mixer.mix(A.mono, BLOCK);
@@ -188,6 +230,14 @@ void rb_audio_effect(rb_sound_t sound)
     const uint8_t cue = uint8_t(sound);
     if (A.queue && A.amp && cue < games::SND_COUNT) {
         xQueueSend(A.queue, &cue, 0);
+    }
+}
+
+void rb_audio_sweep(void)
+{
+    const uint8_t c = SWEEP;
+    if (A.queue && A.amp) {
+        xQueueSend(A.queue, &c, 0);
     }
 }
 

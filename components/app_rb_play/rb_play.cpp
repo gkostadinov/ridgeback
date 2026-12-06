@@ -1885,6 +1885,9 @@ void game_task(void *)
                 if (op == 90) {  // (a test of the heat: these degrees added to the chip's from now; 0 ends it)
                     S.heat_test = std::clamp(arg, 0, 60), S.heat_at = 0;
                     ESP_LOGI(TAG, "debug 90: the chip read %d C warmer", S.heat_test);
+                } else if (op == 91) {  // (the speaker's low end: a sweep, 60 Hz to 2 kHz over 16 s; again stops it)
+                    rb_audio_sweep();
+                    ESP_LOGI(TAG, "debug 91: the speaker's sweep");
                 } else {
                     ESP_LOGI(TAG, "debug %d %d: %s", op, arg, S.game->debug(op, arg) ? "done" : "not known");
                 }
