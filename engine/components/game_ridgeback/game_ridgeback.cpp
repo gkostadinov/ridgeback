@@ -994,6 +994,8 @@ void Ridgeback::render(uint16_t *fb)
     drawn_seq_ = scene_seq_;
     View v;
     set_light(&v);
+    // (how deep an animal is drawn and still made out: inside the near land's reach, the haze not three-quarters thick)
+    animal_reach_ = std::min(Scenery::DRAW - 2, v.light.fog0 + 0.75f * (v.light.fog1 - v.light.fog0));
     v.far = far_;
     // (its trees in outline come in as its reach grows past the least, which it does only while the frames have
     // time to spare, and go as it comes back; and first of all while frames run slow)
@@ -2138,6 +2140,13 @@ void Ridgeback::apply_parts()
     }
     if (!(kit == model_.kit()) || model_.model.parts.empty()) {
         model_.build(kit);
+    }
+    body_lo_ = V3{1e9f, 1e9f, 1e9f}, body_hi_ = V3{-1e9f, -1e9f, -1e9f};
+    for (const MPart &p : model_.model.parts) {
+        if (p.special < 0) {  // (not an antenna's lines)
+            body_lo_ = {std::min(body_lo_.x, p.lo.x), std::min(body_lo_.y, p.lo.y), std::min(body_lo_.z, p.lo.z)};
+            body_hi_ = {std::max(body_hi_.x, p.hi.x), std::max(body_hi_.y, p.hi.y), std::max(body_hi_.z, p.hi.z)};
+        }
     }
     // the axles, and the body's points that touch the ground (the Burro's back pulled in, the Bison's canopy)
     s.mounts[2].z = s.mounts[3].z = model_.rear_axle();

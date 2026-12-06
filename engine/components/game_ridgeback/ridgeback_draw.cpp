@@ -1484,29 +1484,30 @@ void Scenery::blob_shadow(uint16_t *fb, const Camera &cam, World &w, const Light
 void Scenery::draw_animal(uint16_t *fb, const Camera &cam, World &w, const View &v, const Animal &a, float dist)
 {
     struct Shape {
-        float len, tall, wide, hip, head;  // body half sizes, the body's middle above the ground, the head's half size
+        float len, tall, wide, head;  // body half sizes, the head's half size (the body's middle above the ground: ANIMAL_HIP)
         uint32_t col, belly;
         uint8_t ears, tail, horns;  // 0 none; ears: 1 short, 2 long, 3 tufted; tail: 1 short, 2 bushy; horns: 1 antlers, 2 curled, 3 an elk's
     };
     static const Shape SHAPES[NSPECIES] = {
-        {0.62f, 0.26f, 0.19f, 0.98f, 0.15f, 0x8C5A34, 0xD8C0A0, 1, 1, 1},   // deer
-        {0.34f, 0.12f, 0.10f, 0.36f, 0.10f, 0xD2692A, 0xF2E8DC, 1, 2, 0},   // fox
-        {0.48f, 0.24f, 0.21f, 0.48f, 0.15f, 0x4C3C32, 0x5E4A3E, 1, 1, 0},   // boar
-        {0.19f, 0.11f, 0.09f, 0.19f, 0.08f, 0x9C8A6C, 0xE6DCCC, 2, 1, 0},   // jackrabbit
-        {0.44f, 0.15f, 0.12f, 0.50f, 0.11f, 0xA48A68, 0xE0D4C0, 1, 2, 0},   // coyote
-        {0.48f, 0.24f, 0.19f, 0.76f, 0.13f, 0xEAE6DC, 0xF6F4EE, 1, 1, 2},   // mountain goat
-        {0.17f, 0.10f, 0.08f, 0.16f, 0.07f, 0xF2F4F6, 0xFFFFFF, 2, 1, 0},   // snow hare
-        {0.82f, 0.32f, 0.24f, 1.22f, 0.19f, 0x6E4A2E, 0xD0B48A, 1, 1, 3},   // elk
-        {0.40f, 0.16f, 0.12f, 0.50f, 0.12f, 0xB09A80, 0xEDE6DA, 3, 1, 0},   // lynx
-        {0.26f, 0.10f, 0.20f, 0.13f, 0.06f, 0x6A6438, 0xB8A468, 0, 1, 0},   // desert tortoise
+        {0.62f, 0.26f, 0.19f, 0.15f, 0x8C5A34, 0xD8C0A0, 1, 1, 1},   // deer
+        {0.34f, 0.12f, 0.10f, 0.10f, 0xD2692A, 0xF2E8DC, 1, 2, 0},   // fox
+        {0.48f, 0.24f, 0.21f, 0.15f, 0x4C3C32, 0x5E4A3E, 1, 1, 0},   // boar
+        {0.19f, 0.11f, 0.09f, 0.08f, 0x9C8A6C, 0xE6DCCC, 2, 1, 0},   // jackrabbit
+        {0.44f, 0.15f, 0.12f, 0.11f, 0xA48A68, 0xE0D4C0, 1, 2, 0},   // coyote
+        {0.48f, 0.24f, 0.19f, 0.13f, 0xEAE6DC, 0xF6F4EE, 1, 1, 2},   // mountain goat
+        {0.17f, 0.10f, 0.08f, 0.07f, 0xF2F4F6, 0xFFFFFF, 2, 1, 0},   // snow hare
+        {0.82f, 0.32f, 0.24f, 0.19f, 0x6E4A2E, 0xD0B48A, 1, 1, 3},   // elk
+        {0.40f, 0.16f, 0.12f, 0.12f, 0xB09A80, 0xEDE6DA, 3, 1, 0},   // lynx
+        {0.26f, 0.10f, 0.20f, 0.06f, 0x6A6438, 0xB8A468, 0, 1, 0},   // desert tortoise
     };
     const Shape &sh = SHAPES[a.kind % NSPECIES];
+    const float hip = ANIMAL_HIP[a.kind % NSPECIES];
     if (dist < 30) {  // its shadow (it would float without)
-        blob_shadow(fb, cam, w, v.light, a.p, (sh.len + sh.wide) * 0.55f, sh.hip + sh.tall);
+        blob_shadow(fb, cam, w, v.light, a.p, (sh.len + sh.wide) * 0.55f, hip + sh.tall);
     }
     const V3 f{sinf(a.yaw), 0, cosf(a.yaw)}, r{f.z, 0, -f.x}, up{0, 1, 0};
     const float hop = (a.kind == JACKRABBIT || a.kind == HARE) && a.speed > 1 ? fabsf(sinf(a.phase)) * 0.25f : 0;
-    const V3 c = a.p + up * (sh.hip + hop);
+    const V3 c = a.p + up * (hip + hop);
     const bool shell = a.kind == TORTOISE, drawn_in = shell && a.flee > 0;  // (a tortoise scared: no head nor legs)
     auto box = [&](V3 m, float hl, float hh, float hw, uint32_t col) {
         V3 p[8];
@@ -1533,7 +1534,7 @@ void Scenery::draw_animal(uint16_t *fb, const Camera &cam, World &w, const View 
         const float along = (k < 2 ? 0.8f : -0.8f) * sh.len, side = (k & 1 ? 0.7f : -0.7f) * sh.wide;
         const float sw = (k < 2 ? swing : -swing) * ((k & 1) ? 1.f : -1.f);
         const V3 top = c + f * along + r * side - up * sh.tall;
-        cam.edge_world(fb, top, a.p + up * hop + f * (along + sw * sh.hip) + r * side, dark);
+        cam.edge_world(fb, top, a.p + up * hop + f * (along + sw * hip) + r * side, dark);
     }
     const V3 head_top = neck + up * sh.head;
     if (sh.ears) {

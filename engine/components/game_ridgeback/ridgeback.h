@@ -664,6 +664,8 @@ constexpr int MAX_METEORS = 3;
 // Wildlife: a few animals about the truck, grazing and wandering, bolting when it comes close (the game
 // moves them; the drawing shows them). The last three the rarer ones, each at its time or weather.
 enum Species : uint8_t { DEER, FOX, BOAR, JACKRABBIT, COYOTE, GOAT, HARE, ELK, LYNX, TORTOISE, NSPECIES };
+// (each kind's body: its middle above the ground, as drawn; where a sight of it looks)
+constexpr float ANIMAL_HIP[NSPECIES] = {0.98f, 0.36f, 0.48f, 0.19f, 0.50f, 0.76f, 0.16f, 1.22f, 0.50f, 0.13f};
 struct Animal {
     V3 p{0, 0, 0};
     float yaw = 0, speed = 0, phase = 0, flee = 0, turn_wait = 0;

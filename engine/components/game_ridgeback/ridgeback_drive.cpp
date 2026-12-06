@@ -1822,17 +1822,41 @@ void Ridgeback::meteorites(float dt)
     }
 }
 
-// An animal in front of the camera (dot past `ahead`), nothing of the land between.
+// An animal in front of the camera (dot past `ahead`), drawn and made out there (as deep as the last frame had it),
+// nothing of the land between, nor the truck's own body.
 bool Ridgeback::in_sight(const Animal &a, float ahead) const
 {
-    const V3 eye = a.p + V3{0, 0.5f, 0};
-    if (dot(norm(eye - cam_.pos), cam_.fwd) < ahead) {
+    const V3 eye = a.p + V3{0, ANIMAL_HIP[a.kind % NSPECIES], 0};  // (its body's middle)
+    if (dot(norm(eye - cam_.pos), cam_.fwd) < ahead || cam_.to_cam(eye).z > animal_reach_) {
         return false;
     }
     for (int k = 1; k < 6; ++k) {
         const V3 q = cam_.pos + (eye - cam_.pos) * (float(k) / 6);
         if (world_.ground(q.x, q.z) > q.y - 0.15f) {
             return false;
+        }
+    }
+    // (the truck's body: the line to it through one of its model's parts, in its own frame; close ahead, a small one
+    // hides behind the bonnet and the cab. The box round them all first: most lines pass clear of it)
+    const V3 o = truck_.local(cam_.pos), e = truck_.local(eye) - o;
+    auto through = [&](const V3 & lo, const V3 & hi) {
+        float t0 = 0, t1 = 1;
+        auto slab = [&](float s, float d, float l, float h) {  // (where along the line it is between l and h)
+            if (fabsf(d) < 1e-6f) {
+                t1 = s < l || s > h ? -1.f : t1;
+                return;
+            }
+            const float ta = (l - s) / d, tb = (h - s) / d;
+            t0 = std::max(t0, std::min(ta, tb)), t1 = std::min(t1, std::max(ta, tb));
+        };
+        slab(o.x, e.x, lo.x, hi.x), slab(o.y, e.y, lo.y, hi.y), slab(o.z, e.z, lo.z, hi.z);
+        return t0 <= t1;
+    };
+    if (through(body_lo_, body_hi_)) {
+        for (const MPart &p : model_.model.parts) {
+            if (p.special < 0 && through(p.lo, p.hi)) {
+                return false;
+            }
         }
     }
     return true;
@@ -1968,8 +1992,8 @@ void Ridgeback::wildlife(float dt)
         static const float SEE[NSPECIES] = {26, 18, 20, 14, 18, 20, 13, 32, 16, 11};
         if (!(species_ >> a.kind & 1) && !demo_ && d < SEE[a.kind] && in_sight(a, 0.75f)) {
             log_species(a, false);
-        } else if (!(photos_ >> a.kind & 1) && !demo_ && !a.hinted && d < 38 && in_sight(a, 0.88f) && hints_[a.kind] < 2 && hint_wait_ <= 0 &&
-                   vista_cam_ < 0.2f) {  // one not in the album ahead: say so (twice a kind at most, a minute apart; not in a view)
+        } else if (!(photos_ >> a.kind & 1) && !demo_ && !a.hinted && d < 38 && hints_[a.kind] < 2 && hint_wait_ <= 0 && vista_cam_ < 0.2f &&
+                   in_sight(a, 0.88f)) {  // one not in the album ahead: say so (twice a kind at most, a minute apart; not in a view)
             a.hinted = true;
             ++hints_[a.kind], hint_wait_ = 60;
             spot_ = int(&a - animals_), spot_t_ = 5;  // (a viewfinder's corners round it for a while: where it is)

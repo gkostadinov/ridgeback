@@ -5352,6 +5352,61 @@ void wreck_hauled_card()
           "a wreck hauled away untaken leaves the land's postcards (none said or taken there, counted one fewer); taken before, it stays");
 }
 
+// An animal counts as in sight only as the frame draws it: a deer 34 m ahead of the truck on open desert (the camera
+// behind it, past the depth animals are drawn to) is not photographed by a tap, one 20 m ahead in the pines is; a
+// tortoise 4 m ahead, hidden by the truck's own bonnet and cab, is neither seen (no pay) nor photographed.
+void animals_as_drawn()
+{
+    using namespace games::rb;
+    Input tap;
+    tap.action = true;
+    auto here = [](games::Game & g) {  // (this land's kinds photographed, as the records card says)
+        g.debug(7, M_RECORDS);
+        const int n = atoi(g.menu()->sub[1]);
+        Input shut;
+        shut.choice = -2;
+        g.step(DT, shut);
+        g.step(DT, shut);
+        g.take_events();
+        return n;
+    };
+    auto seen_it = [](games::Game & g, int kind) {  // (the album card's row: its word for this kind, "-" not seen)
+        g.debug(7, M_ALBUM);
+        const char *n = g.menu()->note[kind / 2], *dot = strstr(n, " \xC2\xB7 ");
+        const bool seen = (kind & 1) ? dot && strcmp(dot + 4, "-") : strncmp(n, "- ", 2);
+        Input shut;
+        shut.choice = -2;
+        g.step(DT, shut);
+        g.step(DT, shut);
+        g.take_events();
+        return seen;
+    };
+    auto meet = [&](int kind, int region, int metres, bool * seen) {  // (stopped by day, one of a kind ahead: photographed?)
+        Scene s;
+        s.load();
+        s.g->debug(64, region);
+        s.g->debug(3, 45);
+        s.g->debug(66, kind + 16 * metres);
+        for (int t = 0; t < 30; ++t) {
+            s.step();
+        }
+        *seen = seen_it(*s.g, kind);
+        const int had = here(*s.g);
+        s.step(tap);
+        for (int t = 0; t < 30; ++t) {
+            s.step();
+        }
+        return here(*s.g) > had;
+    };
+    bool seen_far = false, seen_near = false, seen_hidden = true;
+    const bool far = meet(DEER, DESERT, 34, &seen_far), near = meet(DEER, PINE, 20, &seen_near), hidden = meet(TORTOISE, DESERT, 4, &seen_hidden);
+    printf("    a deer 34 m ahead: seen %d, photographed %d; 20 m ahead: seen %d, photographed %d; a tortoise 4 m ahead, behind the bonnet: seen %d, "
+           "photographed %d\n",
+           seen_far, far, seen_near, near, seen_hidden, hidden);
+    check(!far && near && seen_near && !seen_hidden && !hidden,
+          "an animal in sight only as it is drawn: none past the depth animals are drawn to, nor behind the truck's own body");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -5439,6 +5494,7 @@ int main()
     settings_note();
     falls_trail_ends();
     wreck_hauled_card();
+    animals_as_drawn();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

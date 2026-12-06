@@ -433,6 +433,7 @@ private:
     World world_;
     Scenery scenery_;
     TruckModel model_;
+    V3 body_lo_{}, body_hi_{};  // the box round its body's parts (model space): in_sight's first test
     Vehicle truck_;
     VehicleFx wear_;
     TruckLook look_;
@@ -584,6 +585,7 @@ private:
     float reveal_yaw_ = 2.5f, reveal_pitch_ = -0.15f;  // where the view looks from: at that part, from a side clear of walls
     int spot_ = -1;              // an animal just told of: a viewfinder's corners round it
     float spot_t_ = 0;
+    float animal_reach_ = Scenery::DRAW - 2;  // how deep the last frame drew an animal to be made out (in_sight's)
     int hit_tip_ = 0;                     // "hit hard" said (twice a session at most)
     float power_base_ = 0;                // the engine's power as fitted (damage takes some of it)
     static constexpr int LOCKER_PRICE = 300;  // (the garage's first lockers: PARTS)
