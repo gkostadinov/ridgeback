@@ -3484,8 +3484,8 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         case K_TOW:
             draw_tow(fb, cam, w, v);
             break;
-        case K_FALLEN:
-            draw_fallen(fb, cam, w, v);
+        case K_FALLEN:  // (a fallen tree fades in at the reach as a standing one does: by its middle, where in_view let it in)
+            draw_fallen(fb, fading(reach + 6 - cam.to_cam((v.fallen_root + v.fallen_top) * 0.5f + V3{0, 0.6f, 0}).z), w, v);
             break;
         case K_ANIMAL:
             draw_animal(fb, cam, w, v, v.animals[it.a], it.depth);
