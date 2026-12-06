@@ -1058,6 +1058,20 @@ bool Ridgeback::debug(int op, int arg)
         open_menu(MenuKind(arg));
         return true;
     }
+    if (op == 8) {  // a run on trail arg % 16 (in an open region), back at its flag arg / 16 as "Back to the last flag" has it
+        const int t = arg % 16, k = arg / 16;
+        if (t >= world_.challenge_count() || k < 1 || k + 1 >= world_.challenge(t).n || world_.challenge(t).region >= world_.open_regions) {
+            return false;
+        }
+        menu_ = Menu{}, map_open_ = false;
+        if (ch_ != t) {
+            ch_ = t, ch_clean_ = true;
+            run_begin();
+        }
+        ch_next_ = k + 1;
+        back_to_flag();
+        return true;
+    }
     if (op == 5) {  // a storm now (arg: how long it rages, in tens of seconds; 0 as it would)
         storm_wait_ = 0, storm_t_ = -1;
         storm_step(0);

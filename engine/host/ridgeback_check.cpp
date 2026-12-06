@@ -443,6 +443,50 @@ void board_stamps()
     check(m > 4 && kept == 1 && stamped == 1 && dropped == 1 && waits == 1, "the trail board: an old run raced only on a trail it was run on");
 }
 
+// "Back to the last flag" at every flag of the first land's trails (a save's regions all opened), as debug op 8 has it:
+// the truck set down where it stands, never left to roll or slide away (from a second on, under half a metre in the
+// next three). Dropped on the flag itself, as it was, 37 of the 256 rolled or slid.
+void flag_set_downs()
+{
+    constexpr int OPENED = TRAIL_BITS + 10, TRUCK_AT = TRAIL_BITS + 17, ROLLED = TRAIL_BITS + 38 + games::rb::MAX_SITES;
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    static uint8_t blob[2048];
+    const int n = g->save(blob, sizeof(blob));
+    blob[OPENED] = uint8_t(games::rb::NREGIONS);
+    const bool loaded = n > ROLLED && g->load(blob, n);
+    auto run = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            g->step(DT, {});
+            g->take_events();
+        }
+    };
+    struct At {
+        float x, z;
+        bool rolled;  // (on its side or roof)
+    };
+    auto at = [&]() {  // (where the truck is, as a save keeps it)
+        At a;
+        g->save(blob, sizeof(blob));
+        memcpy(&a.x, blob + TRUCK_AT, 4), memcpy(&a.z, blob + TRUCK_AT + 4, 4);
+        a.rolled = blob[ROLLED] != 0;
+        return a;
+    };
+    int flags = 0, bad = 0;
+    for (int t = 0; t < games::rb::MAX_CHALLENGES && loaded; ++t) {
+        for (int k = 1; g->debug(8, t + 16 * k); ++k) {
+            run(30);
+            const At a = at();
+            run(90);
+            const At b = at();
+            ++flags;
+            bad += b.rolled || (b.x - a.x) * (b.x - a.x) + (b.z - a.z) * (b.z - a.z) > 0.25f ? 1 : 0;
+        }
+    }
+    printf("    back at %d flags: %d left to roll or slide\n", flags, bad);
+    check(flags >= 200 && bad == 0, "back to the last flag: set down where the truck stands still");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -454,6 +498,7 @@ int main()
     summit_names();
     trails_by_name();
     board_stamps();
+    flag_set_downs();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

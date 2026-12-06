@@ -890,6 +890,18 @@ private:
     // ---- the player's taps -------------------------------------------------------------------------
     void action();
     void right_with_jack();  // (a jack used: righted near where it lies)
+    // Where the truck can be set down near p (ridgeback_menus.cpp): within reach, facing yaw0 (or across it), or toward
+    // *to when given and keep_off from it, and not by the spots it slid from; level false: nowhere near level enough
+    // (at p, the ground's height there); holds false: the best of spots all too steep for it to stay put on, braked.
+    struct SetDown {
+        V3 at;
+        float yaw, top;  // facing; the highest ground under it
+        bool level, holds;
+    };
+    SetDown set_down_spot(V3 p, float yaw0, float reach, bool across, const V3 *to, float keep_off, const V3 *slid, int n_slid);  // (not const: the world caches trees)
+    bool set_down(const SetDown &s);  // (placed there and settled: whether it stands still)
+    void set_down_near(V3 p, float yaw0, float reach, bool across, const V3 *to = nullptr, float keep_off = 0);
+    void back_to_flag();  // (on a trail: set down by the last flag passed, to try the stretch again)
 
     void button(int b);
 
