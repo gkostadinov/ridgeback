@@ -1661,7 +1661,7 @@ void photo_tap(int tx, int ty)
 
 // Play (the title's button, a controller's Start): the driver's expedition goes on; a new driver is asked their level
 // first (the level card, theirs picked out). A save this build can't read (Start a new one) is first copied aside by
-// app_main; the new one begins once it is.
+// app_main; the new expedition then begins as a new driver's does.
 void play_pressed()
 {
     const int d = S.prefs.driver;
@@ -1691,7 +1691,7 @@ void pick_level(int lv)
 }
 
 // What app_main's writes came to (rb_play_written): one that didn't go through is said on the pause card; a save kept
-// aside frees its place, and the new expedition Play asked for begins there.
+// aside frees its place, and the new expedition Play asked for begins there (its level asked first).
 void take_writes(int64_t now)
 {
     for (int k = 0; k < RB_WRITES; ++k) {
@@ -1708,7 +1708,7 @@ void take_writes(int64_t now)
                 S.unread[d] = RB_SAVE_NONE, S.store_len[d] = 0;
                 learn(d);
                 if (S.mode == Mode::Title && d == S.prefs.driver && !S.busy && S.title_card == TC_NONE) {  // (a card up meanwhile: Play is theirs to press)
-                    S.busy = BUSY_PLAY;
+                    play_pressed();  // (now with no expedition: their level asked, as a new driver's)
                 }
             }
         }
