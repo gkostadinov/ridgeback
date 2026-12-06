@@ -986,6 +986,14 @@ private:
     Moment moment(int s) const;
     bool moment_now(int s) const;
     const char *moment_name(int s) const;
+    void moment_said(int s, char *out, int n) const;  // its moment as it is now: in a storm, the storm by its name
+    // whether its postcard is taken from at (a falls from before its face, where its water runs, not from behind its
+    // lip; any other place from all round), and how that is said
+    bool card_here(int s, V3 at) const;
+    const char *card_how(int s) const
+    {
+        return world_.site(s).kind == FALLS ? "stop at its foot" : "stop facing it";
+    }
     int card_in_view(float far) const;  // a place found, its postcard not taken, in the middle of the view and at its moment
     bool postcard();
     void postcards(float dt);

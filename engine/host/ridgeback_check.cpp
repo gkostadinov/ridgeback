@@ -4527,9 +4527,11 @@ void expedition_complete()
 
 // Postcards: every place found in the first land, the truck stopped 30 m off facing it at its moment (each kind's: dusk,
 // dawn, night, the region's weather, fresh snow), is said ("stop facing it and tap up top": the action as the thumbs
-// have it) and a tap takes its postcard, once; at noon in clear weather none (the tap is the usual tap). The album's row
-// counts them, the postcards card (its words whole) has each found place's moment and the taken ones; saved and loaded,
-// kept; a new land's places none taken yet, the album's count kept; a save without the record (an older build's): none.
+// have it; a falls "stop at its foot") and a tap takes its postcard, once; at noon in clear weather none (the tap is the
+// usual tap); a falls from behind its lip none, said all the same (its white water seen only from before it). In a
+// storm a place's weather is the storm, by its name. The album's row counts them, the postcards card (its words whole) has
+// each found place's moment and the taken ones; saved and loaded, kept; a new land's places none taken yet, the album's
+// count kept; a save without the record (an older build's): none.
 void postcards_taken()
 {
     using namespace games::rb;
@@ -4593,7 +4595,7 @@ void postcards_taken()
         return false;
     };
     static const char *const MOMENTS[] = {"at dawn", "at dusk", "by night", "in the rain", "in the blowing dust", "in falling snow", "in fresh snow"};
-    int places = 0, taken = 0, hinted = 0, again = -1, noon = -1, seen = 0, fits = 1;
+    int places = 0, taken = 0, hinted = 0, how = 0, again = -1, noon = -1, seen = 0, fits = 1, falls = 0, behind = 0, weather = -1;
     for (int i = 0; i < 48; ++i) {
         if (!s.g->debug(67, i)) {
             continue;
@@ -4605,15 +4607,26 @@ void postcards_taken()
             noon += count(*s.g);
             s.g->debug(67, i);
         }
+        const int had = count(*s.g);
+        const bool fall = s.g->debug(67, i + 128);  // (a falls, from behind its lip: said, but no postcard; then before it)
+        if (fall) {
+            ++falls;
+            const bool said = told(*s.g, ": stop at its foot and tap up top for a postcard", 600);
+            tapped(nullptr);
+            behind += said && count(*s.g) == had;
+            s.g->debug(67, i);
+        }
         ++places;
         char hint[sizeof(Hud{}.toast)] = "", got[sizeof(Hud{}.toast)] = "";
-        hinted += told(*s.g, "stop facing it and tap up top for a postcard", 600, hint);  // (said as it stands there)
+        hinted += told(*s.g, "and tap up top for a postcard", 600, hint);  // (said as it stands there)
+        how += strstr(hint, fall ? ": stop at its foot and" : ": stop facing it and") != nullptr;
         if (!tapped(got)) {
             continue;
         }
         ++taken;
         for (int k = 0; k < 7; ++k) {
             seen |= (strstr(got, MOMENTS[k]) != nullptr) << k;
+            weather = weather < 0 && k >= 3 && k <= 5 && strstr(got, MOMENTS[k]) ? i : weather;
         }
 #ifdef APP_FONT
         fits = fits && note_fits(got) && note_fits(hint);
@@ -4630,6 +4643,27 @@ void postcards_taken()
     bool whole = true;
 #ifdef APP_FONT
     whole = !card_cut(cards);
+#endif
+    // (a place of the weather's, afresh, a storm breaking over it: its postcard in the storm, by its name)
+    char stormy[sizeof(Hud{}.toast)] = "";
+    Scene w;
+    if (weather >= 0 && w.load() && w.g->debug(67, weather) && w.g->debug(41, 1)) {
+        for (int t = 0; t < 45; ++t) {
+            w.step();
+        }
+        for (int k = 0; k < 3 && !stormy[0]; ++k) {  // (as tapped(): a tap a second, the card a tap opens shut)
+            w.step(tap);
+            closed(*w.g);
+            told(*w.g, "A postcard: ", k < 2 ? 30 : 600, stormy);
+        }
+    }
+    static const char *const STORMS[] = {" in the thunderstorm! ", " in the gale! ", " in the sandstorm! ", " in the blizzard! "};
+    bool storm_named = false;
+    for (const char *k : STORMS) {
+        storm_named = storm_named || strstr(stormy, k);
+    }
+#ifdef APP_FONT
+    fits = fits && note_fits(stormy);
 #endif
     static uint8_t b[2048];
     const int n = s.save(b);
@@ -4652,16 +4686,18 @@ void postcards_taken()
     const bool old_loaded = old->load(b, n2);
     games::Menu cards_old;
     const int older = album(*old, &cards_old);
-    printf("    %d places, %d said at their moment, %d postcards (", places, hinted, taken);
+    printf("    %d places, %d said at their moment (%d saying how), %d postcards (", places, hinted, how, taken);
     for (int k = 0; k < 7; ++k) {
         printf("%s%s", seen >> k & 1 ? MOMENTS[k] : "-", k < 6 ? ", " : ")");
     }
-    printf("; again %d, at noon %d; the album %d, \"%s\" (%s, %s), whole %d; loaded %d \"%s\"; a new land %d \"%s\"; without the record %d\n", again, noon, counted,
-           cards.title, cards.row[0], cards.sub[0], whole, kept, cards_back.title, next, cards_next.title, older);
-    check(loaded && places > 20 && taken == places && hinted == places && seen == 127 && again == 0 && noon == 0 && counted == places && whole && fits &&
-          reloaded && kept == places && strstr(cards_back.title, "Postcards") && next == places && strstr(cards_next.title, "\xC2\xB7 0 of") && old_loaded &&
-          older == 0,
-          "postcards: each place found at its moment (dusk, dawn, night, its weather, fresh snow), once a land, in the album; kept, a new land's afresh");
+    printf("; %d falls, %d said from behind, none taken; again %d, at noon %d; in a storm \"%s\"\n", falls, behind, again, noon, stormy);
+    printf("    the album %d, \"%s\" (%s, %s), whole %d; loaded %d \"%s\"; a new land %d \"%s\"; without the record %d\n", counted, cards.title,
+           cards.row[0], cards.sub[0], whole, kept, cards_back.title, next, cards_next.title, older);
+    check(loaded && places > 20 && taken == places && hinted == places && how == places && seen == 127 && falls > 0 && behind == falls && again == 0 &&
+          noon == 0 && storm_named && counted == places && whole && fits && reloaded && kept == places && strstr(cards_back.title, "Postcards") &&
+          next == places && strstr(cards_next.title, "\xC2\xB7 0 of") && old_loaded && older == 0,
+          "postcards: each place found at its moment (dusk, dawn, night, its weather, fresh snow; a falls from before it; a storm by its name), once a "
+          "land, in the album; kept, a new land's afresh");
 }
 
 int main()

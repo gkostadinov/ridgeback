@@ -2165,6 +2165,27 @@ const char *Ridgeback::moment_name(int s) const
     }
 }
 
+void Ridgeback::moment_said(int s, char *out, int n) const
+{
+    if (moment(s) == MO_WEATHER && storm_t_ >= 0) {  // (a storm over it: "Leafdrop Falls in the gale")
+        snprintf(out, size_t(n), "in the %s", storm_name());
+    } else {
+        snprintf(out, size_t(n), "%s", moment_name(s));
+    }
+}
+
+bool Ridgeback::card_here(int s, V3 at) const
+{
+    const Site &site = world_.site(s);
+    if (site.kind != FALLS) {
+        return true;
+    }
+    // (its face a metre behind its middle, turned down its stream as World::place_yaw has it: its white water seen from
+    // before it, as Scenery::draw_site draws it; from behind, only the rock of its lip)
+    const float yaw = world_.place_yaw(s);
+    return (at.x - site.p.x) * sinf(yaw) + (at.z - site.p.z) * cosf(yaw) > -1;
+}
+
 int Ridgeback::card_in_view(float far) const
 {
     const V3 fwd = norm(V3{cam_.fwd.x, 0, cam_.fwd.z} + V3{1e-4f, 0, 0});
@@ -2174,7 +2195,8 @@ int Ridgeback::card_in_view(float far) const
         const Site &site = world_.site(s);
         const V3 to{site.p.x - cam_.pos.x, 0, site.p.z - cam_.pos.z};
         const float d = flat_dist(site.p, truck_.p);
-        if (site.kind == CAMP || !(found_ >> s & 1) || (cards_ >> s & 1) || d >= bd || dot(norm(to + V3{1e-4f, 0, 0}), fwd) < 0.9f || !moment_now(s)) {
+        if (site.kind == CAMP || !(found_ >> s & 1) || (cards_ >> s & 1) || d >= bd || dot(norm(to + V3{1e-4f, 0, 0}), fwd) < 0.9f || !moment_now(s) ||
+                !card_here(s, cam_.pos)) {
             continue;
         }
         bd = d, best = s;
@@ -2199,8 +2221,9 @@ bool Ridgeback::postcard()
     const int pay = int(80 * REGION_PAY[site.region]);
     earn(pay);
     rep_ += 2;
-    toast("A postcard: %s %s! +%d Marks (%d of %d here)", site_name(site.name), moment_name(s), pay, popcount(uint32_t(cards_)) + popcount(uint32_t(cards_ >> 32)),
-          all);
+    char said[32];
+    moment_said(s, said, sizeof(said));
+    toast("A postcard: %s %s! +%d Marks (%d of %d here)", site_name(site.name), said, pay, popcount(uint32_t(cards_)) + popcount(uint32_t(cards_ >> 32)), all);
     events_ |= EV_PICKUP | EV_SAVE;
     return true;
 }
@@ -2222,7 +2245,9 @@ void Ridgeback::postcards(float dt)
             card_told_ &= ~bit;
         } else if (still && d < 70 && site.kind != CAMP && !(card_told_ & bit) && (found_ & bit) && !(cards_ & bit) && moment_now(s)) {
             card_told_ |= bit, still = false;
-            toast("%s %s: stop facing it and %s for a postcard", site_name(site.name), moment_name(s), act(false));
+            char said[32];
+            moment_said(s, said, sizeof(said));
+            toast("%s %s: %s and %s for a postcard", site_name(site.name), said, card_how(s), act(false));
         }
     }
 }

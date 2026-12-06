@@ -1717,30 +1717,40 @@ bool Ridgeback::debug(int op, int arg)
         species_ = photos_ = uint16_t((1 << NSPECIES) - 1);
         return true;
     }
-    if (op == 67 && arg % 64 < world_.site_count() && world_.site(arg % 64).kind != CAMP) {  // place arg % 64 found (its pass
-        // open), the truck stopped 30 m off facing it, at its moment (its time or weather; arg + 64: noon, the sky clear)
+    if (op == 67 && arg >= 0 && arg % 64 < world_.site_count() && world_.site(arg % 64).kind != CAMP) {  // place arg % 64 found
+        // (its pass open), the truck stopped 30 m off facing it, at its moment (its time or weather; arg + 64: noon, the sky
+        // clear); a falls from before its face (arg + 128: from behind it, none other having a behind)
         const int s = arg % 64;
         const Site &site = world_.site(s);
+        const bool noon = arg & 64, behind = arg & 128;
+        const float yaw = world_.place_yaw(s);
+        if (behind && site.kind != FALLS) {
+            return false;
+        }
         opened_ = std::max<int>(opened_, site.region + 1), world_.open_regions = std::max<int>(world_.open_regions, site.region + 1);
         found_ |= uint64_t(1) << s;
         weather_ = weather_goal_ = Weather{}, weather_wait_ = 240, storm_t_ = -1, world_.fresh = 0;
         static constexpr float AT[3] = {0.27f, 0.73f, 0.f};  // (dawn, dusk, midnight)
         const Moment m = moment(s);
-        tod_ = arg >= 64 ? 0.5f : m <= MO_NIGHT ? AT[m] : 0.5f;
-        if (arg < 64 && m == MO_FRESH) {
+        tod_ = noon ? 0.5f : m <= MO_NIGHT ? AT[m] : 0.5f;
+        if (!noon && m == MO_FRESH) {
             world_.fresh = 1;
-        } else if (arg < 64 && m == MO_WEATHER) {
+        } else if (!noon && m == MO_WEATHER) {
             Weather &w = weather_goal_;
             (site.region == SNOW ? w.snow : site.region == DESERT ? w.dust : w.rain) = 1, w.cloud = 1;
             desert_shower_ = false;
             weather_ = w;
         }
-        for (int k = 0; k < 64; ++k) {  // (round it, 30 m off: a spot it stands on, dry and clear of trees)
+        // (round it, 30 m off: a spot it stands on, dry and clear of trees, off the river; a falls, which stands by its
+        // river, from its banks, well before its face or behind it)
+        for (int k = 0; k < 64; ++k) {
             const float a = float(k) * 0.618f * TAU, x = site.p.x + sinf(a) * 30, z = site.p.z + cosf(a) * 30;
+            const float side = site.kind == FALLS ? sinf(a) * sinf(yaw) + cosf(a) * cosf(yaw) : 1;
             const Tree *tr = world_.tree(int(floorf(x / (CELL * 3))), int(floorf(z / (CELL * 3))));
             float level;
-            if (region_at(z) >= world_.open_regions || fabsf(x) > HALF_W - 30 || world_.water(x, z, &level) || world_.terrain(x, z).n.y < 0.93f ||
-                    (tr && sq(tr->base.x - x) + sq(tr->base.z - z) < 25)) {
+            const bool wet = world_.water(x, z, &level) && (site.kind != FALLS || world_.ground(x, z) < level + 0.2f);
+            if (region_at(z) >= world_.open_regions || fabsf(x) > HALF_W - 30 || wet || world_.terrain(x, z).n.y < 0.93f ||
+                    (tr && sq(tr->base.x - x) + sq(tr->base.z - z) < 25) || (behind ? side > -0.35f : side < 0.35f)) {
                 continue;
             }
             menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
