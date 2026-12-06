@@ -3157,6 +3157,39 @@ void older_build()
     check(family && same && kept, "the family's later land through an older build: the same land, its trails' times kept on the board");
 }
 
+// A damaged save's numbers (a NaN, an infinity or a huge one where a float is kept) are never let into the game, where
+// they would be made ints (undefined: the sanitizer build stops on it): the truck that would be off the land is at its
+// camp, the pin is taken off, and the tank is full, the truck mended, the morning, none driven, the storm as a new game's.
+void damaged_numbers()
+{
+    // (SAVE_VERSION 15's)
+    constexpr int AT_FUEL = 460, AT_COND = 464, AT_TOD = 468, AT_SPOT_X = 522, AT_SPOT_Z = 526, AT_PIN_ON = 648, AT_PIN_X = 649, AT_PIN_Z = 653,
+                  AT_STORM = 668, AT_NIGHT = 681;
+    const int ats[] = {AT_FUEL, AT_COND, AT_TOD, AT_DISTANCE, AT_SPOT_X, AT_SPOT_Z, AT_PIN_X, AT_PIN_Z, AT_STORM, AT_NIGHT};
+    const float bads[] = {NAN, INFINITY, -1e30f};
+    int kept = 0;
+    for (const float bad : bads) {
+        Scene s;
+        s.blob[AT_PIN_ON] = 1;
+        for (const int at : ats) {
+            poke<float>(s.blob, at, bad);
+        }
+        const bool loaded = s.load();
+        const Hud h = s.hud();
+        static uint8_t b[2048];
+        const int n = s.save(b);
+        const float fuel = peek<float>(b, AT_FUEL), tod = peek<float>(b, AT_TOD), storm = peek<float>(b, AT_STORM);
+        const bool camp = loaded && n > 0 && !strncmp(h.toast, "Back at ", 8) && b[AT_PIN_ON] == 0;
+        kept += camp && fuel > 1 && fuel < 1000 && peek<float>(b, AT_COND) == 1 && tod >= 0 && tod < 1 && peek<float>(b, AT_DISTANCE) == 0 && storm > 0 &&
+                storm < 1e6f && peek<float>(b, AT_NIGHT) == 0;
+        if (std::isnan(bad)) {
+            printf("    fuel, wear, time of day, distance, the truck's spot, the pin, the storm and the night's metres all NaN: \"%s\", %.0f L, %.2f of the day\n",
+                   h.toast, double(fuel), double(tod));
+        }
+    }
+    check(kept == 3, "a damaged save's numbers (NaN, infinite, huge) never reach the game: at its camp, none driven, a full tank");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -3215,6 +3248,7 @@ int main()
     salvage();
     family_end();
     older_build();
+    damaged_numbers();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

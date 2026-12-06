@@ -220,6 +220,20 @@ struct Reader {
         n += int(sizeof(T));
         return v;
     }
+    // a number kept as a float, or none if it is no number within lim of nought (a damaged save's NaN, infinity or
+    // huge one: never let into the game, where it is made an int). Told by its bits as read, before they are a float:
+    // fast-math takes every float to be finite, so neither isfinite() nor a compare can be trusted to tell a NaN
+    float num(float lim, float none)
+    {
+        const uint32_t b = get<uint32_t>();
+        uint32_t l;
+        memcpy(&l, &lim, sizeof(l));
+        float v = none;
+        if ((b & 0x7FFFFFFFu) <= l) {  // (floats of a sign order as their bits do; an infinity's and a NaN's past all)
+            memcpy(&v, &b, sizeof(v));
+        }
+        return v;
+    }
     void bytes(uint8_t *b, int len)
     {
         if (n + len <= size) {

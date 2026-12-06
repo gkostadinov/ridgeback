@@ -108,13 +108,14 @@ bool Ridgeback::load(const uint8_t *d, int size)
     const uint8_t livery = r.get<uint8_t>(), owned = r.get<uint8_t>(), cans = r.get<uint8_t>(), camp = r.get<uint8_t>();
     const uint64_t found = r.get<uint64_t>();
     const uint8_t *explored = r.skip(EXPLORED_BYTES);
-    const float fuel = r.get<float>(), cond = r.get<float>(), tod = r.get<float>(), dist = r.get<float>();
+    // (a damaged save's numbers: a full tank, mended, the morning, nothing driven)
+    const float fuel = r.num(1e4f, 1e4f), cond = r.num(2, 1), tod = r.num(1e6f, 0.3f), dist = r.num(1e9f, 0);
     const uint32_t jobs = r.get<uint32_t>();
     Job j;
     j.kind = r.get<uint8_t>(), j.from = r.get<uint8_t>(), j.to = r.get<uint8_t>(), j.crates = r.get<uint8_t>();
     j.fragile = r.get<uint8_t>() != 0;
     j.pay = r.get<int32_t>(), j.rep = r.get<int32_t>();
-    j.par = r.get<float>(), j.time = r.get<float>(), j.value = r.get<float>();
+    j.par = r.num(1e7f, -1), j.time = r.num(1e7f, -1), j.value = r.num(2, -1);  // (-1: damaged, the job not kept)
     uint16_t ch_found = 0, ch_done = 0, crates = 0;
     uint8_t anchors = 2, vehicle = 0, vehicles = 1, opened = 1, owned_hi = 0, meteors_got = 0;
     int32_t owed = 0;
@@ -128,7 +129,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
         owned_hi = r.get<uint8_t>();
         owed = r.get<int32_t>();
         have_spot = r.get<uint8_t>() != 0;
-        spot_x = r.get<float>(), spot_z = r.get<float>(), spot_yaw = r.get<float>();
+        spot_x = r.num(2 * HALF_W, 2 * HALF_W), spot_z = r.num(2 * WORLD_Z, -1), spot_yaw = r.num(2 * TAU, 0);
     }
     uint64_t restored = 0;
     const uint8_t *supplies = nullptr;
@@ -163,13 +164,13 @@ bool Ridgeback::load(const uint8_t *d, int size)
         if (version >= 7) {
             photos_ = r.get<uint8_t>();
             pin_on_ = r.get<uint8_t>() != 0;
-            pin_.x = r.get<float>(), pin_.z = r.get<float>();
+            pin_.x = r.num(2 * HALF_W, 2 * HALF_W), pin_.z = r.num(2 * WORLD_Z, -1);
         }
         gen = version >= 8 ? r.get<uint16_t>() : 0;
     }
     const uint8_t lands = version >= 9 ? r.get<uint8_t>() : 0;  // (before 9: as the first, the way it was built)
     const uint64_t salvaged = version >= 10 ? r.get<uint64_t>() : 0;
-    const float storm_in = version >= 11 ? r.get<float>() : -1;  // (seconds to the next storm; before 11 as a new game's)
+    const float storm_in = version >= 11 ? r.num(1e7f, -1) : -1;  // (seconds to the next storm; before 11 as a new game's)
     uint8_t paint[NTRUCKS];
     memcpy(paint, FACTORY_PAINT, NTRUCKS);
     uint32_t feats = 0;
@@ -177,7 +178,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
     uint16_t hooks = 0, flips = 0, tows = 0;
     if (version >= 12) {
         r.bytes(paint, NTRUCKS);
-        feats = r.get<uint32_t>(), night_m = r.get<float>();
+        feats = r.get<uint32_t>(), night_m = r.num(1e9f, 0);
         hooks = r.get<uint16_t>(), flips = r.get<uint16_t>(), tows = r.get<uint16_t>();
     }
     uint32_t custom[NTRUCKS] = {};
@@ -211,6 +212,11 @@ bool Ridgeback::load(const uint8_t *d, int size)
     }
     if (gen != WORLD_GEN) {  // (laid out by other rules: from its camp, no pin)
         have_spot = false, pin_on_ = false;
+    }
+    // (where it was left, and the pin: on the land, else none, as a damaged save's numbers would put them off it)
+    have_spot = have_spot && fabsf(spot_x) <= HALF_W && spot_z >= 0 && spot_z <= WORLD_Z;
+    if (fabsf(pin_.x) > HALF_W || pin_.z < 0 || pin_.z > WORLD_Z) {
+        pin_on_ = false, pin_ = V3{0, 0, 0};
     }
     if (!r.ok) {
         return false;
@@ -260,8 +266,9 @@ bool Ridgeback::load(const uint8_t *d, int size)
     if (supplies) {
         memcpy(supplies_, supplies, sizeof(supplies_));
     }
-    jobs_done_ = int(jobs), distance_ = dist;
-    job_ = (j.kind == J_DELIVER || j.kind == J_SCOUT || j.kind == J_RECOVER) && j.to < world_.site_count() ? j : Job{};
+    jobs_done_ = int(jobs), distance_ = std::max(0.f, dist);
+    const bool timed = j.par >= 0 && j.time >= 0 && j.value >= 0;
+    job_ = (j.kind == J_DELIVER || j.kind == J_SCOUT || j.kind == J_RECOVER) && j.to < world_.site_count() && timed ? j : Job{};
     place_stranded();
     camp_ = camp < world_.site_count() && is_base(camp) ? camp : 0;
     world_.open_regions = open_regions();
@@ -621,7 +628,7 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
     // driving
     // jobs, tows and rewards
     case TAG_SINCE_TOW: {
-        const float since = r.get<float>();
+        const float since = r.num(1e9f, 0);
         tow_at_ = r.ok ? distance_ - clampf(since, 0, distance_) : tow_at_;
         break;
     }
