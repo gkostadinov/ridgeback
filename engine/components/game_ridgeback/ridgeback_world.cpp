@@ -431,14 +431,16 @@ uint64_t World::digest()
     return d.h;
 }
 
-bool World::build(uint32_t seed, float rough)
+bool World::build(uint32_t seed, float rough, bool mixed)
 {
-    if (built_ && seed == seed_ && clampf(rough, 0, 1) == rough_) {
+    mixed = mixed && seed != FIRST_LAND;  // (the first land: always as it was)
+    if (built_ && seed == seed_ && clampf(rough, 0, 1) == rough_ && mixed == mixed_) {
         return false;  // (this land: it stands as it is, its caches too)
     }
     built_ = true;
     seed_ = seed;
     rough_ = clampf(rough, 0, 1);
+    mixed_ = mixed;
     salt_ = seed == FIRST_LAND ? 0 : (seed * 2654435761u) >> 4 | 1;
     n_breaks_ = n_crossings_ = 0;
     n_ledges_ = 0;
@@ -448,6 +450,7 @@ bool World::build(uint32_t seed, float rough)
     far_done_.assign(size_t(FAR_BX * FAR_BZ), 0);
     outer_col_.assign(size_t(OUTER_NX * OUTER_NZ), 0);
     Rng r(seed), nr(seed ^ 0x5EEDu);  // (the names and the places' order from their own stream: the layout's stays as it was)
+    Rng mr(seed ^ 0x313Du);           // (and a mixed land's mix from one of its own)
     n_sites_ = n_trail_ = 0;
     memset(trail_graded_, 0, sizeof(trail_graded_));
     for (int k = 0; k < NREGIONS; ++k) {
@@ -478,13 +481,36 @@ bool World::build(uint32_t seed, float rough)
                 std::swap(order[k], order[int(nr.f() * float(k + 1)) % (k + 1)]);
             }
         }
+        // a mixed land's eight places: any of the region's three names for each slot (mix: slot + 8 x set), no more
+        // than three of a kind nor more lookouts than knolls, and a cabin among them (its supplies open a base)
+        int mix[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+        if (mixed_) {
+            int pool[24], count[NKINDS] = {}, n = 0;
+            for (int c = 0; c < 24; ++c) {
+                pool[c] = c;
+            }
+            for (int c = 23; c > 0; --c) {
+                std::swap(pool[c], pool[int(mr.f() * float(c + 1)) % (c + 1)]);
+            }
+            for (int c = 0; c < 24 && n < 8; ++c) {
+                const int kind = KINDS[reg][pool[c] % 8];
+                if (count[kind] < 3 && ((kind != OVERLOOK && kind != TOWER) || count[OVERLOOK] + count[TOWER] < MAX_KNOLLS)) {
+                    ++count[kind], mix[n++] = pool[c];
+                }
+            }
+            for (int c = 0; c < 24 && count[CABIN] == 0; ++c) {
+                if (KINDS[reg][pool[c] % 8] == CABIN) {
+                    ++count[CABIN], mix[7] = pool[c];
+                }
+            }
+        }
         sites_[n_sites_++] = {{in_x + r.range(-20, 20), 0, z0 + 34}, CAMP, uint8_t(reg), name_of(0)};
         sites_[n_sites_++] = {{r.range(-220, 220), 0, z0 + 300 + r.range(-12, 12)}, CAMP, uint8_t(reg), name_of(1)};
         // places worth finding: a jittered 4 x 2 grid, away from the river and the camps
         for (int k = 0; k < 8 && n_sites_ < MAX_SITES; ++k) {
             const float gx = -330 + 220 * float(k % 4) + r.range(-60, 60);
             float gz = z0 + (k < 4 ? 95 : 250) + r.range(-30, 30);
-            const int slot = order[k];  // which of the region's places stands in this spot
+            const int slot = mixed_ ? mix[k] % 8 : order[k];  // which of the region's places stands in this spot
             const uint8_t kind = KINDS[reg][slot];
             if (kind == FALLS || kind == SPRING) {
                 gz = river_z(reg, gx) + (r.f() < 0.5f ? -16.f : 16.f);  // by the water
@@ -496,7 +522,7 @@ bool World::build(uint32_t seed, float rough)
                 knoll_x_[reg][n_knolls_[reg]] = gx, knoll_z_[reg][n_knolls_[reg]] = gz, knoll_h_[reg][n_knolls_[reg]] = kind == OVERLOOK ? 14.f : 8.f;
                 ++n_knolls_[reg];
             }
-            sites_[n_sites_++] = {{gx, 0, gz}, kind, uint8_t(reg), name_of(2 + slot)};
+            sites_[n_sites_++] = {{gx, 0, gz}, kind, uint8_t(reg), mixed_ ? uint8_t(mix[k] / 8 * NAMES_PER_SET + reg * 10 + 2 + slot) : name_of(2 + slot)};
         }
         // trails: a tree joining the region's places and gates (Prim), and two loops
         std::vector<V3> nodes;

@@ -7,6 +7,22 @@ namespace rb {
 
 // ---- light, weather ------------------------------------------------------------------------------
 
+const Temper *land_temper(uint32_t seed, int lands)
+{
+    static constexpr Temper T[4] = {
+        {"settled", "Settled weather: few storms, little rain", 0.5f, 0.5f},
+        {"showery", "Showery: rain, or snow, comes often", 1.f, 2.f},
+        {"stormy", "Stormy: a storm most days", 2.f, 1.f},
+        {"wild", "Wild weather: storms and showers often", 2.f, 2.f},
+    };
+    if (lands < 4) {
+        return nullptr;
+    }
+    uint32_t h = (seed ^ 0x7F4A7C15u) * 0x85EBCA6Bu;
+    h ^= h >> 13, h *= 0xC2B2AE35u;
+    return &T[h >> 30];
+}
+
 // The weather report a camp gives: a storm blowing now and how long it has left, else when the next comes (the time of
 // day it is due, today or tomorrow, and the hours to it: an hour a game minute), else fair.
 void Ridgeback::forecast(char *out, int n) const
@@ -58,7 +74,7 @@ void Ridgeback::storm_step(float dt)
         thunder_in_ = rng_.range(0.3f, 3.f);
     }
     if (storm_t_ >= storm_len_) {
-        storm_t_ = -1, storm_wait_ = rng_.range(1.f, 3.f) * DAY;
+        storm_t_ = -1, storm_wait_ = rng_.range(1.f, 3.f) * DAY / storms();
         weather_goal_ = Weather{}, weather_wait_ = rng_.range(120, 240);  // (it clears)
         if (storm_run_ >= 300) {
             const int pay = std::min(260, 60 + int(storm_run_ / 10));
@@ -151,17 +167,19 @@ void Ridgeback::weather_step(float dt)
         weather_wait_ = rng_.range(120, 240);
         weather_goal_ = Weather{};
         const float r = rng_.f();
+        const Temper *t = land_temper(world_.seed(), lands_);
+        const float showers = t ? t->showers : 1.f;  // (a later land's: more often, or fewer)
         switch (region_) {
         case DESERT:
             weather_goal_.dust = r < 0.3f ? 1.f : 0;
             break;
         case SNOW:
-            weather_goal_.cloud = r < 0.7f ? 1.f : 0;
-            weather_goal_.snow = r < 0.42f ? 1.f : 0;
+            weather_goal_.cloud = r < std::min(0.9f, 0.7f * showers) ? 1.f : 0;
+            weather_goal_.snow = r < std::min(0.8f, 0.42f * showers) ? 1.f : 0;
             break;
         default:
-            weather_goal_.cloud = r < 0.5f ? 1.f : 0;
-            weather_goal_.rain = r < 0.25f ? 1.f : 0;
+            weather_goal_.cloud = r < std::min(0.9f, 0.5f * showers) ? 1.f : 0;
+            weather_goal_.rain = r < std::min(0.8f, 0.25f * showers) ? 1.f : 0;
         }
     }
     auto ease = [&](float & v, float goal) {

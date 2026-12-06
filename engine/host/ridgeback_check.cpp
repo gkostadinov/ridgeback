@@ -352,7 +352,7 @@ void trails_by_name()
     uint32_t land = 0;
     memcpy(&land, blob + 8, 4);
     std::unique_ptr<games::rb::World> w(new games::rb::World);
-    w->build(land, land_rough(1));
+    w->build(land, land_rough(1), true);  // (a new land: its places mixed)
     int here = -1, past = -1;
     for (int t = w->challenge_count() - 1; t >= 0; --t) {
         (w->challenge(t).region == 0 ? here : past) = t;  // (the first of each)
@@ -487,9 +487,10 @@ void flag_set_downs()
     check(flags >= 200 && bad == 0, "back to the last flag: set down where the truck stands still");
 }
 
-// Lands made after others: 24 later lands (as a new land's seed comes) each the same made in a world of its own, after
-// the first land and after the land before it, and the first land the same again after each (World::digest); what one
-// land left behind once made the next differ, or crash. ridgeback-lands does it for 500 seeds.
+// Lands made after others: 24 later lands (as a new land's seed comes; every other one with its places mixed, as a new
+// land is made now) each the same made in a world of its own, after the first land and after the land before it, and
+// the first land the same again after each (World::digest); what one land left behind once made the next differ, or
+// crash. ridgeback-lands does it for 500 seeds.
 void land_history()
 {
     using games::rb::FIRST_LAND;
@@ -504,10 +505,11 @@ void land_history()
         int lands = 0;
         const uint32_t seed = later_land(k, &lands);
         const float rough = land_rough(lands);
+        const bool mixed = k % 2 == 0;
         std::unique_ptr<World> fresh(new World);
-        fresh->build(seed, rough);
-        after_first->build(seed, rough);
-        after_other->build(seed, rough);
+        fresh->build(seed, rough, mixed);
+        after_first->build(seed, rough, mixed);
+        after_other->build(seed, rough, mixed);
         const uint64_t a = fresh->digest();
         differ += a != after_first->digest() || a != after_other->digest() ? 1 : 0;
         after_first->build(FIRST_LAND, 0);
@@ -516,6 +518,150 @@ void land_history()
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     printf("    %d lands made in %.1f s: %d came out otherwise\n", 1 + 4 * SEEDS, s, differ);
     check(differ == 0, "a land comes out the same made fresh, after the first land and after another");
+}
+
+// A record's bytes in a save (the records start at RECORDS: tag, length, bytes), or nullptr; *at: where its tag sits.
+const uint8_t *save_record(const uint8_t *b, int n, int tag, int *at)
+{
+    for (int p = RECORDS; p + 3 <= n && b[p] != 0;) {
+        const int len = b[p + 1] | b[p + 2] << 8;
+        if (b[p] == tag && p + 3 + len <= n) {
+            *at = p;
+            return b + p + 3;
+        }
+        p += 3 + len;
+    }
+    return nullptr;
+}
+
+// Later lands: from the fourth new land on each has its weather by its seed (named on the new-land card, and as it is
+// reached), before it none; a new land's places drawn from all of each region's names (each name the kind it always
+// was), how the land was made kept in the save, a save from before that made as then; the first land as it was.
+void land_weather_and_places()
+{
+    using games::rb::FIRST_LAND;
+    using games::rb::land_temper;
+    using games::rb::Site;
+    using games::rb::Temper;
+    using games::rb::World;
+    const Temper *kinds[4] = {};
+    int count[4] = {}, early = 0, odd = 0;
+    uint32_t seed = FIRST_LAND;
+    for (int k = 0; k < 400; ++k) {
+        seed = seed * 1664525u + 1013904223u;
+        early += land_temper(seed, 1 + k % 3) != nullptr ? 1 : 0;
+        const Temper *t = land_temper(seed, 4 + k % 40);
+        int i = 0;
+        while (i < 3 && kinds[i] && kinds[i] != t) {
+            ++i;
+        }
+        odd += !t || (kinds[i] && kinds[i] != t) ? 1 : 0;
+        kinds[i] = t, ++count[i];
+    }
+    const int least = *std::min_element(count, count + 4), most = *std::max_element(count, count + 4);
+    // the card on the third new land names the fourth's weather; the land reached says it too
+    static uint8_t blob[2048], again[2048];
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    for (int i = 0; i < 30; ++i) {
+        g->step(DT, {});
+    }
+    int n = g->save(blob, sizeof(blob));
+    const bool shaped = n > RECORDS && get16(blob, SAVE_GEN) == games::rb::WORLD_GEN && blob[SAVE_GEN + 2] == 0;
+    blob[SAVE_GEN + 2] = 2;  // (two new lands crossed to: the next is rougher)
+    auto gr = games::make_ridgeback();
+    gr->reset(2, false);
+    gr->load(blob, n);
+    gr->debug(7, 8);  // the new expedition card (M_CONFIRM)
+    const bool rougher = !strcmp(gr->menu()->sub[0], "Rougher: more mud, rock and ravines");
+    blob[SAVE_GEN + 2] = 3;  // (three: the next is the fourth new land)
+    auto gw = games::make_ridgeback();
+    gw->reset(2, false);
+    gw->load(blob, n);
+    gw->debug(7, 8);
+    const Temper *named = nullptr;
+    for (const Temper *t : kinds) {
+        named = t && !strcmp(gw->menu()->sub[0], t->card) ? t : named;
+    }
+    Input pick;
+    pick.choice = 0;  // a new land, same trucks
+    gw->step(DT, pick);
+    Hud h;
+    gw->hud(&h);
+    n = gw->save(blob, sizeof(blob));
+    uint32_t land = 0;
+    memcpy(&land, blob + 8, 4);
+    const bool reached = named && blob[SAVE_GEN + 2] == 4 && land_temper(land, 4) == named && strstr(h.toast, named->name);
+    printf("    4 weathers over 400 later lands (%d to %d of them each), none before the fourth new land; the card: \"%s\", then \"%s\"\n", least, most,
+           named ? named->card : "", h.toast);
+    check(early == 0 && odd == 0 && kinds[3] && least >= 60 && most <= 160 && shaped && rougher && reached,
+          "a later land's weather: from the fourth new land, by its seed, named on the new-land card and on arrival");
+    // that land's places mixed, kept so through a save, and a save from before that made as then
+    int at = 0;
+    const uint8_t *made = save_record(blob, n, games::rb::TAG_LAND, &at);
+    auto g2 = games::make_ridgeback();
+    g2->reset(2, false);
+    const bool kept = made && made[0] == 1 && g2->load(blob, n);
+    const int n2 = g2->save(again, sizeof(again));
+    const uint8_t *made2 = save_record(again, n2, games::rb::TAG_LAND, &at);
+    bool mixed_again = kept && made2 && made2[0] == 1;
+    save_record(blob, n, games::rb::TAG_LAND, &at);
+    memmove(blob + at, blob + at + 4, size_t(n - at - 4));  // (the record taken out: a save from before it)
+    auto g3 = games::make_ridgeback();
+    g3->reset(2, false);
+    const bool older = made && g3->load(blob, n - 4);
+    const int n3 = g3->save(again, sizeof(again));
+    const uint8_t *made3 = save_record(again, n3, games::rb::TAG_LAND, &at);
+    const bool as_then = older && made3 && made3[0] == 0;
+    // each name's kind as the lands made before have them (the first land and 24 later ones), then 24 mixed lands
+    std::unique_ptr<World> w(new World), plain(new World);
+    uint8_t kind_of[256];
+    memset(kind_of, 0xFF, sizeof(kind_of));
+    w->build(FIRST_LAND, 0, true);  // (asked mixed: the first land is never)
+    plain->build(FIRST_LAND, 0);
+    const bool first = !w->mixed() && w->digest() == plain->digest();
+    constexpr int LANDS = 24, NR = games::rb::NREGIONS, NK = games::rb::NKINDS;
+    static int was[LANDS][NR][NK];  // (each land's regions as made before: what kinds they hold)
+    memset(was, 0, sizeof(was));
+    int unlike = 0, twice = 0, no_cabin = 0, lookouts = 0, own = 0, regions = 0;
+    for (int k = -1; k < LANDS; ++k) {
+        int lands = 0;
+        const uint32_t s = k < 0 ? FIRST_LAND : later_land(k, &lands);
+        plain->build(s, k < 0 ? 0 : land_rough(lands));
+        for (int i = 0; i < plain->site_count(); ++i) {
+            const Site &st = plain->site(i);
+            unlike += kind_of[st.name] != 0xFF && kind_of[st.name] != st.kind ? 1 : 0;
+            kind_of[st.name] = st.kind;
+            if (k >= 0) {
+                ++was[k][st.region][st.kind];
+            }
+        }
+    }
+    for (int k = 0; k < LANDS; ++k) {
+        int lands = 0;
+        const uint32_t s = later_land(k, &lands);
+        w->build(s, land_rough(lands), true);
+        uint8_t names[256] = {};
+        for (int reg = 0; reg < NR; ++reg) {
+            int mix[NK] = {};
+            for (int i = 0; i < w->site_count(); ++i) {
+                const Site &st = w->site(i);
+                if (st.region == reg) {
+                    twice += names[st.name]++ ? 1 : 0;
+                    unlike += kind_of[st.name] != st.kind ? 1 : 0;
+                    ++mix[st.kind];
+                }
+            }
+            no_cabin += mix[games::rb::CABIN] == 0 ? 1 : 0;
+            lookouts += mix[games::rb::TOWER] + mix[games::rb::OVERLOOK] > 4 ? 1 : 0;
+            own += memcmp(mix, was[k][reg], sizeof(mix)) ? 1 : 0;
+            ++regions;
+        }
+    }
+    printf("    mixed places: %d of %d regions hold a mix of their own, %d places unlike their name, %d names twice, %d regions without a cabin\n", own, regions,
+           unlike, twice, no_cabin);
+    check(mixed_again && as_then && first && unlike == 0 && twice == 0 && no_cabin == 0 && lookouts == 0 && own * 4 >= regions * 3,
+          "a new land's places mixed, each name its own kind, kept so in a save; a save from before and the first land as made then");
 }
 
 int main()
@@ -531,6 +677,7 @@ int main()
     board_stamps();
     flag_set_downs();
     land_history();
+    land_weather_and_places();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

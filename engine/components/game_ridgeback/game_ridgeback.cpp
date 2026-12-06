@@ -66,7 +66,7 @@ void Ridgeback::start(bool demo, bool keep_land)
         call_wait_ = 360;  // (the first radio call a few minutes in, as for the first driver of the day)
     }
     const bool keep = keep_land && world_.built();
-    new_expedition(keep ? world_.seed() : FIRST_LAND, keep ? world_.rough() : 0);
+    new_expedition(keep ? world_.seed() : FIRST_LAND, keep ? world_.rough() : 0, keep && world_.mixed());
     if (demo) {  // the title screen: a kitted truck exploring at a gentle pace
         tiers_[P_TYRES] = tiers_[P_SUSPENSION] = 1;
         livery_ = 0;
@@ -210,13 +210,20 @@ bool Ridgeback::load(const uint8_t *d, int size)
     vehicle_ = vehicle < NTRUCKS && (vehicles_ >> vehicle & 1) ? vehicle : 0;
     lands_ = lands;
     if (storm_in > 0) {
-        storm_wait_ = clampf(storm_in, 60, 3 * DAY);
+        const Temper *t = land_temper(seed, lands);
+        storm_wait_ = clampf(storm_in, 60, 3 * DAY / (t ? t->storms : 1.f));
     }
     salvaged_ = salvaged, tow_ = -1, tow_free_ = false;  // (a tow under way when it was kept: the wreck back where it lay)
     feats_ = feats, night_m_ = std::max(0.f, night_m), hooks_ = hooks, flips_ = flips, tows_ = tows, feat_wait_ = 3;
     days_ = days, daily_done_ = daily_done, dailies_ = dailies, daily_told_ = 0, daily_wait_ = 8;
     daily_pick_ = -1, daily_pick_key_ = 0;
-    if (world_.build(seed, land_rough())) {  // (another land than the one there)
+    bool mixed = false;  // (how the land was made, read before it is made again: a save without it, as made then)
+    for (int i = 0; i < n_records; ++i) {
+        if (records[i].tag == TAG_LAND && records[i].len >= 1) {
+            mixed = (records[i].d[0] & 1) != 0;
+        }
+    }
+    if (world_.build(seed, land_rough(), mixed)) {  // (another land than the one there)
         scenery_.build(world_);
         index_lines();
     }
@@ -535,6 +542,9 @@ void Ridgeback::save_records(Writer &w) const
             o.put(world_.challenge(t).name);
         }
     });
+    put_record(w, TAG_LAND, [this](Writer & o) {
+        o.put(uint8_t(world_.mixed() ? 1 : 0));
+    });
     // driving
     // jobs, tows and rewards
     // the save itself
@@ -562,6 +572,8 @@ void Ridgeback::load_record(SaveTag tag, const uint8_t *d, int len)
         }
         break;
     }
+    case TAG_LAND:  // (read before the land is made: load())
+        break;
     // driving
     // jobs, tows and rewards
     // the save itself
@@ -1138,10 +1150,10 @@ void Ridgeback::profile(char *out, int capacity)
 // ---- set-up ------------------------------------------------------------------------------------
 
 // A new expedition: the first land (or another, by its seed and roughness), everything from the start.
-void Ridgeback::new_expedition(uint32_t land,  float rough)
+void Ridgeback::new_expedition(uint32_t land, float rough, bool mixed)
 {
     lands_ = 0;
-    if (world_.build(land, rough)) {  // (the land there already: its scenery stands too)
+    if (world_.build(land, rough, mixed)) {  // (the land there already: its scenery stands too)
         scenery_.build(world_);
     }
     index_lines();
@@ -1196,14 +1208,20 @@ void Ridgeback::new_expedition(uint32_t land,  float rough)
     refresh_hud_line();
 }
 
+// The seed new_land() makes the next land from (the count mixed in too: two new lands in a row with no job or distance
+// between would cancel back to the first).
+uint32_t Ridgeback::next_land() const
+{
+    return world_.seed() ^ (uint32_t(jobs_done_ + 7) * 2654435761u) ^ uint32_t(distance_) ^ (uint32_t(std::min(lands_ + 1, 200)) * 0x9E3779B9u);
+}
+
 // A new land with the same garage: the trucks, parts, paint, Marks and slate go along; places, the map,
 // trails, crates, cabins and reputation (so the passes) start over.
 void Ridgeback::new_land()
 {
+    const uint32_t land = next_land();
     lands_ = std::min(lands_ + 1, 200);
-    // (the count mixed in too: two new lands in a row with no job or distance between would cancel back to the first)
-    const uint32_t land = world_.seed() ^ (uint32_t(jobs_done_ + 7) * 2654435761u) ^ uint32_t(distance_) ^ (uint32_t(lands_) * 0x9E3779B9u);
-    if (world_.build(land, land_rough())) {
+    if (world_.build(land, land_rough(), true)) {  // (its places mixed: a land made new)
         scenery_.build(world_);
     }
     index_lines();
@@ -1223,10 +1241,12 @@ void Ridgeback::new_land()
     camp_ = world_.nearest_camp({0, 0, 30}, 0);
     fuel_ = tank(), condition_ = 1;
     spawn_at_camp(camp_);
-    if (lands_ <= 3) {
-        toast(lands_ == 1 ? "A new land, rougher going: %s awaits" : "A rougher land yet: %s awaits", region_name(0));
+    const Temper *t = land_temper(land, lands_);
+    if (t) {
+        storm_wait_ = std::min(storm_wait_, 3 * DAY / t->storms);  // (its storms as often as it has them from now)
+        toast("A new land, %s weather: %s awaits", t->name, region_name(0));
     } else {
-        toast("A new land: %s awaits", region_name(0));
+        toast(lands_ == 1 ? "A new land, rougher going: %s awaits" : "A rougher land yet: %s awaits", region_name(0));
     }
     events_ |= EV_SAVE | EV_LEVEL;
     refresh_hud_line();

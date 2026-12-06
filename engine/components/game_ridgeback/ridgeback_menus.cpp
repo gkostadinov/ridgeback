@@ -970,16 +970,18 @@ void Ridgeback::open_menu(MenuKind k)
         snprintf(menu_.close, sizeof(menu_.close), "Back");
         break;
     }
-    case M_CONFIRM:
+    case M_CONFIRM: {
         snprintf(menu_.title, sizeof(menu_.title), "A new expedition?");
         snprintf(menu_.body, sizeof(menu_.body), "A new land to cross: new places, trails, crates and cabins, the passes closed again.");
         menu_.title_icon = ICON_FLAG;
         row(0, true, "", "A new land, same trucks");
-        deco(0, ICON_PEAK, "Rougher: more mud, rock and ravines");
+        const Temper *t = land_temper(next_land(), lands_ + 1);  // (as rough as it gets: its weather instead)
+        deco(0, t ? ICON_WATER : ICON_PEAK, t ? t->card : "Rougher: more mud, rock and ravines");
         row(1, true, "", "Start over from scratch");
         deco(1, ICON_CLOSE, "The trucks and Marks go too");
         snprintf(menu_.close, sizeof(menu_.close), "Not now");  // (short: the band's button holds ~10 letters)
         break;
+    }
     default:
         break;
     }
@@ -1236,7 +1238,7 @@ void Ridgeback::choose(int c)
         if (c == 0) {
             new_land();
         } else if (c == 1) {
-            new_expedition(FIRST_LAND ^ (uint32_t(jobs_done_ + 1) * 2654435761u) ^ uint32_t(lifetime_));
+            new_expedition(FIRST_LAND ^ (uint32_t(jobs_done_ + 1) * 2654435761u) ^ uint32_t(lifetime_), 0, true);
             toast("A new expedition: a new land awaits");
             events_ |= EV_SAVE;
         }

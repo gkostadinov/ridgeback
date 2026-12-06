@@ -233,6 +233,7 @@ enum SaveTag : uint8_t {
     TAG_END = 0,
     // the land and its trails (10-19)
     TAG_TRAILS = 10,  // the land's trails' names, in their order (the trail bits by name: a later build may order them otherwise)
+    TAG_LAND = 11,    // how the land was made: 1 its places mixed (World::build; none: a land from before, made as then)
     // driving (20-29)
     // jobs, tows and rewards (30-39)
     // the save itself (40-49)
@@ -256,6 +257,15 @@ void put_record(Writer &w, SaveTag tag, F fill)  // a record: its tag, its lengt
         memcpy(w.p + at, &len, 2);
     }
 }
+
+// A later land's weather, from the fourth new land on (the first no rougher than the land before): by its seed, so
+// nothing is saved. How often its storms come and its showers (rain, or snow in the snow) against the lands before
+// (1: as often), its name for the arrival and its line on the new-land card.
+struct Temper {
+    const char *name, *card;
+    float storms, showers;
+};
+const Temper *land_temper(uint32_t seed, int lands);  // (nullptr: a land before the fourth new one, its weather as ever)
 
 class Ridgeback : public Game {
 public:
@@ -604,9 +614,15 @@ private:
     Rng rng_{5};
 
     // ---- set-up ------------------------------------------------------------------------------------
-    void new_expedition(uint32_t land = FIRST_LAND, float rough = 0);
+    void new_expedition(uint32_t land = FIRST_LAND, float rough = 0, bool mixed = false);
 
     void new_land();
+    uint32_t next_land() const;  // the seed new_land() makes the next land from (the new-land card names its weather)
+    float storms() const         // how often storms come in this land (its temperament's)
+    {
+        const Temper *t = land_temper(world_.seed(), lands_);
+        return t ? t->storms : 1.f;
+    }
 
     // How rough this land is: the first 0, then rougher by the land crossed to, the fourth on as rough as it gets.
     float land_rough() const
