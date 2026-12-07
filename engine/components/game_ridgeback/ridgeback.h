@@ -756,6 +756,8 @@ public:
         return site_look_[s];
     }
     size_t look_bytes() const;  // what this land's looks hold
+    // An animal's place in the order the scenery draws (its key), as the last frame had the land under it.
+    float animal_key(const Camera &cam, const World &w, const Animal &a) const;
 
 private:
     Sky sky_;
@@ -781,6 +783,7 @@ private:
     static void ridge_profile4(void *ctx, float az, bool landmarks, float out[4]);
     static constexpr int BIG_R = 12;                       // big cells either side of the camera's
     uint8_t small_[(2 * BIG_R + 1) * (2 * BIG_R + 1)];     // which big cells are drawn as their four cells
+    int small_ci_ = 0, small_cj_ = 0, small_r_ = -1;       // (round which big cell, how far out)
     // rocks by 16 m block (8 x 8 cells): which cells hold one
     struct RockBlock {
         uint8_t n;

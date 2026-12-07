@@ -2096,7 +2096,7 @@ bool Ridgeback::in_sight(const Animal &a, float ahead) const
     }
     // (nor a tree or a rock the scenery draws after it: keyed as it keys an animal; its reach the haze's end and 4 m,
     // at least the animals' and 4)
-    return !screened(world_, cam_, eye, cam_.to_cam(a.p + V3{0, 0.5f, 0}).z, std::min(Scenery::DRAW, animal_reach_ + 4), wind_now(), time_, truck_.p);
+    return !screened(world_, cam_, eye, scenery_.animal_key(cam_, world_, a), std::min(Scenery::DRAW, animal_reach_ + 4), wind_now(), time_, truck_.p);
 }
 
 // A kind seen (or photographed) for the first time in this land: the logbook, a reward; and the album, kept from land

@@ -1494,6 +1494,26 @@ void Scenery::blob_shadow(uint16_t *fb, const Camera &cam, World &w, const Light
     cam.tint_world(fb, q, 8, 0, int(9 * l.sun_k + 2));
 }
 
+// (over the land it stands on, as a rock is: drawn after the cells under it, nose to tail; keyed as itself, the far
+// half of a 4 m cell drawn after it covered its legs and body)
+float Scenery::animal_key(const Camera &cam, const World &w, const Animal &a) const
+{
+    float d = cam.to_cam(a.p + V3{0, 0.5f, 0}).z;
+    const AnimalShape &sh = ANIMAL_SHAPES[a.kind % NSPECIES];
+    const V3 along = V3{sinf(a.yaw), 0, cosf(a.yaw)} * (sh.len + 1.8f * sh.head);
+    constexpr int G = 2 * BIG_R + 1;
+    for (int k = -1; k <= 1; ++k) {
+        const V3 q = a.p + along * float(k);
+        const int bi = int(floorf(q.x / (2 * CELL))), bj = int(floorf(q.z / (2 * CELL)));
+        const bool small = std::abs(bi - small_ci_) <= small_r_ && std::abs(bj - small_cj_) <= small_r_ && small_[(bj - small_cj_ + BIG_R) * G + (bi - small_ci_ + BIG_R)];
+        const int i = int(floorf(q.x / CELL)), j = int(floorf(q.z / CELL));
+        const V3 mid = small ? V3{(float(i) + 0.5f) * CELL, w.hf.vh(i, j), (float(j) + 0.5f) * CELL}
+                       : V3{(float(bi) + 0.5f) * 2 * CELL, w.hf.vh(bi * 2 + 1, bj * 2 + 1), (float(bj) + 0.5f) * 2 * CELL};
+        d = std::min(d, cam.to_cam(mid).z - 0.01f);
+    }
+    return d;
+}
+
 void Scenery::draw_animal(uint16_t *fb, const Camera &cam, World &w, const View &v, const Animal &a, float dist)
 {
     const AnimalShape &sh = ANIMAL_SHAPES[a.kind % NSPECIES];
@@ -3142,6 +3162,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             small_[(bj - cj + BIG_R) * G + (bi - ci + BIG_R)] = small;
         }
     }
+    small_ci_ = ci, small_cj_ = cj, small_r_ = R;
     auto is_small = [&](int bi, int bj) {
         return std::abs(bi - ci) <= R && std::abs(bj - cj) <= R && small_[(bj - cj + BIG_R) * G + (bi - ci + BIG_R)];
     };
@@ -3326,17 +3347,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         const Animal &a = v.animals[i];
         float d;
         if (a.on && in_view(cam, a.p + V3{0, 0.5f, 0}, 1.2f, reach, &d)) {
-            // (over the land it stands on, as a rock is: drawn after the cells under it, nose to tail; keyed as itself,
-            // the far half of a 4 m cell drawn after it covered its legs and body)
-            const AnimalShape &sh = ANIMAL_SHAPES[a.kind % NSPECIES];
-            const V3 along = V3{sinf(a.yaw), 0, cosf(a.yaw)} * (sh.len + 1.8f * sh.head);
-            for (int k = -1; k <= 1; ++k) {
-                const V3 q = a.p + along * float(k);
-                const int bi = int(floorf(q.x / (2 * CELL))), bj = int(floorf(q.z / (2 * CELL)));
-                const V3 mid = is_small(bi, bj) ? cell_mid(int(floorf(q.x / CELL)), int(floorf(q.z / CELL))) : big_mid(bi, bj);
-                d = std::min(d, cam.to_cam(mid).z - 0.01f);
-            }
-            scene_.add(d, K_ANIMAL, i);
+            scene_.add(animal_key(cam, w, a), K_ANIMAL, i);
         }
     }
     for (int i = 0; i < w.landform_count(); ++i) {  // the summits' cairns
