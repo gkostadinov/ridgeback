@@ -18,7 +18,7 @@ list(APPEND EXTRA_COMPONENT_DIRS "${MOSAICO_UTILS_ROOT}/mosaico-tools/components
 include("${MOSAICO_UTILS_ROOT}/mosaico-tools/cmake/mosaico_idf_project.cmake")
 # Keep the build machine's paths out of the firmware's __FILE__.
 idf_build_set_property(COMPILE_OPTIONS "-fmacro-prefix-map=${MOSAICO_UTILS_ROOT}=esp-mosaico-utils" APPEND)
-project(ridgeback VERSION 0.3.0)
+project(ridgeback VERSION 0.4.0)
 # The board keeps its retained bootloader: the template one stays out of the build.
 if(TARGET bootloader)
     set_property(TARGET bootloader PROPERTY EXCLUDE_FROM_ALL TRUE)
