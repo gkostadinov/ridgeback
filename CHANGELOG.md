@@ -73,11 +73,14 @@ a change goes in both.
   wheels, before they lift, and no longer on every bump.
 - "Back to the last flag" sets the truck down beside the flag on a level, dry
   spot where it stands still, in a storm's gusts too; someone passing (or a
-  search party) leaves it by the trail the same way, and a truck saved on a
-  steep slope comes back on its wheels where it stood: neither ends on its
-  side or roof any more. Rolled with no jack left, the prompt says so and a
-  tap opens the tow card; a save left on its roof with a jack aboard is
-  righted as it loads, not towed.
+  search party) leaves it by the trail the same way; a truck saved on a steep
+  slope comes back on its wheels where it stood; and one brought to a camp or
+  cabin on steep ground (on some later lands, by a tow, travel, a truck
+  change or a load) is set down on its wheels beside it: none ends on its
+  side or roof any more. A truck saved on a river's bank comes back there
+  too, no longer at its camp. Rolled with no jack left, the prompt says so
+  and a tap opens the tow card; a save left on its roof out of the water,
+  with a jack aboard, is righted as it loads, not towed.
 - Trucks: each new one comes with a part of its own at the second tier (the
   Burro its tyres, the Bison its armour, the Jackal its suspension, the Ox
   its lockers), the Trucks card says how each compares with the one you
@@ -198,7 +201,9 @@ a change goes in both.
   instead of lost; a damaged save's broken numbers are set right as it loads.
 - Smaller things: a camp with nothing but kits to sell says "Buy a spare
   repair kit"; a fitted part's reveal no longer runs on into the title or the
-  next driver's run; the tip about rocks rattling the truck no longer opens
+  next driver's run; a dear part waiting for its second tap keeps its name
+  whole ("Suspension: Remote reservoir" was cut short beside "Tap again:
+  buy", now "Buy?"); the tip about rocks rattling the truck no longer opens
   with "Easy:", and "Stuck? Tap to lay traction boards" has its capital; a
   fragile load reads "1 fragile crate", not "Fragile 1 crate"; a new load's
   first knock report counts only its own knocks (one read "The load took a

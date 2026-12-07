@@ -41,16 +41,17 @@
   winch reels it in with the pedal left alone. Kitted trucks slide wide
   instead of rolling, and the tilt warning comes before the wheels lift.
   "Back to the last flag" sets the truck down where it stands still, as
-  someone passing does by the trail, and a truck saved on a steep slope comes
-  back on its wheels, not on its side or roof.
+  someone passing does by the trail; a truck saved on a steep slope, or
+  brought to a camp on steep ground, stays on its wheels, not on its side or
+  roof; and one saved on a river's bank comes back there, not at its camp.
 - Each new truck comes with a part of its own, the Trucks card compares them,
   and the Jackal floats on sand. A tow names what it took, a part handed over
   gives change when worth more than the tow, and Self-reliant is 30 km since
   the last tow.
 - Wrecked and broke, the free help patches the truck enough to limp home; a
   camp's fuel price no longer goes below nothing after a smaller tank; a save
-  on its roof with a jack aboard is righted, not towed; late in an expedition
-  every job slot has work.
+  on its roof out of the water, with a jack aboard, is righted, not towed;
+  late in an expedition every job slot has work.
 - Reputation past 750 pays: radio calls by name, more fragile loads, a richer
   trail of the day, and pennants for the aerial. Finished trails pay for
   beating another driver's time, a first clean finish and a daily best.
