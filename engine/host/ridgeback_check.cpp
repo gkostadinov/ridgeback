@@ -6255,6 +6255,77 @@ void camps_on_wheels()
     check(loaded == 2 && stood == 2, "a camp's set-down leaves the truck on its wheels where its spot is too steep to set it down level");
 }
 
+// An animal just before a rock, where the scenery draws the rock over it, is neither seen nor photographed; in plain
+// view it is both. (A rock is keyed 0.8 of its size nearer than its middle, so one just behind an animal is drawn after
+// it, though the line to the animal's middle stops short of it. The first land's rock at (-290.4, 45.5), 2 m across: a
+// hare at its foot, 0.7 of the rock's size before its middle and half of it to the side, the truck set down 8 m before
+// the hare by the save's spot, facing it, the frame ahead the same with the hare as without; then the truck turned 34
+// degrees away from the rock, the hare in plain view.)
+void before_a_rock()
+{
+    using namespace games::rb;
+    using games::V3;
+    constexpr int AT_SPOT_X = 522, AT_SPOT_Z = 526, AT_SPOT_YAW = 530;  // (SAVE_VERSION 15's)
+    std::unique_ptr<World> w(new World);
+    w->build(FIRST_LAND, 0);
+    const CellInfo &cell = w->cell(int(floorf(-290.4f / CELL)), int(floorf(45.5f / CELL)));
+    Scene s;
+    Input tap, shut;
+    tap.action = true, shut.choice = -2;
+    static uint16_t a[games::W * games::H], b[games::W * games::H];
+    struct Met {
+        int px;  // (the frame's pixels the hare changes)
+        bool seen, photo;
+    };
+    auto meet = [&](V3 at, float yaw) {  // (the truck at rest there by noon, a hare 8 m straight ahead)
+        Met m{0, false, false};
+        for (int with = 0; with < 2; ++with) {  // (the frame without it, then with it: each after the same steps)
+            poke<float>(s.blob, AT_SPOT_X, at.x), poke<float>(s.blob, AT_SPOT_Z, at.z), poke<float>(s.blob, AT_SPOT_YAW, yaw);
+            s.load();
+            s.g->debug(3, 50);
+            for (int t = 0; t < 60; ++t) {
+                s.step();
+            }
+            s.g->debug(65, 1);  // (none about)
+            if (with) {
+                s.g->debug(66, HARE + 16 * 8);
+            }
+            s.g->render(with ? b : a);
+        }
+        for (int y = COMPASS_Y + 14; y < games::H - 80; ++y) {  // (ahead, as behind_a_pine counts it)
+            for (int x = games::W / 2 - 40; x <= games::W / 2 + 40; ++x) {
+                m.px += a[y * games::W + x] != b[y * games::W + x];
+            }
+        }
+        for (int t = 0; t < 30; ++t) {
+            s.step();
+        }
+        s.g->debug(7, M_ALBUM);  // (the album's row for hares: "-" not seen)
+        m.seen = strncmp(s.g->menu()->note[HARE / 2], "- ", 2) != 0;
+        s.step(shut), s.step(shut);
+        s.g->debug(7, M_RECORDS);  // (this land's kinds photographed, as the records card says)
+        const int had = atoi(s.g->menu()->sub[1]);
+        s.step(shut), s.step(shut);
+        s.step(tap);
+        for (int t = 0; t < 30; ++t) {
+            s.step();
+        }
+        s.g->debug(7, M_RECORDS);
+        m.photo = atoi(s.g->menu()->sub[1]) > had;
+        s.step(shut), s.step(shut);
+        return m;
+    };
+    const Rock &rk = cell.rk;
+    const float yaw = games::TAU / 8, turned = yaw - 0.6f;
+    const V3 fwd{sinf(yaw), 0, cosf(yaw)}, side{-cosf(yaw), 0, sinf(yaw)};
+    const V3 at = rk.c - fwd * (0.7f * rk.r) + side * (0.5f * rk.r) - fwd * 8;
+    const Met hidden = cell.rock ? meet(at, yaw) : Met{-1, true, true}, plain = meet(at, turned);
+    printf("    a hare 8 m ahead, just before a rock %.2f m across: drawn %d px, seen %d, photographed %d; in plain view: drawn %d px, seen %d, photographed %d\n",
+           double(2 * rk.r), hidden.px, hidden.seen, hidden.photo, plain.px, plain.seen, plain.photo);
+    check(hidden.px == 0 && !hidden.seen && !hidden.photo && plain.px >= 4 && plain.seen && plain.photo,
+          "an animal just before a rock the scenery draws over it is neither seen nor photographed; one in plain view is both");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -6358,6 +6429,7 @@ int main()
     passer_by_on_wheels();
     behind_a_pine();
     camps_on_wheels();
+    before_a_rock();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

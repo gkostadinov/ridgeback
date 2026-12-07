@@ -1923,14 +1923,17 @@ bool through_ball(V3 o, V3 v, V3 c, float rx, float ry, uint32_t seed, bool coar
 }
 
 // Whether a tree or a rock the scenery draws solid stands between the camera and p (an animal's body's middle, akey
-// its key in the scenery's order): of the 6 m blocks' trees and the cells' rocks along the line, each drawn after the
-// animal and whole (none fading at the reach's edge: reach the scenery's, or less), as Scenery::draw_tree and
-// draw_rock make it at its depth: a pine's trunk (to 28 m) and tiers (three to 8 m, two to 15, then one), a birch's
-// trunk and crowns, a cactus's column and arms (to 15 m), a bush, a rock (a 16 m block's first 14); no tree the
-// scenery leaves out for the truck behind it. Each is taken 0.6 of a pixel in (a trunk 0.75): a line by an edge sees
-// past it.
+// its key in the scenery's order), or just behind p: of the 6 m blocks' trees and the cells' rocks along the line (on
+// 2.5 m past p), each drawn after the animal and whole (none fading at the reach's edge: reach the scenery's, or
+// less), as Scenery::draw_tree and draw_rock make it at its depth: a pine's trunk (to 28 m) and tiers (three to 8 m,
+// two to 15, then one), a birch's trunk and crowns, a cactus's column and arms (to 15 m), a bush, a rock (a 16 m
+// block's first 14); no tree the scenery leaves out for the truck behind it. Each is taken 0.6 of a pixel in (a trunk
+// 0.75): a line by an edge sees past it.
 bool screened(const World &w, const Camera &cam, V3 p, float akey, float reach, V3 wind, float time, V3 truck)
 {
+    // (on past p: drawn after the animal, what stands just behind its middle covers it there as well, as a rock keyed
+    // 0.8 of its size nearer than its middle, or a tree keyed by the middle of its height, can)
+    p = cam.pos + (p - cam.pos) * (1 + 2.5f / std::max(length(p - cam.pos), 1e-3f));
     const V3 o = cam.pos, v = p - o;
     const float vv = v.x * v.x + v.z * v.z, end = cam.to_cam(p).z, px = 0.6f * end / cam.focal, thin = 0.75f * end / cam.focal;
     if (vv < 1) {
@@ -2229,9 +2232,11 @@ void Ridgeback::wildlife(float dt)
         a.phase += dt * (2 + a.speed * 2.2f);
         // seen: near enough the truck to make out (by its size), in front of the camera, nothing of the land between
         static const float SEE[NSPECIES] = {26, 18, 20, 14, 18, 20, 13, 32, 16, 11};
-        if (!(species_ >> a.kind & 1) && !demo_ && d < SEE[a.kind] && in_sight(a, 0.75f)) {
+        // (one looked for and out of sight is out of sight for a hint too, which wants it nearer the view's middle)
+        const bool looked = !(species_ >> a.kind & 1) && !demo_ && d < SEE[a.kind];
+        if (looked && in_sight(a, 0.75f)) {
             log_species(a, false);
-        } else if (!(photos_ >> a.kind & 1) && !demo_ && !a.hinted && d < 38 && hints_[a.kind] < 2 && hint_wait_ <= 0 && vista_cam_ < 0.2f &&
+        } else if (!looked && !(photos_ >> a.kind & 1) && !demo_ && !a.hinted && d < 38 && hints_[a.kind] < 2 && hint_wait_ <= 0 && vista_cam_ < 0.2f &&
                    in_sight(a, 0.88f)) {  // one not in the album ahead: say so (twice a kind at most, a minute apart; not in a view)
             a.hinted = true;
             ++hints_[a.kind], hint_wait_ = 60;
