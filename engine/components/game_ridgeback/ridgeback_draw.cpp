@@ -75,11 +75,6 @@ void dot_px(uint16_t *fb, float x, float y, uint16_t c, int size)
     }
 }
 
-float gust(float t, float x, float z)
-{
-    return sinf(t * 1.7f + x * 0.35f + z * 0.21f) * 0.6f + sinf(t * 2.9f + x * 0.8f) * 0.25f;
-}
-
 // Props: lit, snowed on top in the snow, lamps on at dusk.
 constexpr uint32_t PROP_LAMP = 0xFFE6A1;
 class PropShader : public ModelShader {

@@ -290,7 +290,9 @@ bool Ridgeback::load(const uint8_t *d, int size)
     condition_ = clampf(cond, 0, 1), tod_ = fmodf(std::max(0.f, tod), 1);
     spawn_at_camp(camp_);
     jacks_ = std::min<int>(jacks, 2);
-    summits_ = summits;
+    // (an older build's later land: none past this one's, those kept for it as they came)
+    const uint16_t ours = uint16_t((1u << world_.landform_count()) - 1);
+    summits_ = uint16_t(summits & ours), summits_past_ = uint16_t(summits & ~ours);
     for (int t = 0; t < NTRUCKS; ++t) {
         for (int i = 0; i < NPARTS; ++i) {
             stash_[t][i] = std::min<uint8_t>(stash[t][i], 3);
@@ -316,8 +318,52 @@ bool Ridgeback::load(const uint8_t *d, int size)
         if (jack) {
             right_with_jack();
         } else {
+            // (square on what its four wheels stood on, rocks and river ice too, at the height it stands on its springs
+            // and 15 cm over anything under a tyre, braked and held on its spot as its springs take it: set down level
+            // on a steep slope, or on the slope at its middle over a hollow, a crest, a rock or a frozen river, a wheel
+            // started in the ground and it was thrown over)
+            const VehicleSpec &s = truck_.spec;
+            const float rest = clampf(s.free_len - s.mass * 9.81f / 4 / s.spring, s.ext_min, s.ext_max);
+            const float up = s.radius + rest - (s.mounts[0].y - s.com.y), cy = cosf(spot_yaw), sy = sinf(spot_yaw);
+            const float across = fabsf(s.mounts[0].x), fore = s.mounts[0].z - s.com.z, aft = s.mounts[2].z - s.com.z;
+            V3 n = world_.terrain(spot_x, spot_z).n;
+            float py = 0;
+            for (int pass = 0; pass < 2; ++pass) {  // (the second from where the wheels touch as the first leans it)
+                const float fx = spot_x - n.x * up, fz = spot_z - n.z * up;
+                float h[4][3];  // (under each wheel, and 35 cm before and behind it)
+                for (int k = 0; k < 4; ++k) {
+                    for (int j = 0; j < 3; ++j) {
+                        const float a = (k & 1) ? across : -across, l = (k < 2 ? fore : aft) + 0.35f * float(j - 1);
+                        h[k][j] = world_.touch(fx + a * cy + l * sy, fz - a * sy + l * cy).h;
+                    }
+                }
+                const float along = ((h[0][1] + h[1][1]) - (h[2][1] + h[3][1])) / (2 * (fore - aft)), side = ((h[1][1] + h[3][1]) - (h[0][1] + h[2][1])) / (4 * across);
+                const float gx = along * sy + side * cy, gz = along * cy - side * sy;
+                const float mx = fx + (fore + aft) / 2 * sy, mz = fz + (fore + aft) / 2 * cy;
+                const float mid = (h[0][1] + h[1][1] + h[2][1] + h[3][1]) / 4;
+                float bump = 0;  // (the most anything under a tyre stands over the lean)
+                for (int k = 0; k < 4; ++k) {
+                    for (int j = 0; j < 3; ++j) {
+                        const float a = (k & 1) ? across : -across, l = (k < 2 ? fore : aft) + 0.35f * float(j - 1);
+                        const float qx = fx + a * cy + l * sy, qz = fz - a * sy + l * cy;
+                        bump = std::max(bump, h[k][j] - (mid + gx * (qx - mx) + gz * (qz - mz)));
+                    }
+                }
+                n = norm(V3{-gx, 1, -gz});
+                py = mid + gx * (spot_x - mx) + gz * (spot_z - mz) + (up + 0.15f + bump) / n.y;
+            }
+            truck_.by = n, truck_.bz = norm(V3{sy, -(n.x * sy + n.z * cy) / n.y, cy}), truck_.bx = cross(truck_.by, truck_.bz);
+            truck_.p.y = py;
+            for (VehicleWheel &wh : truck_.wheel) {
+                wh.ext = wh.ext_prev = rest;
+            }
+            truck_.ctl = VehicleControls{};
+            truck_.ctl.brake = 1;
             for (int k = 0; k < 90; ++k) {
                 truck_.step(STEP, world_);
+                if (k < 45) {  // (held for the first 1.5 s, then let go to rest on its brake)
+                    truck_.p.x = spot_x, truck_.p.z = spot_z, truck_.v.x = truck_.v.z = 0;
+                }
             }
         }
         truck_.v = truck_.w = {0, 0, 0};
@@ -536,7 +582,7 @@ int Ridgeback::save(uint8_t *out, int cap) const
     w.bytes(supplies_, MAX_SITES);
     w.put(uint8_t(jacks_));
     w.put(uint8_t(rolled_ || truck_.by.y < 0.25f));  // (a steep moment is not a roll)
-    w.put(summits_);
+    w.put(uint16_t(summits_ | summits_past_));
     for (int t = 0; t < NTRUCKS; ++t) {
         w.bytes(t == vehicle_ ? tiers_ : stash_[t], NPARTS);
     }
@@ -825,10 +871,15 @@ void Ridgeback::step(float dt, const Input &input_in)
     kmh_ = fabsf(kmh - float(kmh_)) > 0.75f ? int(std::min(kmh, 999.f) + 0.5f) : kmh_;
     level_ = demo_ || bot_ ? 1 : uint8_t(std::min<int>(input_in.level, 2));
     day_in_ = input_in.day;
-    if (!menu_.open && !map_open_) {  // the frames' pace (for the vistas; not a card's, whose frames may be kept, not drawn)
+    // a step of no time (none, less or NaN, as a host's tool may give): its input taken, the world waits. Told by its
+    // bits, as a save's numbers are: fast-math takes every float to be finite, so a compare can't be trusted with a NaN
+    uint32_t dt_bits;
+    memcpy(&dt_bits, &dt, sizeof(dt_bits));
+    const bool no_time = dt_bits - 1u >= 0x7F800000u;  // (time: past nought, up to infinity; nought less 1 wraps round past all)
+    if (!menu_.open && !map_open_ && !no_time) {  // the frames' pace (for the vistas; not a card's, whose frames may be kept, not drawn)
         dt_avg_ += (std::min(dt, 0.2f) - dt_avg_) * 0.05f;
     }
-    dt = std::min(dt, 0.1f);
+    dt = no_time ? 0.f : std::min(dt, 0.1f);
     toasts(dt);
     stall_t_ = std::max(0.f, stall_t_ - dt);  // (a stall dies away under a card or the map too)
     thud_ = 0, heard_level_ = 0;
@@ -889,7 +940,7 @@ void Ridgeback::step(float dt, const Input &input_in)
     }
     // (a finger or a button, or a card's new words: the picture may change; the world moving changes it)
     scene_seq_ += input_in.action || input_in.tap_x >= 0 || input_in.button >= 0 || input_in.choice != -1 || input_in.look || menu_.seq != card;
-    if (menu_.open || map_open_) {  // the world waits while a card or the map is up
+    if (menu_.open || map_open_ || no_time) {  // the world waits while a card or the map is up
         refresh_hud_line();
         return;
     }
@@ -1402,6 +1453,8 @@ bool Ridgeback::debug(int op, int arg)
         marks_ = std::max(arg, 0);
         return true;
     }
+    // (the set-downs below stop short of a closed pass's bar, as set_down_spot's: never past it)
+    const float bar = world_.open_regions < NREGIONS ? BAND * float(world_.open_regions) - 5 : 1e9f;
     if (op == 27) {  // an old wreck on the winch, arg m off: the truck set down at rest facing the nearest one not salvaged
         // (in a region open), on firm, dry ground, and the cable hooked on to it as a tap does
         int s = -1;
@@ -1412,7 +1465,7 @@ bool Ridgeback::debug(int op, int arg)
         for (int a = 0; s >= 0 && a < 8; ++a) {
             const V3 w = world_.site(s).p, p{w.x + sinf(float(a) * PI / 4) * float(arg), 0, w.z + cosf(float(a) * PI / 4) * float(arg)};
             float level;
-            if (world_.water(p.x, p.z, &level) || world_.terrain(p.x, p.z).n.y < 0.9f) {
+            if (p.z > bar || world_.water(p.x, p.z, &level) || world_.terrain(p.x, p.z).n.y < 0.9f) {
                 continue;
             }
             menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
@@ -1595,6 +1648,9 @@ bool Ridgeback::debug(int op, int arg)
             p = p - V3{on.z, 0, -on.x} * off;
         }
         on = on * (dot(at - p, on) < 0 ? -1.f : 1.f);
+        if (p.z > bar) {
+            return false;  // (a trunk near a closed pass, the spot past its bar)
+        }
         menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
         truck_.ctl = VehicleControls{};
         truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, atan2f(on.x, on.z));
@@ -1623,6 +1679,9 @@ bool Ridgeback::debug(int op, int arg)
         }
         const float yaw = world_.place_yaw(f);
         const V3 p = world_.site(f).p + V3{sinf(yaw), 0, cosf(yaw)} * float(std::max(arg, 0));
+        if (p.z > bar) {
+            return false;  // (its stream runs on past a closed pass's bar)
+        }
         menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
         truck_.ctl = VehicleControls{};
         truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, yaw + PI);
@@ -1788,6 +1847,8 @@ bool Ridgeback::debug(int op, int arg)
         // arg's trail ends (13 m out from it, as World::build lays it: where a truck parks), facing it
         const float yaw = site_yaw(arg);
         const V3 p = world_.site(arg).p + V3{sinf(yaw), 0, cosf(yaw)} * 13;
+        const int reg = std::max<int>(world_.site(arg).region, region_at(p.z + 5));  // (its pass open, as 67's: never past a bar)
+        opened_ = std::max<int>(opened_, reg + 1), world_.open_regions = std::max<int>(world_.open_regions, reg + 1);
         menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
         truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, yaw + PI);
         for (int i = 0; i < 60; ++i) {
@@ -1886,9 +1947,9 @@ void Ridgeback::new_expedition(uint32_t land, float rough, bool mixed)
     daily_pick_ = -1, daily_pick_key_ = 0, daily_told_ = 0, daily_wait_ = 8;  // (the trail of the day this land's, told afresh)
     distance_ = 0, tows_ = 0, tow_at_ = 0;
     salvaged_ = 0, tow_ = -1, tow_free_ = false;
-    job_ = Job{};
+    job_ = Job{}, cargo_lost_ = cargo_wait_ = 0;  // (nor a load's knocks not yet told: the next load's report starts from its own)
     pin_on_ = false;
-    ch_found_ = ch_done_ = crates_ = summits_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
+    ch_found_ = ch_done_ = crates_ = summits_ = summits_past_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
     album_later_[2] = album_later_[3] = 0;  // (a later build's kinds seen in the last land)
     beaten_ = clean_paid_ = 0, best_day_ = 0;
     restored_ = 0;
@@ -1951,7 +2012,7 @@ void Ridgeback::new_land(bool own)
     job_ = Job{};
     pin_on_ = false;
     salvaged_ = 0, tow_ = -1, tow_free_ = false;
-    ch_found_ = ch_done_ = crates_ = summits_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, opened_ = 1, rep_ = 0;
+    ch_found_ = ch_done_ = crates_ = summits_ = summits_past_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, opened_ = 1, rep_ = 0;
     album_later_[2] = album_later_[3] = 0;  // (a later build's kinds seen in the last land)
     beaten_ = clean_paid_ = 0;  // (this land's trails; a best's day goes on)
     restored_ = 0;
@@ -2236,6 +2297,10 @@ void Ridgeback::spawn_at_camp(int c)
     truck_.place({p.x, world_.ground(p.x, p.z) + 1.15f, p.z}, yaw);
     for (int k = 0; k < 90; ++k) {  // settle on its springs
         truck_.step(STEP, world_);
+    }
+    if (truck_.by.y < 0.7071f) {  // (a spot too steep to set it down level, as at some later lands' camps and cabins:
+        // thrown over there, it is set down near it instead, where it stands)
+        set_down_near(p, yaw, 16, false);
     }
     truck_.v = truck_.w = {0, 0, 0};
     wear_.clear();

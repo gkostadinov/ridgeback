@@ -2468,7 +2468,7 @@ const char *World::summit_name(int i) const
 }
 
 // ---- land --------------------------------------------------------------------------------------
-const Tree *World::tree(int bi, int bj)
+const Tree *World::tree(int bi, int bj) const
 {
     const TreeSlot &s = trees_.get(bi, bj, [this](int i, int j, TreeSlot * t) {
         t->has = tree_in(i, j, &t->t);
@@ -2670,7 +2670,7 @@ bool World::tree_in(int bi, int bj, Tree *out) const
     return true;
 }
 
-const CellInfo &World::cell(int i, int j)
+const CellInfo &World::cell(int i, int j) const
 {
     return cells_.get(i, j, [this](int ci, int cj, CellInfo * c) {
         const float x0 = float(ci) * CELL, z0 = float(cj) * CELL;

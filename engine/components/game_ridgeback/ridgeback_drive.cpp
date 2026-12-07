@@ -1394,7 +1394,7 @@ void Ridgeback::progress(float dt)
             toast("A wheel spins on its own (open axles): winch up, or fit lockers at a camp's garage");
             spin_tip_t_ = 60, ++spin_tips_;
         } else if (boards_ > 0 && boards_t_ <= 0 && spin_tip_t_ <= 0) {
-            toast("Stuck? %s to lay traction boards (%d left)", act(false), boards_);
+            toast("Stuck? %s to lay traction boards (%d left)", act(true), boards_);
             spin_tip_t_ = 60;
         }
     }
@@ -1822,8 +1822,240 @@ void Ridgeback::meteorites(float dt)
     }
 }
 
+namespace {
+// Whether the line o + v t (t 0..1) comes in through a face of a ring of n round b, as the scenery's prisms and a
+// pine's tiers are drawn: its corners r0 out at y0 over b, r1 at y1 (nought: up to a point), the first turn radians
+// round (0, 1 or 2); its middle leaning by l0 at y0, l1 at y1. Its ends have no faces, and a face shows from outside
+// only: a line in through an end, or from within, sees through. Each face and end taken px t in (px: a pixel's part at
+// t = 1).
+bool through_ring(V3 o, V3 v, V3 b, float y0, float y1, float r0, float r1, int n, int turn, V3 l0, V3 l1, float px)
+{
+    static float way[6][6][2];  // (each face's way out across the ground: rings of 5 turned 0, 1 or 2 radians, then of 6)
+    static bool made = false;
+    if (!made) {
+        for (int i = 0; i < 6; ++i) {
+            for (int m = 0; m < 6; ++m) {
+                const float a = float(i % 3) + (float(m) + 0.5f) * TAU / float(5 + i / 3);
+                way[i][m][0] = cosf(a), way[i][m][1] = sinf(a);
+            }
+        }
+        made = true;
+    }
+    // (upright in its own frame, its foot at nought: the lean taken off as the line climbs)
+    const float k = 1 / (y1 - y0), lx = (l1.x - l0.x) * k, lz = (l1.z - l0.z) * k, y = o.y - b.y - y0;
+    const float ox = o.x - b.x - l0.x - lx * y, oz = o.z - b.z - l0.z - lz * y, vx = v.x - lx * v.y, vz = v.z - lz * v.y;
+    const float in = n == 5 ? 0.809017f : 0.866025f, s = in * (r1 - r0) * k, len = sqrtf(1 + s * s);  // (a face's middle, of r; its slope)
+    float lo = 0, hi = 1;
+    bool face = false;  // (in through a face)
+    auto keep = [&](float a, float d, bool f) {  // (where a + d t is at most nought)
+        if (fabsf(d) < 1e-9f) {
+            hi = a > 0 ? -1.f : hi;
+        } else if (d > 0) {
+            hi = std::min(hi, -a / d);
+        } else if (-a / d > lo) {
+            lo = -a / d, face = f;
+        }
+    };
+    keep(-y, px - v.y, false), keep(y + y0 - y1, v.y + px, false);
+    for (int m = 0; m < n; ++m) {
+        const float cx = way[(n - 5) * 3 + turn][m][0], cz = way[(n - 5) * 3 + turn][m][1];
+        keep(cx * ox + cz * oz - s * y - in * r0, cx * vx + cz * vz - s * v.y + px * len, true);
+    }
+    return face && lo <= hi;
+}
+
+// Whether the line o + v t (t 0..1) comes in through a face of a closed shape round c (its corners pt, its faces f),
+// each face taken px t in. (Taken as all its faces' insides together: a shape not quite convex, a little less.)
+bool through_shape(V3 o, V3 v, V3 c, const V3 *pt, const uint8_t (*f)[3], int nf, float px)
+{
+    float lo = 0, hi = 1;
+    for (int i = 0; i < nf; ++i) {
+        const V3 a = pt[f[i][0]];
+        V3 nn = norm(cross(pt[f[i][1]] - a, pt[f[i][2]] - a));
+        nn = dot(nn, a - c) < 0 ? nn * -1 : nn;
+        const float num = dot(nn, a - o), d = dot(nn, v) + px;  // (where d t is at most num)
+        if (fabsf(d) < 1e-9f) {
+            hi = num < 0 ? -1.f : hi;
+        } else if (d > 0) {
+            hi = std::min(hi, num / d);
+        } else {
+            lo = std::max(lo, num / d);
+        }
+        if (lo > hi) {
+            return false;
+        }
+    }
+    return lo > 0;  // (from within: its faces turned away)
+}
+
+// Whether the line o + v t (t 0..1) comes in through a ball as the scenery draws it (Scenery::ball, draw_rock): far
+// (coarse), an octahedron, its corners 0.9 to 1.1 out; near, an icosahedron, a crown's 0.84 to 1.14 out, a rock's
+// 0.86 to 1.10 and turned.
+bool through_ball(V3 o, V3 v, V3 c, float rx, float ry, uint32_t seed, bool coarse, bool rock, float px)
+{
+    // (first whether the line passes within its widest)
+    const float r = 1.15f * std::max(rx, ry), t = std::clamp(dot(c - o, v) / std::max(dot(v, v), 1e-9f), 0.f, 1.f);
+    if (dot(o + v * t - c, o + v * t - c) > r * r) {
+        return false;
+    }
+    static constexpr V3 OCT[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    static constexpr uint8_t OF[8][3] = {{0, 2, 4}, {4, 2, 1}, {1, 2, 5}, {5, 2, 0}, {0, 4, 3}, {4, 1, 3}, {1, 5, 3}, {5, 0, 3}};
+    static constexpr float A = 0.525731f, B = 0.850651f;  // (an icosahedron's corners, of its radius)
+    static constexpr V3 ICO[12] = {{-A, B, 0}, {A, B, 0}, {-A, -B, 0}, {A, -B, 0}, {0, -A, B}, {0, A, B}, {0, -A, -B}, {0, A, -B}, {B, 0, -A}, {B, 0, A}, {-B, 0, -A}, {-B, 0, A}};
+    static constexpr uint8_t IF[20][3] = {{0, 11, 5}, {0, 5, 1}, {0, 1, 7},  {0, 7, 10}, {0, 10, 11}, {1, 5, 9}, {5, 11, 4}, {11, 10, 2}, {10, 7, 6}, {7, 1, 8},
+        {3, 9, 4},  {3, 4, 2}, {3, 2, 6},  {3, 6, 8},  {3, 8, 9},   {4, 9, 5}, {2, 4, 11}, {6, 2, 10}, {8, 6, 7},  {9, 8, 1}
+    };
+    V3 pt[12];
+    if (coarse) {
+        for (int k = 0; k < 6; ++k) {
+            const float j = 0.9f + 0.2f * hash2(int(seed), k, 16);
+            pt[k] = c + V3{OCT[k].x * rx * j, OCT[k].y * ry * j, OCT[k].z * rx * j};
+        }
+        return through_shape(o, v, c, pt, OF, 8, px);
+    }
+    const float turn = rock ? hash2(int(seed), 3, 5) * TAU : 0, ct = cosf(turn), st = sinf(turn);
+    for (int k = 0; k < 12; ++k) {
+        const V3 u = ICO[k];
+        const float j = rock ? 0.86f + 0.24f * hash2(int(seed), k, 6) : 0.84f + 0.3f * hash2(int(seed), k, 16);
+        pt[k] = c + V3{(u.x * ct - u.z * st) * rx * j, u.y * ry * j, (u.x * st + u.z * ct) * rx * j};
+    }
+    return through_shape(o, v, c, pt, IF, 20, px);
+}
+
+// Whether a tree or a rock the scenery draws solid stands between the camera and p (an animal's body's middle, akey
+// its key in the scenery's order), or just behind p: of the 6 m blocks' trees and the cells' rocks along the line (on
+// 2.5 m past p), each drawn after the animal and whole (none fading at the reach's edge: reach the scenery's, or
+// less), as Scenery::draw_tree and draw_rock make it at its depth: a pine's trunk (to 28 m) and tiers (three to 8 m,
+// two to 15, then one), a birch's trunk and crowns, a cactus's column and arms (to 15 m), a bush, a rock (a 16 m
+// block's first 14); no tree the scenery leaves out for the truck behind it. Each is taken 0.6 of a pixel in (a trunk
+// 0.75): a line by an edge sees past it.
+bool screened(const World &w, const Camera &cam, V3 p, float akey, float reach, V3 wind, float time, V3 truck)
+{
+    // (on past p: drawn after the animal, what stands just behind its middle covers it there as well, as a rock keyed
+    // 0.8 of its size nearer than its middle, or a tree keyed by the middle of its height, can)
+    p = cam.pos + (p - cam.pos) * (1 + 2.5f / std::max(length(p - cam.pos), 1e-3f));
+    const V3 o = cam.pos, v = p - o;
+    const float vv = v.x * v.x + v.z * v.z, end = cam.to_cam(p).z, px = 0.6f * end / cam.focal, thin = 0.75f * end / cam.focal;
+    if (vv < 1) {
+        return false;
+    }
+    auto flat = [&](V3 q) {  // (from the camera, across the ground)
+        return sqrtf(sq(q.x - o.x) + sq(q.z - o.z));
+    };
+    // the trees whose reach the line passes within
+    const V3 tc = cam.to_cam(truck);
+    const P2 tp = cam.project(V3{tc.x, tc.y, std::max(tc.z, 0.5f)});
+    const float tr = 1.9f * cam.focal / std::max(tc.z, 0.5f);
+    const float sway = 0.05f * sqrtf(wind.x * wind.x + wind.z * wind.z);  // (the most a metre of a tree's height leans)
+    static constexpr float WIDE[5] = {0.3f, 0.32f, 0, 0.81f, 0.3f}, PLUS[5] = {0, 0.64f, 0.7f, 0, 0};  // (its reach: of its height, and more)
+    const float pad = 2.9f + 8 * sway;  // (the farthest any reaches: a tall birch)
+    const int i0 = int(floorf((std::min(o.x, p.x) - pad) / (CELL * 3))), i1 = int(floorf((std::max(o.x, p.x) + pad) / (CELL * 3)));
+    const int j0 = int(floorf((std::min(o.z, p.z) - pad) / (CELL * 3))), j1 = int(floorf((std::max(o.z, p.z) + pad) / (CELL * 3)));
+    for (int bj = j0; bj <= j1; ++bj) {
+        for (int bi = i0; bi <= i1; ++bi) {
+            const Tree *t = w.tree(bi, bj);
+            if (!t || t->kind > 4) {
+                continue;
+            }
+            const V3 b = t->base;
+            const float h = t->h, near = std::clamp(((b.x - o.x) * v.x + (b.z - o.z) * v.z) / vv, 0.f, 1.f), r = (WIDE[t->kind] + sway) * h + PLUS[t->kind];
+            const float d = cam.to_cam(b + V3{0, h / 2, 0}).z;  // (its key, and the depth its shape goes by)
+            if (sq(o.x + v.x * near - b.x) + sq(o.z + v.z * near - b.z) > r * r || d < 0 || d >= akey || flat(b) > reach - 3.9f || d > reach + h - 7.9f) {
+                continue;
+            }
+            const V3 bc = cam.to_cam(b);
+            if (tc.z > 0.5f && bc.z > 0.3f && bc.z < tc.z - 1.2f) {
+                const P2 bp = cam.project(bc);
+                if (fabsf(bp.x - tp.x) < 0.3f * h * cam.focal / bc.z + tr && bp.y > tp.y - tr) {
+                    continue;
+                }
+            }
+            const float g = 0.05f * h * (0.6f + 0.4f * gust(time, b.x, b.z));
+            auto lean = [&](float f) {  // (how far the wind leans it at f of its height)
+                return V3{wind.x, 0, wind.z} * (g * f * f);
+            };
+            const int lod = d < 8 ? 0 : d < 15 ? 1 : 2;  // (the shape drawn whole there: about each change, two cross)
+            bool hit = false;
+            if (t->kind == 2) {  // a cactus's column, and near, the upright halves of its arms
+                hit = through_ring(o, v, b, 0, h, 0.2f, 0.17f, 6, 0, {}, lean(1), thin);
+                for (int arm = 0; arm < 2 && lod < 2 && !hit; ++arm) {
+                    if (hash2(int(t->seed), arm, 7) >= 0.25f) {
+                        const V3 out = b + V3{arm ? 0.55f : -0.55f, h * (0.35f + 0.2f * hash2(int(t->seed), arm, 8)), 0};
+                        hit = through_ring(o, v, out, 0, 0.35f * h, 0.13f, 0.11f, 6, 0, {}, lean(0.9f), thin);
+                    }
+                }
+            } else if (t->kind == 3) {  // a bush
+                const V3 c = b + V3{0, h * 0.4f, 0}, sw = lean(0.6f);
+                const float rx = h * 0.7f, ry = h * 0.5f;
+                V3 pt[10];
+                for (int k = 0; k < 8; ++k) {
+                    const float a = float(k) * TAU / 8 + hash2(int(t->seed), 1, 3), j = 0.85f + 0.3f * hash2(int(t->seed), k, 4);
+                    pt[k] = c + V3{rx * j * cosf(a), ry * 0.15f * (hash2(int(t->seed), k, 5) - 0.5f), rx * j * sinf(a)} + sw * 0.6f;
+                }
+                pt[8] = c + V3{0, ry, 0} + sw, pt[9] = c - V3{0, ry * 0.7f, 0};
+                static constexpr uint8_t BF[16][3] = {{0, 1, 8}, {1, 2, 8}, {2, 3, 8}, {3, 4, 8}, {4, 5, 8}, {5, 6, 8}, {6, 7, 8}, {7, 0, 8},
+                    {1, 0, 9}, {2, 1, 9}, {3, 2, 9}, {4, 3, 9}, {5, 4, 9}, {6, 5, 9}, {7, 6, 9}, {0, 7, 9}
+                };
+                hit = through_shape(o, v, c, pt, BF, 16, px);
+            } else if (t->kind == 1) {  // a birch: its trunk, its crowns (one, bigger, far off)
+                const float tr0 = 0.09f * std::max(1.f, h / 6.5f);
+                hit = through_ring(o, v, b, 0, 0.75f * h, tr0, 0.66f * tr0, 5, 0, {}, lean(0.75f), thin);
+                for (int k = lod == 2 ? 1 : 0; k < (lod == 2 ? 2 : 3) && !hit; ++k) {
+                    const float fr = 0.55f + 0.17f * float(k), sc = lod == 2 ? 1.25f : 1;
+                    const V3 c = b + V3{(hash2(int(t->seed), k, 11) - 0.5f) * 0.9f, h * fr, (hash2(int(t->seed), k, 12) - 0.5f) * 0.9f} + lean(fr);
+                    hit = through_ball(o, v, c, h * (0.25f - 0.035f * float(k)) * sc, h * 0.19f * sc, t->seed + uint32_t(k), lod > 0, false, px);
+                }
+            } else {  // a pine: its trunk, its tiers
+                const float tr0 = 0.13f * std::max(1.f, h / 6.f);
+                const bool med = lod > 0;
+                hit = d <= 28 && through_ring(o, v, b, 0, 0.32f * h, tr0, 0.8f * tr0, 5, 0, {}, {}, thin);
+                for (int k = 0; k < (lod == 2 ? 1 : med ? 2 : 3) && !hit; ++k) {
+                    const float y0 = h * (0.18f + (med ? 0.34f : 0.24f) * float(k)), y1 = lod == 2 ? h : y0 + h * (med ? 0.56f : 0.46f);
+                    hit = through_ring(o, v, b, y0, y1, h * (0.3f - (med ? 0.1f : 0.07f) * float(k)), 0, med ? 5 : 6, k, lean(y0 / h), lean(y1 / h), px);
+                }
+            }
+            if (hit) {
+                return true;
+            }
+        }
+    }
+    // the rocks: the cells along the line as far as a rock is drawn whole (and those beside it within a rock's reach,
+    // 2 m out from its cell)
+    const float rr = std::min(reach, 30.f), far = std::min(1.f, (rr - 7.9f + 2) / sqrtf(vv));
+    const int r0 = int(floorf((std::min(o.z, o.z + v.z * far) - 2) / CELL)), r1 = int(floorf((std::max(o.z, o.z + v.z * far) + 2) / CELL));
+    for (int j = r0; j <= r1; ++j) {
+        float ta = 0, tb = far;  // (where the line is within a rock's reach of the row)
+        if (fabsf(v.z) > 1e-6f) {
+            const float za = (float(j) * CELL - 2 - o.z) / v.z, zb = (float(j + 1) * CELL + 2 - o.z) / v.z;
+            ta = std::max(ta, std::min(za, zb)), tb = std::min(tb, std::max(za, zb));
+        }
+        const float xa = o.x + v.x * ta, xb = o.x + v.x * tb;
+        for (int i = int(floorf((std::min(xa, xb) - 2) / CELL)), i1 = int(floorf((std::max(xa, xb) + 2) / CELL)); i <= i1 && ta <= tb; ++i) {
+            const CellInfo &cl = w.cell(i, j);
+            if (!cl.rock) {
+                continue;
+            }
+            const Rock &rk = cl.rk;
+            const float d = cam.to_cam(rk.c).z, key = d - 0.8f * rk.r, edge = rk.r > 0.6f ? rr + rk.r : std::min(24.f, rr + rk.r);
+            if (d < 0 || key >= akey || d > edge - 7.9f || flat(rk.c) > rr - 7.9f || !through_ball(o, v, rk.c, rk.r, rk.ry, rk.seed, key > 10, true, px)) {
+                continue;
+            }
+            int before = 0;  // (the rocks drawn first in its 16 m block)
+            const int bi = int(floorf(float(i) / 8)), bj = int(floorf(float(j) / 8));
+            for (int k = 0; k < 64 && before < 14 && (bi * 8 + (k & 7) != i || bj * 8 + (k >> 3) != j); ++k) {
+                before += w.cell(bi * 8 + (k & 7), bj * 8 + (k >> 3)).rock;
+            }
+            if (before < 14) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+}  // namespace
+
 // An animal in front of the camera (dot past `ahead`), drawn and made out there (as deep as the last frame had it),
-// nothing of the land between, nor the truck's own body.
+// nothing of the land between, nor the truck's own body, nor a tree or a rock.
 bool Ridgeback::in_sight(const Animal &a, float ahead) const
 {
     const V3 eye = a.p + V3{0, ANIMAL_HIP[a.kind % NSPECIES], 0};  // (its body's middle)
@@ -1862,7 +2094,9 @@ bool Ridgeback::in_sight(const Animal &a, float ahead) const
             }
         }
     }
-    return true;
+    // (nor a tree or a rock the scenery draws after it: keyed as it keys an animal; its reach the haze's end and 4 m,
+    // at least the animals' and 4)
+    return !screened(world_, cam_, eye, cam_.to_cam(a.p + V3{0, 0.5f, 0}).z, std::min(Scenery::DRAW, animal_reach_ + 4), wind_now(), time_, truck_.p);
 }
 
 // A kind seen (or photographed) for the first time in this land: the logbook, a reward; and the album, kept from land
@@ -2001,9 +2235,11 @@ void Ridgeback::wildlife(float dt)
         a.phase += dt * (2 + a.speed * 2.2f);
         // seen: near enough the truck to make out (by its size), in front of the camera, nothing of the land between
         static const float SEE[NSPECIES] = {26, 18, 20, 14, 18, 20, 13, 32, 16, 11};
-        if (!(species_ >> a.kind & 1) && !demo_ && d < SEE[a.kind] && in_sight(a, 0.75f)) {
+        // (one looked for and out of sight is out of sight for a hint too, which wants it nearer the view's middle)
+        const bool looked = !(species_ >> a.kind & 1) && !demo_ && d < SEE[a.kind];
+        if (looked && in_sight(a, 0.75f)) {
             log_species(a, false);
-        } else if (!(photos_ >> a.kind & 1) && !demo_ && !a.hinted && d < 38 && hints_[a.kind] < 2 && hint_wait_ <= 0 && vista_cam_ < 0.2f &&
+        } else if (!looked && !(photos_ >> a.kind & 1) && !demo_ && !a.hinted && d < 38 && hints_[a.kind] < 2 && hint_wait_ <= 0 && vista_cam_ < 0.2f &&
                    in_sight(a, 0.88f)) {  // one not in the album ahead: say so (twice a kind at most, a minute apart; not in a view)
             a.hinted = true;
             ++hints_[a.kind], hint_wait_ = 60;

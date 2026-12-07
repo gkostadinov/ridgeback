@@ -120,6 +120,11 @@ inline float post_lamp_height(int region)
 {
     return region == SNOW ? 1.85f : region == DESERT ? 1.12f : 1.2f;
 }
+// The wind's gusts at a place, as the trees sway with them (about -0.85 to 0.85).
+inline float gust(float t, float x, float z)
+{
+    return sinf(t * 1.7f + x * 0.35f + z * 0.21f) * 0.6f + sinf(t * 2.9f + x * 0.8f) * 0.25f;
+}
 
 struct Tree {
     V3 base;
@@ -214,8 +219,8 @@ public:
     // The distance to the nearest trail; its way there (unit) and which
     // side of it the point lies (signed offset) if asked.
     float trail_distance(float x, float z, V3 *way = nullptr, float *off = nullptr, int *seg = nullptr) const;  // seg: the nearest piece's first point
-    const CellInfo &cell(int i, int j);
-    const Tree *tree(int bi, int bj);  // the tree in a 6 m block, if any (cached)
+    const CellInfo &cell(int i, int j) const;
+    const Tree *tree(int bi, int bj) const;  // the tree in a 6 m block, if any (cached)
     bool rock_in(int i, int j, Rock *out) const;
     bool tree_in(int bi, int bj, Tree *out) const;
     Mat material(float x, float z, float ny, float h) const;
@@ -496,8 +501,8 @@ private:
     static constexpr int BX = int(2 * HALF_W / BUCKET) + 2, BZ = int(WORLD_Z / BUCKET) + 2;
     uint16_t bucket_first_[BX * BZ + 1];
     std::vector<uint16_t> bucket_items_;  // (as many as the trails need: a segment lies in several buckets)
-    CellCache<CellInfo> cells_;
-    CellCache<TreeSlot, 32> trees_;
+    mutable CellCache<CellInfo> cells_;  // (filled in as they are asked for)
+    mutable CellCache<TreeSlot, 32> trees_;
     void add_trail(V3 a, V3 b, uint32_t seed, bool wiggle = true);
     void add_path(const V3 *pts, int n);  // a trail through these points, as they are
     Challenge challenges_[MAX_CHALLENGES];

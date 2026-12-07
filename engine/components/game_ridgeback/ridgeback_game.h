@@ -557,6 +557,7 @@ private:
     int fuel_stage_ = 0;  // the fuel warnings given (1 low, 2 very low, 3 empty)
     bool rolled_ = false, in_hit_ = false, in_thud_ = false;
     uint16_t summits_ = 0;  // the summits reached (by landform)
+    uint16_t summits_past_ = 0;  // (an older build's later land: its bits past this land's summits, saved as they came)
     bool pin_on_ = false;   // a place pinned on the map: the compass and the beam point at it till it is reached
     int hint_ = 0;           // the first session's tips given so far
     int truck_peek_ = -1;     // the truck whose row was tapped once (told of; a second tap buys or drives it)
@@ -1170,14 +1171,6 @@ private:
     void service();
 
     void earn(int m);
-    // What a camp does for a broke driver it adds to the slate.
-    // What is paid now, the rest on the slate (help when broke), never more than slate_max() owed.
-    void spend(int cost)
-    {
-        const int paid = std::min(marks_, cost);
-        marks_ -= paid;
-        owed_ = std::min(slate_max(), owed_ + cost - paid);
-    }
 
     void region_complete(int reg);
 

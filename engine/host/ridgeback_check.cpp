@@ -5968,6 +5968,739 @@ void test_mode()
           "test mode: the game made anew from the kept save and trail board comes back as it was kept, whatever the tests changed");
 }
 
+// The marks on the ground (tracks, mud, ripples) are found by their cells, keyed by the cells' numbers, and south of
+// the land's south end those run below nought. Driven towards it, frames drawn with that ground in sight: under the
+// sanitizer build, every key is made as defined (a negative number's signed shift was not).
+void marks_past_nought()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    g->debug(32, 30);  // (30 m in from the land's south end, facing out over the world's rim)
+    Input go;
+    go.y = 1;
+    static uint16_t fb[games::W * games::H];
+    float nearest = 1e9f;
+    for (int i = 0; i < 30 * 4; ++i) {
+        g->step(DT, go);
+        g->take_events();
+        if (i % 5 == 0) {
+            g->render(fb);
+            nearest = std::min(nearest, where(*g).z);
+        }
+    }
+    printf("    frames drawn with the truck down to %.1f m from the land's south end, its tracks behind it\n", double(nearest));
+    check(nearest < 25, "the ground's marks are drawn where the land's cells run below nought, each found by its cell as defined");
+}
+
+// A step of no time (0 s, less, or NaN, as a host's tool may give): the world waits, nothing in it turns NaN, and it
+// goes on as before when time runs again.
+void no_time_steps()
+{
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    Input go;
+    go.y = 1;
+    auto drive = [&](float dt, int frames) {
+        for (int i = 0; i < frames; ++i) {
+            g->step(dt, go);
+            g->take_events();
+        }
+    };
+    drive(DT, 60);
+    const Where a = where(*g);
+    const float NONE[] = {0.f, -DT, -0.f, NAN, -NAN};
+    for (const float dt : NONE) {
+        drive(dt, 3);
+    }
+    const Where b = where(*g);
+    drive(DT, 60);
+    const Where c = where(*g);
+    static uint8_t blob[2048];
+    const int n = g->save(blob, sizeof(blob));
+    auto h = games::make_ridgeback();
+    const bool loads = n > 0 && h->resume(1, blob, n);
+    const bool finite = std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && std::isfinite(c.up);
+    printf("    driving at %.1f m/s; after 15 steps of no time moved %.2f m, then %.1f m in 2 s (finite %d, its save loads %d)\n", double(a.speed),
+           double(b.to(a)), double(c.to(b)), finite, loads);
+    check(b.to(a) == 0 && finite && c.to(b) > 5 && loads, "a step of no time (none, less, NaN): the world waits and goes on as before");
+}
+
+// Stuck with the boards' tip due (a fallen trunk ahead, low range and the lockers in), in each way to drive: the tip
+// begins its sentence with a capital ("Stuck? Tap ..."). Every fragile load the job boards offer, taken: its message,
+// the board's "In hand" and the field card name it as the board's row does ("1 fragile crate"). Each whole, as the app
+// draws it.
+void two_lines()
+{
+    constexpr const char *WAYS[3] = {"touch", "tilt", "a controller"};
+    int seen = 0, caps = 0, whole = 0;
+    for (int way = 0; way < 3; ++way) {
+        auto g = games::make_ridgeback();
+        g->reset(1, false);
+        welcomed(*g);
+        g->debug(20, 8);  // (the first truck, its parts at their first tier: lockers to put in)
+        g->debug(42, 0);  // (a gale's trunk down across a trail near the camp, and the truck 4 m before it)
+        g->debug(43, 4);
+        Input go;
+        go.y = 1, go.absolute = way == 1, go.pad = way == 2;
+        for (int b = 0; b < 2; ++b) {  // (low range, the lockers in)
+            Input in = go;
+            in.button = b;
+            g->step(DT, in);
+        }
+        char said[96] = "";
+        uint32_t seq = 0;
+        for (int i = 0; i < 30 * 10 && !said[0]; ++i) {
+            g->step(DT, go);
+            g->take_events();
+            Hud h;
+            g->hud(&h);
+            if (h.toast_seq != seq && !strncmp(h.toast, "Stuck? ", 7)) {
+                snprintf(said, sizeof(said), "%s", h.toast);
+            }
+            seq = h.toast_seq;
+        }
+        seen += said[0] != 0, caps += said[0] && isupper(uint8_t(said[7]));
+#ifdef APP_FONT
+        whole += said[0] && note_fits(said);
+#else
+        whole += said[0] != 0;
+#endif
+        printf("    %s: \"%s\"\n", WAYS[way], said);
+    }
+    int loads = 0, worded = 0, fit = 0, most = 0;
+    char first[3][160] = {};
+    for (uint32_t jobs = 0; jobs < 20; ++jobs) {
+        for (int r = 0; r < 3; ++r) {
+            Scene s;
+            poke<uint64_t>(s.blob, AT_FOUND, ~uint64_t(0));
+            poke<int32_t>(s.blob, AT_REP, 1500);  // (well known: fragile loads offered oftener)
+            s.blob[AT_OPENED] = 4;
+            s.blob[AT_TIERS + games::rb::P_RACK] = uint8_t(jobs % 4);  // (and loads of one crate to four)
+            poke<uint32_t>(s.blob, AT_JOBS, jobs);
+            s.load();
+            Input tap, pick, take;
+            tap.action = true, pick.choice = 0, take.choice = r;
+            s.step(tap);
+            s.step(pick);
+            const games::Menu *m = s.g->menu();
+            if (!m || !m->open || !strstr(m->sub[r], " fragile crate")) {
+                continue;
+            }
+            s.step(take);
+            char said[8][96];
+            const int n = messages(s, said, 8, 3);
+            const char *took = "";
+            for (int k = 0; k < n; ++k) {
+                took = strstr(said[k], ": follow the compass") ? said[k] : took;
+            }
+            char got[3][160];
+            snprintf(got[0], sizeof(got[0]), "%s", took);
+            s.g->debug(7, games::rb::M_JOBS);
+            snprintf(got[1], sizeof(got[1]), "%s", s.g->menu()->body + (strncmp(s.g->menu()->body, "In hand: ", 9) ? 0 : 9));
+            bool cards_whole = true;
+#ifdef APP_FONT
+            cards_whole = card_cut(*s.g->menu()) == nullptr;
+#endif
+            s.g->debug(7, games::rb::M_FIELD);
+            snprintf(got[2], sizeof(got[2]), "%s", s.g->menu()->body);
+#ifdef APP_FONT
+            cards_whole = cards_whole && card_cut(*s.g->menu()) == nullptr && note_fits(got[0]);
+#endif
+            int ok = 0;
+            for (int k = 0; k < 3; ++k) {
+                int crates = 0, at = 0;
+                ok += sscanf(got[k], "%d fragile crate%n", &crates, &at) == 1 && at > 0 && crates > 0;
+                most = std::max(most, crates);
+            }
+            ++loads, worded += ok == 3, fit += cards_whole;
+            if (loads == 1) {
+                memcpy(first, got, sizeof(first));
+            }
+        }
+    }
+    printf("    a fragile load taken: \"%s\"; the board: \"In hand: %s\"; the field card: \"%.40s...\"\n", first[0], first[1], first[2]);
+    printf("    the boards' tip seen %d of 3, with a capital %d, whole %d; fragile loads taken %d (up to %d crates): worded as the row %d, whole %d\n",
+           seen, caps, whole, loads, most, worded, fit);
+    check(seen == 3 && caps == 3 && whole == 3 && loads > 0 && worded == loads && fit == loads, "\"Stuck? Tap ...\" begins with a capital, and a fragile load taken is named as the board's row has it, each whole");
+}
+
+// A delivery's knocks are told from 5% of its worth lost. Knocks short of that (drops in place), and the load given
+// up; the next load taken and knocked till it is told: at 95% of the pay at the most (the last load's untold knocks
+// were added: "98% of the pay"). The same for a driver's save loaded into the game after another's knocked load (the
+// app's Play keeps the one game).
+void knock_reports()
+{
+    auto take = [](Scene & s) {  // (the camp's job board: its first delivery)
+        Input tap, pick;
+        tap.action = true, pick.choice = 0;
+        s.step(tap);
+        s.step(pick);
+        const games::Menu *m = s.g->menu();
+        Input row;
+        for (int r = 0; r < 3 && m && m->open; ++r) {
+            row.choice = row.choice < 0 && strstr(m->sub[r], "crate") ? r : row.choice;
+        }
+        s.step(row);
+        return s.hud().cargo == 1.f;
+    };
+    auto knock = [](Scene & s, int *said) {  // (a drop in place, then 2 s: the worth a report gave)
+        s.g->debug(94, 4);  // (0.4 m: 0.3% to 0.6% of its worth)
+        for (int i = 0; i < 60; ++i) {
+            const uint32_t seq = s.hud().toast_seq;
+            s.step();
+            const Hud h = s.hud();
+            const char *at = h.toast_seq != seq ? strstr(h.toast, "of the pay") : nullptr;
+            *said = at && !*said ? atoi(strrchr(h.toast, ':') + 1) : *said;
+        }
+        return s.hud().cargo;
+    };
+    int untold[2] = {-1, -1}, told[2] = {0, 0};
+    float lost[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+        Scene s;
+        s.load();
+        uint8_t fresh[2048];
+        if (!take(s)) {
+            continue;
+        }
+        const int n = s.save(fresh);
+        untold[k] = 0;
+        float worth = 1;
+        for (int d = 0; d < 20 && worth > 0.97f; ++d) {
+            worth = knock(s, &untold[k]);
+        }
+        lost[k] = 1 - worth;
+        if (k == 0) {  // the load given up, the next one taken
+            s.g->debug(7, games::rb::M_JOBS);
+            Input give_up, shut;
+            give_up.choice = 4, shut.choice = -2;
+            s.step(give_up);
+            s.step(shut);
+            take(s);
+        } else {  // a driver's save with a load just taken, loaded into the same game
+            s.g->resume(9, fresh, n);
+            s.g->take_events();
+        }
+        for (int d = 0; d < 40 && !told[k]; ++d) {
+            knock(s, &told[k]);
+        }
+    }
+    printf("    a load knocked %.1f%% untold (said %d%%), given up, the next one knocked till told: said %d%%; a save with a fresh load "
+           "loaded after %.1f%% untold (said %d%%), knocked till told: said %d%%\n", double(lost[0] * 100), untold[0], told[0], double(lost[1] * 100),
+           untold[1], told[1]);
+    check(untold[0] == 0 && untold[1] == 0 && lost[0] >= 0.03f && lost[1] >= 0.03f && told[0] > 0 && told[0] <= 95 && told[1] > 0 && told[1] <= 95,
+          "a load's knocks are told from its own: the first report at 95% of the pay at the most, the last load's untold knocks not added");
+}
+
+// Owing 590 on Normal (its slate's limit 600), broke, near empty and battered at a camp, the level turned to Hard (its
+// limit half): "Refuel and repair" helps out on the slate as far as it has room, and never cuts the debt back to Hard's
+// limit; back on Normal, still no less owed. Staying on Normal, the same help adds to it up to the limit.
+void slate_kept()
+{
+    auto serviced = [](int level, int *owed_after, int *owed_back) {
+        Scene s;
+        poke<int32_t>(s.blob, AT_OWED, 590);
+        s.load(1);
+        s.g->debug(26, 10);  // (10 Marks, 4 L in the tank, the truck at 10%)
+        s.g->debug(23, 4);
+        s.g->debug(93, 10);
+        Input in;
+        in.level = uint8_t(level);
+        s.step(in);  // (the driver's level, from this step on)
+        in.action = true;
+        s.step(in);
+        in.action = false;
+        const games::Menu *m = s.g->menu();
+        bool done = false;
+        for (int r = 0; r < games::MENU_ROWS && m && m->open && !done; ++r) {
+            if (strstr(m->row[r], "Refuel and repair") && m->enabled[r]) {
+                in.choice = r;
+                s.step(in);
+                done = true;
+            }
+        }
+        in.choice = -2;
+        s.step(in);
+        uint8_t b[2048];
+        s.save(b);
+        *owed_after = peek<int32_t>(b, AT_OWED);
+        in.level = 1, in.choice = -1;  // (back on Normal)
+        for (int i = 0; i < 30; ++i) {
+            s.step(in);
+        }
+        s.save(b);
+        *owed_back = peek<int32_t>(b, AT_OWED);
+        return done;
+    };
+    int hard = 0, hard_back = 0, normal = 0, normal_back = 0;
+    const bool on_hard = serviced(2, &hard, &hard_back), on_normal = serviced(1, &normal, &normal_back);
+    printf("    owing 590 on Normal, broke at a camp: refuelled and repaired on Hard, owing %d (back on Normal %d); on Normal, owing %d\n", hard,
+           hard_back, normal);
+    check(on_hard && on_normal && hard >= 590 && hard_back >= hard && normal > 590 && normal <= 600,
+          "a camp's help on the slate never cuts a debt back to a lower level's limit, and adds up to the limit");
+}
+
+// Summits reached are kept a bit each, by the land's order of them. A save with bits past the land's summits (an older
+// build's later land, made with other summits: up to 16 of them) loads with those cleared: the Logbook never says more
+// reached than the land has, nor after the save written next is loaded again. That save keeps those bits as they came,
+// for the older build: going back to it, the summits reached there are all still marked (written cleared, the last of
+// them were lost to it).
+void summits_in_the_land()
+{
+    constexpr int AT_SUMMITS = AT_ROLLED + 1;  // (a bit each, 16 of them)
+    Scene s;
+    poke<uint16_t>(s.blob, AT_SUMMITS, 0xFFFF);
+    int reached[2] = {-1, -1}, summits[2] = {-1, -1};
+    uint8_t b[2048];
+    uint16_t kept = 0;
+    for (int k = 0; k < 2; ++k) {  // (the save as it came, then the one written next)
+        if (k == 1) {
+            memcpy(s.blob, b, sizeof(b));
+        }
+        s.load();
+        s.g->debug(7, games::rb::M_LOG);
+        int trails = 0, all_trails = 0;
+        const games::Menu *m = s.g->menu();
+        if (m && m->open) {
+            sscanf(m->body, "%d of %d trails  \xC2\xB7  %d of %d summits", &trails, &all_trails, &reached[k], &summits[k]);
+        }
+        s.n = s.save(b);
+        kept = k == 0 ? peek<uint16_t>(b, AT_SUMMITS) : kept;
+    }
+    printf("    all 16 bits set: the Logbook says %d of %d summits, %d of %d from the save written next, which keeps 0x%04x\n", reached[0], summits[0], reached[1], summits[1],
+           unsigned(kept));
+    check(summits[0] > 0 && reached[0] == summits[0] && reached[1] == summits[1], "summits reached past the land's own are cleared as a save loads: never more than the land has");
+    check(kept == 0xFFFF, "the save written next keeps the bits past the land's summits as they came, for the older build");
+}
+
+// Debug 68 (set down where a place's trail ends) at every place of a new driver's first land, most of them past the
+// closed pass: the truck stays where it is set down, at rest (it was shot back out of the ridge by the pass's bar).
+void trail_ends_past_passes()
+{
+    int places = 0, rested = 0;
+    float worst = 0, fastest = 0;
+    for (int s = 0; s < games::rb::MAX_SITES; ++s) {
+        auto g = games::make_ridgeback();
+        g->reset(1, false);
+        welcomed(*g);
+        if (!g->debug(68, s)) {
+            continue;
+        }
+        const Where at = where(*g);
+        float moved = 0, speed = 0;
+        for (int i = 0; i < 150; ++i) {
+            g->step(DT, {});
+            g->take_events();
+            const Where w = where(*g);
+            moved = std::max(moved, w.to(at)), speed = std::max(speed, fabsf(w.speed));
+        }
+        ++places, rested += moved < 3 && speed < 3;
+        worst = std::max(worst, moved), fastest = std::max(fastest, speed);
+    }
+    printf("    debug 68 at %d places: %d at rest where set down (the most moved %.1f m, at up to %.1f m/s)\n", places, rested, double(worst),
+           double(fastest));
+    check(places > 20 && rested == places, "debug 68 sets the truck down at rest at every place, past a closed pass too (its pass opened)");
+}
+
+// The set-downs by a wreck (debug 27), a falls (40) and a fallen trunk (43) in a new driver's first land, from the
+// middle of its open region (64), over all the dev command reaches (args to 255 m): never past the closed pass.
+void set_downs_short_of_passes()
+{
+    constexpr float BAR = 360 - 2.5f;  // (the first pass's bar: BAND - 2.5)
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    int done = 0, past = 0;
+    auto set_down = [&](int op, int arg) {
+        if (g->debug(op, arg)) {
+            ++done, past += where(*g).z > BAR;
+        }
+    };
+    for (int arg = 0; arg <= 255; arg += 5) {
+        g->debug(64, 0);
+        set_down(27, arg);
+        g->debug(64, 0);
+        set_down(40, arg);
+    }
+    for (int dice = 0; dice < 10; ++dice) {
+        g->debug(64, 0);
+        if (!g->debug(42, dice)) {
+            continue;
+        }
+        for (int arg = 0; arg <= 255; arg += 15) {
+            g->debug(64, 0);
+            set_down(43, arg);
+        }
+    }
+    printf("    debug 27, 40 and 43, args to 255 m: %d set downs, %d past the closed pass\n", done, past);
+    check(done > 50 && past == 0, "the set-downs by a wreck, a falls and a fallen trunk never put the truck past a closed pass");
+}
+
+// A truck saved where it stands on a slope loads as it stood: on a steady 60% grade (31 deg), facing up it and down it,
+// in each region past the first (debug 21, the passes open), and on a 40 deg hillside of the first land where a drive
+// parked one (its spot put in a new game's save), each resumed as the app resumes a save. It was set down level and
+// thrown as it settled: up to 64 deg over on the grades and a metre or more off; on its roof from the hillside. Then,
+// the passes open, over a hollow and on the snow region's frozen river: set on the slope at its middle, over the
+// hollow a wheel started in the ground (1.2 m off, on two wheels), and on the river it was set on the bed under the
+// ice (on its roof).
+void parked_on_slopes()
+{
+    static uint8_t blob[2048];
+    Input shut;
+    shut.choice = -2;
+    auto hands_off = [&](games::Game & g, float s) {
+        for (int i = 0; i < int(s * 30); ++i) {
+            g.step(DT, {});
+            g.take_events();
+            if (const games::Menu *m = g.menu(); m && m->open) {
+                g.step(DT, shut);
+            }
+        }
+    };
+    auto resumed = [&](int n) {  // (a game that ran the title's demo, the driver's level, then the save)
+        auto h = games::make_ridgeback();
+        h->reset(7, true);
+        hands_off(*h, 2);
+        games::ridgeback_level(*h, 1);
+        h->resume(3, blob, n);
+        h->take_events();
+        return h;
+    };
+    auto off = [](const Where & a, const Where & b) {
+        return sqrtf((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z));
+    };
+    constexpr int GRADES[2] = {60, -60};  // (facing up it, and down it)
+    int parks = 0, as_stood = 0;
+    float most_off = 0, most_tipped = 0;
+    for (int region = 1; region < 4; ++region) {
+        for (const int grade : GRADES) {
+            auto g = games::make_ridgeback();
+            g->reset(1, false);
+            welcomed(*g);
+            g->debug(64, region);
+            if (!g->debug(21, grade)) {
+                continue;
+            }
+            hands_off(*g, 2);
+            const Where at = where(*g);
+            auto h = resumed(g->save(blob, sizeof(blob)));
+            const Where loaded = where(*h);
+            hands_off(*h, 3);
+            const Where later = where(*h);
+            const float o = std::max(off(loaded, at), off(later, at)), tip = std::max(fabsf(loaded.up - at.up), fabsf(later.up - at.up));
+            ++parks, as_stood += o < 0.5f && tip < 0.05f;
+            most_off = std::max(most_off, o), most_tipped = std::max(most_tipped, acosf(std::min(loaded.up, later.up)) * 57.3f);
+        }
+    }
+    auto g = games::make_ridgeback();
+    g->reset(1, false);
+    welcomed(*g);
+    const int n = g->save(blob, sizeof(blob));
+    constexpr int AT_SPOT_X = 522, AT_SPOT_Z = 526, AT_SPOT_YAW = 530;  // (SAVE_VERSION 15's)
+    poke<float>(blob, AT_SPOT_X, -108.15f), poke<float>(blob, AT_SPOT_Z, 10.0f), poke<float>(blob, AT_SPOT_YAW, -2.754f);
+    auto h = resumed(n);
+    const Where spot{-108.15f, 0, 10.0f}, loaded = where(*h);
+    hands_off(*h, 3);
+    const Where later = where(*h);
+    constexpr float KEPT[2][3] = {{168.008f, 92.836f, -1.2619f}, {0.369f, 1294.9f, 0.2496f}};  // (over a hollow; on the ice)
+    float kept_off[2] = {0, 0}, kept_up[2] = {1, 1};
+    int kept_down[2] = {4, 4};
+    for (int k = 0; k < 2; ++k) {
+        auto o = games::make_ridgeback();
+        o->reset(17, false);
+        welcomed(*o);
+        o->debug(60, 1);  // (the passes open)
+        const int m = o->save(blob, sizeof(blob));
+        poke<float>(blob, AT_SPOT_X, KEPT[k][0]), poke<float>(blob, AT_SPOT_Z, KEPT[k][1]), poke<float>(blob, AT_SPOT_YAW, KEPT[k][2]);
+        auto r = resumed(m);
+        for (int t = 0; t < 2; ++t) {  // (as loaded, then 3 s on)
+            const Where w = where(*r);
+            kept_off[k] = std::max(kept_off[k], off(w, Where{KEPT[k][0], 0, KEPT[k][1]}));
+            kept_up[k] = std::min(kept_up[k], w.up), kept_down[k] = std::min(kept_down[k], 4 - w.off);
+            if (t == 0) {
+                hands_off(*r, 3);
+            }
+        }
+    }
+    printf("    %d parks on a 60%% grade: %d loaded as they stood (the most %.1f m off, %.0f deg over); the hillside: up %.2f as loaded, %.2f 3 s on, %.1f m off\n", parks,
+           as_stood, double(most_off), double(most_tipped), double(loaded.up), double(later.up), double(off(later, spot)));
+    printf("    over a hollow: %d wheels down, %.2f m off; on the frozen river: %d wheels down, up %.2f, %.2f m off (the worst of as loaded and 3 s on)\n", kept_down[0],
+           double(kept_off[0]), kept_down[1], double(kept_up[1]), double(kept_off[1]));
+    check(parks == 6 && as_stood == parks, "a truck saved on a steady 60% grade, facing up it or down it, loads as it stood: as tilted, within 0.5 m");
+    check(std::min(loaded.up, later.up) > 0.7f && loaded.up < 0.82f && off(later, spot) < 1, "a truck saved on a 40 deg hillside loads on its wheels, where it stood");
+    check(kept_down[0] == 4 && kept_off[0] < 0.3f, "a truck saved over a hollow loads on its four wheels, where it stood");
+    check(kept_down[1] == 4 && kept_up[1] > 0.95f && kept_off[1] < 0.3f, "a truck saved on a frozen river loads on the ice, on its four wheels, where it stood");
+}
+
+// The help that costs nothing (a broke driver waiting, on the tow card) leaves the truck on its wheels: from five
+// spots of the first land near steep stretches of trail, where it was set down level and thrown, on its roof from one
+// or another of them; now on the nearest spot by the trail where it stands, as at a flag.
+void passer_by_on_wheels()
+{
+    constexpr int AT_SPOT_X = 522, AT_SPOT_Z = 526, AT_SPOT_YAW = 530;  // (SAVE_VERSION 15's)
+    constexpr float SPOTS[5][2] = {{-240, 40}, {40, 320}, {-140, 320}, {320, 340}, {-380, 340}};
+    int helped = 0, stood = 0;
+    float least = 1, most = 0;
+    for (const auto &xz : SPOTS) {
+        Scene s;
+        poke<float>(s.blob, AT_SPOT_X, xz[0]), poke<float>(s.blob, AT_SPOT_Z, xz[1]), poke<float>(s.blob, AT_SPOT_YAW, 0);
+        poke<int32_t>(s.blob, AT_MARKS, 0);
+        s.load();
+        s.g->debug(7, 17);  // the tow card (M_TOW)
+        Input wait;
+        wait.choice = 3;
+        s.step(wait);
+        helped += strstr(s.hud().toast, " comes by ") != nullptr;
+        const Where at = where(*s.g);
+        for (int i = 0; i < 90; ++i) {
+            s.step();
+        }
+        const Where later = where(*s.g);
+        const float on = sqrtf((later.x - at.x) * (later.x - at.x) + (later.z - at.z) * (later.z - at.z));
+        stood += std::min(at.up, later.up) > 0.7071f && on < 1;
+        least = std::min(least, later.up), most = std::max(most, on);
+    }
+    printf("    helped from %d spots: %d on its wheels and still 3 s on (the least up %.2f, the most %.1f m on)\n", helped, stood, double(least), double(most));
+    check(helped == 5 && stood == 5, "a passer-by's help leaves the truck on its wheels, where it is set down");
+}
+
+// An animal behind a pine is neither seen (no pay) nor photographed by a tap, though nothing of the land or the truck
+// stands between; one beside the pine in plain view is both. (A pine on the first land's level pinewood ground with
+// nothing else near: the truck set down a few metres before it by the save's spot, facing it, and a deer straight ahead
+// past it, the frame the same with the deer as without; then the same with the truck turned 34 degrees, the deer clear
+// of the pine.)
+void behind_a_pine()
+{
+    using namespace games::rb;
+    using games::V3;
+    constexpr int AT_SPOT_X = 522, AT_SPOT_Z = 526, AT_SPOT_YAW = 530;  // (SAVE_VERSION 15's)
+    std::unique_ptr<World> w(new World);
+    w->build(FIRST_LAND, 0);
+    auto clear = [&](V3 from, V3 to, const Tree * pine) {  // (no water at its ends, the ground within a metre of level,
+        // no other tree's crown, rock or place near it)
+        const float y = w->ground(from.x, from.z), len = games::length(to - from);
+        for (float t = 0; t <= len; t += 1) {
+            const V3 p = from + (to - from) * (t / len);
+            float level;
+            if (((t < 1 || t > len - 2) && w->water(p.x, p.z, &level)) || fabsf(w->ground(p.x, p.z) - y) > 1) {
+                return false;
+            }
+            for (int j = int(floorf((p.z - 3) / CELL)); j <= int(floorf((p.z + 3) / CELL)); ++j) {
+                for (int i = int(floorf((p.x - 3) / CELL)); i <= int(floorf((p.x + 3) / CELL)); ++i) {
+                    const CellInfo &c = w->cell(i, j);
+                    const float dx = c.rk.c.x - p.x, dz = c.rk.c.z - p.z, r = c.rk.r + (t > len - 5 ? 1.5f : 0.6f);  // (more about the deer)
+                    if (c.rock && dx * dx + dz * dz < r * r) {
+                        return false;
+                    }
+                }
+            }
+            for (int bj = int(floorf((p.z - 6) / (CELL * 3))); bj <= int(floorf((p.z + 6) / (CELL * 3))); ++bj) {
+                for (int bi = int(floorf((p.x - 6) / (CELL * 3))); bi <= int(floorf((p.x + 6) / (CELL * 3))); ++bi) {
+                    const Tree *o = w->tree(bi, bj);
+                    if (!o || o == pine) {
+                        continue;
+                    }
+                    const float dx = o->base.x - p.x, dz = o->base.z - p.z, r = 0.3f * o->h + 0.6f;  // (its crown's reach)
+                    if (dx * dx + dz * dz < r * r) {
+                        return false;
+                    }
+                }
+            }
+            for (int k = 0; k < w->site_count(); ++k) {
+                const float dx = w->site(k).p.x - p.x, dz = w->site(k).p.z - p.z;
+                if (dx * dx + dz * dz < 30 * 30) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    Scene s;
+    Input tap, shut;
+    tap.action = true, shut.choice = -2;
+    static uint16_t a[games::W * games::H], b[games::W * games::H];
+    struct Met {
+        int px;  // (the frame's pixels the deer changes)
+        bool seen, photo;
+    };
+    auto seen = [&] {  // (the album's row for deer: "-" not seen)
+        s.g->debug(7, M_ALBUM);
+        const bool r = strncmp(s.g->menu()->note[DEER / 2], "- ", 2) != 0;
+        s.step(shut), s.step(shut);
+        return r;
+    };
+    auto photos = [&] {  // (this land's kinds photographed, as the records card says)
+        s.g->debug(7, M_RECORDS);
+        const int n = atoi(s.g->menu()->sub[1]);
+        s.step(shut), s.step(shut);
+        return n;
+    };
+    auto meet = [&](V3 at, float yaw, int metres) {  // (the truck at rest there by noon, a deer straight ahead)
+        Met m{0, false, false};
+        for (int with = 0; with < 2; ++with) {  // (the frame without it, then with it: each after the same steps)
+            poke<float>(s.blob, AT_SPOT_X, at.x), poke<float>(s.blob, AT_SPOT_Z, at.z), poke<float>(s.blob, AT_SPOT_YAW, yaw);
+            s.load();
+            s.g->debug(3, 50);
+            for (int t = 0; t < 60; ++t) {
+                s.step();
+            }
+            s.g->debug(65, 1);  // (none about)
+            if (with) {
+                s.g->debug(66, DEER + 16 * metres);
+            }
+            s.g->render(with ? b : a);
+        }
+        for (int y = COMPASS_Y + 14; y < games::H - 80; ++y) {  // (ahead, under the compass's needle and over the truck,
+            // whose look changes with a deer there: the needle with what a tap would photograph, the driver turned to it)
+            for (int x = games::W / 2 - 40; x <= games::W / 2 + 40; ++x) {
+                m.px += a[y * games::W + x] != b[y * games::W + x];
+            }
+        }
+        for (int t = 0; t < 30; ++t) {
+            s.step();
+        }
+        m.seen = seen();
+        const int had = photos();
+        s.step(tap);
+        for (int t = 0; t < 30; ++t) {
+            s.step();
+        }
+        m.photo = photos() > had;
+        return m;
+    };
+    Met hidden{-1, true, true}, plain{-1, false, false};
+    int tried = 0, metres = 0;  // (till one is hidden whole and the other drawn: a dozen spots at most)
+    for (int bj = int(40 / (CELL * 3)); bj < int((BAND - 40) / (CELL * 3)) && plain.px < 20 && tried < 12; ++bj) {
+        for (int bi = int(-(HALF_W - 80) / (CELL * 3)); bi < int((HALF_W - 80) / (CELL * 3)) && plain.px < 20 && tried < 12; ++bi) {
+            const Tree *t = w->tree(bi, bj);
+            for (int k = 0; k < 16 && t && t->kind == 0 && t->h >= 6 && plain.px < 20 && tried < 12; ++k) {  // (8 ways, each turned either way)
+                const float yaw = float(k / 2) * games::TAU / 8, turned = yaw + (k & 1 ? -0.6f : 0.6f);
+                const V3 fwd{sinf(yaw), 0, cosf(yaw)}, side{sinf(turned), 0, cosf(turned)}, at = t->base - fwd * 6;
+                if (w->terrain(at.x, at.z).n.y < 0.95f || !clear(at - fwd * 6, at + fwd * 25, t) || !clear(at - side * 6, at + side * 25, t)) {
+                    continue;
+                }
+                ++tried;
+                for (int m = 18; m <= 24 && plain.px < 20; m += 3) {
+                    hidden = meet(at, yaw, m), metres = m;
+                    if (hidden.px == 0) {
+                        plain = meet(at, turned, m);
+                    }
+                }
+            }
+        }
+    }
+    printf("    a deer %d m ahead, behind a pine 6 m ahead (spots tried: %d): drawn %d px, seen %d, photographed %d; beside it in plain view: drawn %d px, seen %d, "
+           "photographed %d\n",
+           metres, tried, hidden.px, hidden.seen, hidden.photo, plain.px, plain.seen, plain.photo);
+    check(hidden.px == 0 && !hidden.seen && !hidden.photo && plain.px >= 20 && plain.seen && plain.photo,
+          "an animal behind a pine is neither seen nor photographed; one beside it in plain view is both");
+}
+
+// A camp's set-down leaves the truck on its wheels where the camp's spot is too steep to set it down level: kept at
+// such a camp of the family's later lands (Icefall Camp on the 143rd, Cinder Flats Camp on the 186th; a first-land
+// save made over into that land, no spot kept, the passes open) and loaded. It was thrown over there, on its roof as
+// it loaded (travel, a tow and a truck change set it down there the same way).
+void camps_on_wheels()
+{
+    using namespace games::rb;
+    constexpr int AT_SEED = 8, AT_CAMP = 37, AT_SPOT_ON = 521, AT_LANDS = SAVE_GEN + 2;  // (SAVE_VERSION 15's)
+    constexpr int CAMPS[2][2] = {{143, 30}, {186, 21}};                                  // (the land, its camp)
+    int loaded = 0, stood = 0;
+    float least = 1;
+    for (const auto &lc : CAMPS) {
+        Scene s;
+        poke<uint32_t>(s.blob, AT_SEED, family_land(lc[0]));
+        s.blob[AT_LANDS] = uint8_t(lc[0]), s.blob[AT_CAMP] = uint8_t(lc[1]), s.blob[AT_OPENED] = NREGIONS, s.blob[AT_SPOT_ON] = 0;
+        const int at = record_at(s.blob, s.n, TAG_LAND);
+        if (at >= 0) {
+            s.blob[at] |= 1;  // (its places mixed, as the family's lands are)
+        }
+        loaded += s.load();
+        const Where as_loaded = where(*s.g);
+        for (int i = 0; i < 90; ++i) {
+            s.step();
+        }
+        const Where later = where(*s.g);
+        stood += as_loaded.off == 0 && later.off == 0 && std::min(as_loaded.up, later.up) > 0.7071f;
+        least = std::min({least, as_loaded.up, later.up});
+    }
+    printf("    kept at 2 steep camps of later lands: %d loaded, %d on four wheels as loaded and 3 s on (the least up %.2f)\n", loaded, stood, double(least));
+    check(loaded == 2 && stood == 2, "a camp's set-down leaves the truck on its wheels where its spot is too steep to set it down level");
+}
+
+// An animal just before a rock, where the scenery draws the rock over it, is neither seen nor photographed; in plain
+// view it is both. (A rock is keyed 0.8 of its size nearer than its middle, so one just behind an animal is drawn after
+// it, though the line to the animal's middle stops short of it. The first land's rock at (-290.4, 45.5), 2 m across: a
+// hare at its foot, 0.7 of the rock's size before its middle and half of it to the side, the truck set down 8 m before
+// the hare by the save's spot, facing it, the frame ahead the same with the hare as without; then the truck turned 34
+// degrees away from the rock, the hare in plain view.)
+void before_a_rock()
+{
+    using namespace games::rb;
+    using games::V3;
+    constexpr int AT_SPOT_X = 522, AT_SPOT_Z = 526, AT_SPOT_YAW = 530;  // (SAVE_VERSION 15's)
+    std::unique_ptr<World> w(new World);
+    w->build(FIRST_LAND, 0);
+    const CellInfo &cell = w->cell(int(floorf(-290.4f / CELL)), int(floorf(45.5f / CELL)));
+    Scene s;
+    Input tap, shut;
+    tap.action = true, shut.choice = -2;
+    static uint16_t a[games::W * games::H], b[games::W * games::H];
+    struct Met {
+        int px;  // (the frame's pixels the hare changes)
+        bool seen, photo;
+    };
+    auto meet = [&](V3 at, float yaw) {  // (the truck at rest there by noon, a hare 8 m straight ahead)
+        Met m{0, false, false};
+        for (int with = 0; with < 2; ++with) {  // (the frame without it, then with it: each after the same steps)
+            poke<float>(s.blob, AT_SPOT_X, at.x), poke<float>(s.blob, AT_SPOT_Z, at.z), poke<float>(s.blob, AT_SPOT_YAW, yaw);
+            s.load();
+            s.g->debug(3, 50);
+            for (int t = 0; t < 60; ++t) {
+                s.step();
+            }
+            s.g->debug(65, 1);  // (none about)
+            if (with) {
+                s.g->debug(66, HARE + 16 * 8);
+            }
+            s.g->render(with ? b : a);
+        }
+        for (int y = COMPASS_Y + 14; y < games::H - 80; ++y) {  // (ahead, as behind_a_pine counts it)
+            for (int x = games::W / 2 - 40; x <= games::W / 2 + 40; ++x) {
+                m.px += a[y * games::W + x] != b[y * games::W + x];
+            }
+        }
+        for (int t = 0; t < 30; ++t) {
+            s.step();
+        }
+        s.g->debug(7, M_ALBUM);  // (the album's row for hares: "-" not seen)
+        m.seen = strncmp(s.g->menu()->note[HARE / 2], "- ", 2) != 0;
+        s.step(shut), s.step(shut);
+        s.g->debug(7, M_RECORDS);  // (this land's kinds photographed, as the records card says)
+        const int had = atoi(s.g->menu()->sub[1]);
+        s.step(shut), s.step(shut);
+        s.step(tap);
+        for (int t = 0; t < 30; ++t) {
+            s.step();
+        }
+        s.g->debug(7, M_RECORDS);
+        m.photo = atoi(s.g->menu()->sub[1]) > had;
+        s.step(shut), s.step(shut);
+        return m;
+    };
+    const Rock &rk = cell.rk;
+    const float yaw = games::TAU / 8, turned = yaw - 0.6f;
+    const V3 fwd{sinf(yaw), 0, cosf(yaw)}, side{-cosf(yaw), 0, sinf(yaw)};
+    const V3 at = rk.c - fwd * (0.7f * rk.r) + side * (0.5f * rk.r) - fwd * 8;
+    const Met hidden = cell.rock ? meet(at, yaw) : Met{-1, true, true}, plain = meet(at, turned);
+    printf("    a hare 8 m ahead, just before a rock %.2f m across: drawn %d px, seen %d, photographed %d; in plain view: drawn %d px, seen %d, photographed %d\n",
+           double(2 * rk.r), hidden.px, hidden.seen, hidden.photo, plain.px, plain.seen, plain.photo);
+    check(hidden.px == 0 && !hidden.seen && !hidden.photo && plain.px >= 4 && plain.seen && plain.photo,
+          "an animal just before a rock the scenery draws over it is neither seen nor photographed; one in plain view is both");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -6064,6 +6797,19 @@ int main()
     needle_over_subject();
     standing_said();
     test_mode();
+    marks_past_nought();
+    no_time_steps();
+    two_lines();
+    knock_reports();
+    slate_kept();
+    summits_in_the_land();
+    trail_ends_past_passes();
+    set_downs_short_of_passes();
+    parked_on_slopes();
+    passer_by_on_wheels();
+    behind_a_pine();
+    camps_on_wheels();
+    before_a_rock();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -865,7 +865,9 @@ void Ridgeback::passer_by(const TowQuote &q)
     if (!near) {
         rep_ = std::max(0, rep_ - SEARCH_REP);
     }
-    truck_.place({at.x, world_.ground(at.x, at.z) + 1.2f, at.z}, atan2f(way.x, way.z));
+    // (set down on the nearest spot by it where it stands, as at a flag: dropped level on the trail itself, on a steep
+    // stretch of a climb it was thrown over or slid away)
+    set_down_near(at, atan2f(way.x, way.z), 16, false);
     truck_.winch_on = false;
     for (VehicleWheel &w : truck_.wheel) {
         w.sink = 0;
@@ -890,12 +892,14 @@ void Ridgeback::passer_by(const TowQuote &q)
 void Ridgeback::service()
 {
     const int before = marks_, owed_before = owed_;
-    if (marks_ < 15 && fuel_ < 10) {  // broke: enough to get going, on the slate
-        owed_ = std::min(slate_max(), owed_ + int((10 - fuel_) * fuel_price() + 0.5f));
+    // broke: enough to get going, on the slate as far as it has room, as a bill is settled (a slate past the limit, run
+    // up on Normal before the level went to Hard, is never cut back to it)
+    if (marks_ < 15 && fuel_ < 10) {
+        owed_ += std::min(int((10 - fuel_) * fuel_price() + 0.5f), std::max(0, slate_max() - owed_));
         fuel_ = 10;
     }
     if (marks_ < 40 && condition_ < 0.25f) {
-        owed_ = std::min(slate_max(), owed_ + int((0.25f - condition_) * repair_rate() + 0.5f));
+        owed_ += std::min(int((0.25f - condition_) * repair_rate() + 0.5f), std::max(0, slate_max() - owed_));
         condition_ = 0.25f;
     }
     const int fuel_paid = std::min(marks_, fuel_cost());
@@ -1043,7 +1047,7 @@ void Ridgeback::describe(const Job &j, char *out, int cap, char *note, int ncap)
         if (world_.site(j.to).kind == CABIN && !(restored_ >> j.to & 1)) {
             snprintf(out, size_t(cap), "Supplies %d/%d: %s", supplies_[j.to] + 1, CABIN_LOADS, to);  // (short: a row shows ~30 letters)
         } else {
-            snprintf(out, size_t(cap), "%s%d crate%s: %s", j.fragile ? "Fragile " : "", j.crates, j.crates > 1 ? "s" : "", to);
+            snprintf(out, size_t(cap), "%d %scrate%s: %s", j.crates, j.fragile ? "fragile " : "", j.crates > 1 ? "s" : "", to);  // (as the board's row)
         }
         break;
     case J_SCOUT:
@@ -1104,6 +1108,7 @@ void Ridgeback::take_job(const Job &j)
 {
     job_ = j;
     job_.time = 0, job_.value = 1;
+    cargo_lost_ = cargo_wait_ = 0;  // (the last load's knocks not yet told are not this one's: its report starts from its own)
     place_stranded();
     char d[48], n[24];
     describe(job_, d, sizeof(d), n, sizeof(n));
