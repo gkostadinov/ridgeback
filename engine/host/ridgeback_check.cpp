@@ -6701,6 +6701,110 @@ void before_a_rock()
           "an animal just before a rock the scenery draws over it is neither seen nor photographed; one in plain view is both");
 }
 
+// A truck saved on a river's dry bank loads where it stood, and one left there on its roof with a jack aboard is
+// righted as it loads. World::water answers for 26 m either side of the river's line, its dry banks too, and the load
+// took all of it for the river: such a save came back at its camp, hundreds of metres off, and on its roof it was towed
+// and charged. (The first land's Pine Ridge and Birch Hollow, the pass between them open: in each, the first three dry
+// banks every 23 m along the river, 7 to 22 m off its line, 0.5 m or more over the water and gentle; each resumed as the
+// app resumes a save, on its wheels, then on its roof with two jacks.) In the river itself, as before: a truck saved in
+// a ford comes back at its camp, on its roof it is towed, and in water deeper than any snorkel wades it is towed.
+void river_banks()
+{
+    using namespace games::rb;
+    constexpr int AT_SPOT_X = 522, AT_SPOT_Z = 526, AT_SPOT_YAW = 530;  // (SAVE_VERSION 15's)
+    std::unique_ptr<World> w(new World);
+    w->build(FIRST_LAND, 0);
+    auto over = [&](float x, float z) {  // (the ground over the river's water there, under it below 0; off its band, 99)
+        float level;
+        return w->water(x, z, &level) ? w->ground(x, z) - level : 99.f;
+    };
+    struct Spot {
+        float x, z;
+    };
+    Spot dry[6], ford{0, 0}, deep{0, 0};
+    int n_dry = 0;
+    bool fords = false, deeps = false;
+    float low = 99, high = 0;  // (the dry banks' ground over the water)
+    constexpr float OFF[8] = {-22, -16, -11, -7, 7, 11, 16, 22};  // (metres off the river's line)
+    for (int reg = 0; reg < 2; ++reg) {
+        for (float x = -HALF_W + 80; x < HALF_W - 80 && n_dry < 3 * (reg + 1); x += 23) {
+            for (const float off : OFF) {
+                const float z = w->river_z(reg, x) + off, o = over(x, z);
+                if (region_at(z) == reg && o >= 0.5f && o < 99 && w->terrain(x, z).n.y >= 0.94f) {
+                    dry[n_dry++] = {x, z};
+                    low = std::min(low, o), high = std::max(high, o);
+                    break;  // (one a stretch)
+                }
+            }
+        }
+    }
+    for (float x = -HALF_W + 80; x < HALF_W - 80 && !(fords && deeps); x += 23) {  // (Pine Ridge's river: a ford, and over 1.2 m deep)
+        for (float off = -6; off <= 6; off += 1) {
+            const float z = w->river_z(0, x) + off, o = over(x, z);
+            if (!fords && region_at(z) == 0 && o < -0.1f && o > -0.45f) {
+                ford = {x, z}, fords = true;
+            } else if (!deeps && region_at(z) == 0 && o < -1.25f) {
+                deep = {x, z}, deeps = true;
+            }
+        }
+    }
+    Scene s;
+    uint8_t blob[2048];
+    memcpy(blob, s.blob, sizeof(blob));
+    struct Back {
+        char said[96] = "";
+        float off = 0, up = 1;  // (the most it was off the spot and the least up: as loaded, and 3 s on)
+        int marks = 0, owed = 0, jacks = 0;  // (the Marks the load took, what it put on the slate; the jacks left)
+    };
+    auto resumed = [&](Spot at, bool rolled) {
+        memcpy(s.blob, blob, sizeof(blob));
+        poke<float>(s.blob, AT_SPOT_X, at.x), poke<float>(s.blob, AT_SPOT_Z, at.z), poke<float>(s.blob, AT_SPOT_YAW, 0.7f);
+        s.blob[AT_OPENED] = 2, s.blob[AT_ROLLED] = uint8_t(rolled), s.blob[AT_JACKS] = 2;
+        Back b;
+        s.load();
+        snprintf(b.said, sizeof(b.said), "%s", s.hud().toast);
+        for (int t = 0; t < 2; ++t) {
+            const Where wh = where(*s.g);
+            b.off = std::max(b.off, sqrtf((wh.x - at.x) * (wh.x - at.x) + (wh.z - at.z) * (wh.z - at.z))), b.up = std::min(b.up, wh.up);
+            for (int i = 0; t == 0 && i < 90; ++i) {
+                s.step();
+            }
+        }
+        uint8_t after[2048];
+        s.save(after);
+        b.marks = peek<int32_t>(blob, AT_MARKS) - peek<int32_t>(after, AT_MARKS), b.owed = peek<int32_t>(after, AT_OWED) - peek<int32_t>(blob, AT_OWED);
+        b.jacks = after[AT_JACKS];
+        return b;
+    };
+    auto starts = [](const char *said, const char *with) {
+        return !strncmp(said, with, strlen(with));
+    };
+    int left = 0, righted = 0;
+    float most_off = 0, most_moved = 0, least_up = 1;
+    char first[240] = "";
+    for (int k = 0; k < n_dry; ++k) {
+        const Back up = resumed(dry[k], false), roof = resumed(dry[k], true);
+        const bool stood = starts(up.said, "Back where you left off in ") && up.off < 0.5f && up.up > 0.9f;
+        const bool jacked = strstr(roof.said, ": righted with a jack (1 left)") && roof.marks == 0 && roof.owed == 0 && roof.jacks == 1 && roof.up > 0.9f &&
+                            roof.off < 16;
+        left += stood, righted += jacked;
+        most_off = std::max(most_off, up.off), most_moved = std::max(most_moved, roof.off), least_up = std::min({least_up, up.up, roof.up});
+        if (!(stood && jacked) && !first[0]) {
+            snprintf(first, sizeof(first), " (%.1f, %.1f): \"%s\", on its roof \"%s\"", double(dry[k].x), double(dry[k].z), up.said, roof.said);
+        }
+    }
+    const Back in_ford = resumed(ford, false), ford_roof = resumed(ford, true), in_deep = resumed(deep, false);
+    printf("    %d dry banks of the river, %.1f to %.1f m over the water: %d loaded where they stood (the most %.2f m off), %d on their roof righted with a jack "
+           "(the most %.1f m off; the least up %.2f)%s%s\n",
+           n_dry, double(low), double(high), left, double(most_off), righted, double(most_moved), double(least_up), first[0] ? "; the first not" : "", first);
+    printf("    in a ford (%.2f m deep): \"%s\", on its roof \"%s\"; in %.2f m of water: \"%s\"\n", double(-over(ford.x, ford.z)), in_ford.said, ford_roof.said,
+           double(-over(deep.x, deep.z)), in_deep.said);
+    check(n_dry == 6 && left == n_dry, "a truck saved on a river's dry bank loads where it stood, on its wheels, not at its camp");
+    check(n_dry == 6 && righted == n_dry, "one saved on its roof on a river's dry bank, a jack aboard, is righted there as it loads, not towed");
+    check(fords && deeps && starts(in_ford.said, "Back at ") && starts(ford_roof.said, "Left on its roof. Towed to ") && starts(in_deep.said, "Left in deep water. Towed to "),
+          "one saved in the river as before: in a ford back at its camp, towed from it on its roof, and towed from deep water");
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -6810,6 +6914,7 @@ int main()
     behind_a_pine();
     camps_on_wheels();
     before_a_rock();
+    river_banks();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

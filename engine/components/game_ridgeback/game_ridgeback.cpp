@@ -303,7 +303,10 @@ bool Ridgeback::load(const uint8_t *d, int size)
     float level;
     float spot_level = 0;
     const bool drowned = have_spot && world_.water(spot_x, spot_z, &spot_level) && spot_level - world_.ground(spot_x, spot_z) > wade();
-    const bool spot_ok = have_spot && region_at(spot_z) < world_.open_regions && fabsf(spot_x) < HALF_W - 40 && !world_.water(spot_x, spot_z, &level);
+    // (in the river, its water over the ground: water() answers for 26 m either side of its line, its dry banks too,
+    // and a truck left on a bank came back at its camp, or on its roof was towed with a jack aboard)
+    const bool wet = world_.water(spot_x, spot_z, &level) && level > world_.ground(spot_x, spot_z);
+    const bool spot_ok = have_spot && region_at(spot_z) < world_.open_regions && fabsf(spot_x) < HALF_W - 40 && !wet;
     const bool jack = rolled && !drowned && spot_ok && jacks_ > 0;  // (on its roof with a jack left: righted there, as a tap would)
     const bool towed_in = (rolled || drowned) && have_spot && !jack;
     if (towed_in) {  // left on its roof or in deep water: the tow it would have needed, then the camp (a tow, as in play)
