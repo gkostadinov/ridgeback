@@ -1326,10 +1326,10 @@ void Ridgeback::open_menu(MenuKind k)
     default:
         break;
     }
-    // a dear purchase (or an expedition's end) waiting: the row says so (an end's note short, its long row words kept whole;
-    // the toast says what the tap does)
+    // a dear purchase (or an expedition's end) waiting: the row says so, in a short note that keeps its long row words
+    // whole ("Suspension: Remote reservoir" was cut beside "Tap again: buy"); the toast says what the tap does
     if (confirm_menu_ == k && confirm_row_ >= 0 && confirm_row_ < MENU_ROWS && wall_ - confirm_at_ < 5) {
-        snprintf(menu_.note[confirm_row_], sizeof(menu_.note[0]), "%s", k == M_CONFIRM || k == M_END ? "Tap again" : "Tap again: buy");
+        snprintf(menu_.note[confirm_row_], sizeof(menu_.note[0]), "%s", k == M_CONFIRM || k == M_END ? "Tap again" : "Buy?");
     }
 }
 

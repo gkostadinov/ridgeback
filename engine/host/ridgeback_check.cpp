@@ -6805,6 +6805,58 @@ void river_banks()
           "one saved in the river as before: in a ford back at its camp, towed from it on its roof, and towed from deep water");
 }
 
+// A dear part waiting for its second tap (1000 Marks or more) keeps its row's words whole. The row's note said "Tap
+// again: buy", which left too little of the row for "Suspension: Remote reservoir" (on every truck), "Suspension: Long
+// travel" and the Jackal's "Engine: 2.5, bigger turbo": 11 of the 70 such rows were cut to an ellipsis for the five
+// seconds it waits. Each truck, each part's tier whose next costs 1000 Marks or more, Marks enough: the garage's row
+// tapped once, its card measured as the app draws it, then tapped again: the part is fitted.
+void dear_parts_whole()
+{
+#ifdef APP_FONT
+    using namespace games::rb;
+    constexpr int AT_VEHICLE = 512, AT_VEHICLES = 513;  // (the truck driven, the trucks owned)
+    Scene s;
+    uint8_t blob[2048];
+    memcpy(blob, s.blob, sizeof(blob));
+    int asked = 0, cut = 0, fitted = 0;
+    char first[160] = "";
+    for (int v = 0; v < NTRUCKS; ++v) {
+        for (int p = 0; p < NPARTS; ++p) {
+            for (int t = 0; t < 3; ++t) {
+                if (PARTS[p].price[t + 1] < 1000) {
+                    continue;
+                }
+                memcpy(s.blob, blob, sizeof(blob));
+                uint8_t tiers[NPARTS] = {};
+                tiers[p] = uint8_t(t);
+                memcpy(s.blob + AT_TIERS, tiers, NPARTS);
+                s.blob[AT_VEHICLE] = uint8_t(v), s.blob[AT_VEHICLES] = 31;
+                poke<int32_t>(s.blob, AT_MARKS, 9999);
+                s.load();
+                s.g->debug(7, p < 5 ? M_GARAGE : M_GARAGE2);
+                Input tap;
+                tap.choice = p % 5;
+                s.step(tap);  // (once: it waits for the second)
+                const games::Menu *m = s.g->menu();
+                const char *c = m && m->open ? card_cut(*m) : "no card";
+                ++asked, cut += c != nullptr;
+                if (c && !first[0]) {
+                    snprintf(first, sizeof(first), ", the first \"%s\" beside \"%s\"", c, m && m->open ? m->note[p % 5] : "");
+                }
+                s.step(tap);  // (again: fitted)
+                uint8_t after[2048];
+                s.save(after);
+                fitted += after[AT_TIERS + p] == t + 1;
+            }
+        }
+    }
+    printf("    %d dear parts' rows waiting for their second tap: %d cut%s; %d fitted on the second tap\n", asked, cut, first, fitted);
+    check(asked == 70 && cut == 0 && fitted == asked, "a dear part's row waiting for its second tap keeps its words whole, and the second tap fits it");
+#else
+    printf("    (the app's font is not beside the engine: the words not measured)\n");
+#endif
+}
+
 int main()
 {
     printf("Ridgeback:\n");
@@ -6915,6 +6967,7 @@ int main()
     camps_on_wheels();
     before_a_rock();
     river_banks();
+    dear_parts_whole();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }
