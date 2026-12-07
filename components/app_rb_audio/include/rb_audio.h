@@ -27,7 +27,7 @@ typedef enum {
     RB_SOUND_COUNT
 } rb_sound_t;
 
-// volume 0..100 (Glimdock's sound volume; 0 is silent).
+// volume 0..100 (main.c gives the game's own once set on its title, else Glimdock's; 0 is silent).
 esp_err_t rb_audio_start(int volume);
 // A new volume (0..100) while it plays (the title's and the pause card's volume row).
 void rb_audio_volume(int volume);

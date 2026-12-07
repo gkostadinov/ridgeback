@@ -364,7 +364,7 @@ bool Ridgeback::load(const uint8_t *d, int size)
             truck_.ctl.brake = 1;
             for (int k = 0; k < 90; ++k) {
                 truck_.step(STEP, world_);
-                if (k < 45) {  // (held for the first 1.5 s, then let go to rest on its brake)
+                if (k < 45) {  // (held for the first 45 steps, 0.375 s of the 0.75 s it settles, then let go to rest on its brake)
                     truck_.p.x = spot_x, truck_.p.z = spot_z, truck_.v.x = truck_.v.z = 0;
                 }
             }

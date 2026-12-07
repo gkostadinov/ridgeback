@@ -1,7 +1,8 @@
 # app_rb_play
 
 The game on the board. One task (`rb_game`, priority 3, core 1, PSRAM stack)
-owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
+owns Ridgeback (game_ridgeback, on games_engine), the HUD layer's back buffer
+and the controls.
 
 - **Screens:** the title (the game drives itself behind it to its own music:
   every region's tunes in turn, round their keys; a ribbon that says what the
@@ -134,7 +135,11 @@ owns Ridgeback (app_rb_engine), the HUD layer's back buffer and the controls.
   Play has it (a land made: seconds; on the pause card, it comes back on the
   pause card, and Resume goes on as ever), the title (or leaving for it) is the
   title; then writes go on. A restart ends it too. ESP-Iris's own
-  writes (the install accepted at start, its crash-loop count, the
-  installer's calls) aren't the game's and go on.
-- **Dependencies:** app_rb_engine, app_rb_display, app_rb_hud, app_rb_input,
-  app_rb_camera.
+  writes (the install accepted 1.5 s after the network is first found up,
+  21.5 s after the game starts at most, or at once when the player leaves
+  for Vibe Mode; its crash-loop count; the installer's calls) aren't the
+  game's and go on.
+- **Dependencies:** game_ridgeback, games_engine, app_rb_display, app_rb_hud,
+  app_rb_input, app_rb_audio, app_rb_pad, app_rb_camera; esp-mosaico-bsp,
+  esp_driver_tsens, esp_driver_i2c, esp_app_format, esp_timer, nvs_flash,
+  log.

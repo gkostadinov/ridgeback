@@ -2,8 +2,8 @@
 // See rb_audio.h. The engine's mixer (games_audio.h) on a worker task: the
 // game's calls pack their levels into atomics and return; the worker opens the
 // speaker when something is to be heard, hands the mixer the state every block
-// (256 samples, about 5 ms), writes its samples out as stereo, and closes the
-// speaker after about 0.6 s of quiet.
+// (128 samples, about 2.7 ms), writes its samples out as stereo, and closes
+// the speaker after about 0.6 s of quiet.
 #include "rb_audio.h"
 
 #include <algorithm>
