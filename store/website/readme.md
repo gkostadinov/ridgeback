@@ -29,9 +29,10 @@ game has the board to itself: up to 30 frames a second.
 - **Controls.** Each driver's own: tilt to steer and drive (set the board down
   mid-drive and the game pauses), drag to turn the view (it stays put); or,
   tilt off, a thumb each side (either one steers). The Interaction module's
-  buttons are pedals; the Joystick module and a Bluetooth game controller work
-  too; the AI key pauses. Settings for vibration, music and brightness, and
-  the battery on the title (at 5% the game saves and pauses).
+  buttons are pedals and the Joystick module works too (support for a
+  Bluetooth game controller is built in, but untried); the AI key pauses.
+  Settings for vibration, music and brightness, and the battery on the title
+  (at 5% the game saves and pauses).
 - **Weather.** Thunderstorms, gales, sandstorms and blizzards that make tows
   dearer and trails slick; the camps give a weather report.
 - **Achievements.** Twenty-six to earn, kept from land to land, and the title
