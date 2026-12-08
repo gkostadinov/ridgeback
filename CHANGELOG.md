@@ -4,7 +4,7 @@ What changed in each version. The store page keeps its own copy of the recent
 ones, store/website/changelog.md (the store takes 10,000 characters at most):
 a change goes in both.
 
-## 0.4.0
+## 0.4.0 - 2026-12-07
 
 - Updating: lands change once with this version, so each driver's truck
   starts from its camp, the pin cleared. A trail laid out anew loses its old
@@ -210,7 +210,7 @@ a change goes in both.
   knock: 100% of the pay"); The Prospector's Wagon is a Cart; the store
   page's Chinese card says the game is in English.
 
-## 0.3.0
+## 0.3.0 - 2026-12-04
 
 - Settings: each switch's line fits beside it (two ran under their switches).
 - Trucks: the Ox has a proper raised bonnet with a slatted grille, and each
@@ -259,7 +259,7 @@ a change goes in both.
   has left, when the next is due ("a blizzard this afternoon, in 3 h"), or
   fair. Resting through a storm that was due lets it blow through.
 
-## 0.2.0
+## 0.2.0 - 2026-12-02
 
 - Tows priced by how far out you are from the nearest camp and how bad the
   spot is (a bog, a slope, deep water, on its roof, night, a storm); repairs
@@ -401,7 +401,7 @@ a change goes in both.
   before a rollover; prompts match the controls in use.
 - The speaker starts first, so sound plays alongside Bluetooth and Wi-Fi.
 
-## 0.1.0
+## 0.1.0 - 2026-11-30
 
 - Ridgeback as an app of its own for the board: the game draws in fast memory
   and sends its frames straight to the screen, up to 30 frames a second, with

@@ -24,15 +24,16 @@ missing namespace/key, `ESP_ERR_NVS_INVALID_LENGTH` for an oversized value,
 other storage errors. Every failure clears a non-NULL output in full.
 Successful reads describe saved configuration, not current network connectivity.
 
-The device entry point demonstrates loading and checking the result after
-Recovery starts. Missing or invalid configuration leaves Hello World's UI
-available. It logs status only and clears its temporary snapshot with
-`mbedtls_platform_zeroize()`. A future networking component can consume this
-snapshot before it is cleared, copy the validated byte lengths into ESP-IDF's
-32/64-byte station arrays, and handle connection/retry behavior separately.
-Full-length station arrays do not need a trailing NUL; do not truncate them.
-Use `WIFI_STORAGE_RAM` when applying shared credentials to avoid a second
-persistent credential store.
+In Ridgeback the one caller is `app_rb_net`: `rb_net_start()`, called from
+`main.c` after Recovery starts, loads the pair, copies the validated byte lengths
+into ESP-IDF's 32/64-byte station arrays and clears its snapshot with
+`mbedtls_platform_zeroize()`, then the station configuration once it is applied.
+Full-length station arrays do not need a trailing NUL; do not truncate them. It
+applies them with `WIFI_STORAGE_RAM`, so there is no second persistent
+credential store, and logs only the error's name. Missing or invalid
+configuration leaves the game running without the network (ESP-Iris over USB
+only). Joining and rejoining after a drop are `app_rb_net`'s, not this
+component's.
 
 For other shared strings, use the same public API directly in the consuming
 device component. For example, configure a custom `api_key` in
@@ -64,6 +65,7 @@ Keep application-owned runtime state separate. Never hardcode real credentials,
 log their values, erase `sysmeta` on an initialization error, or silently fall
 back to a different credential store.
 
-The PC backend builds only the portable UI controller and its host adapter.
-It does not read device NVS. Future host integrations should inject explicit test
-configuration at their platform boundary.
+Ridgeback's desktop builds (`engine/host`, `tools/showcase`) build the games
+engine and the game, never this component: they have no device NVS and no
+network. A desktop consumer added later should take explicit test values at its
+platform boundary.
