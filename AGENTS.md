@@ -46,6 +46,7 @@ cmake -S engine/host -B build-asan -DRIDGEBACK_SANITIZE=ON && cmake --build buil
 build-asan/ridgeback-check && build-asan/ridgeback-lands   # AddressSanitizer and UndefinedBehaviorSanitizer
 python3 tools/showcase/make_media.py --check               # the README's pictures: list those whose pixels moved
 python3 tools/showcase/make_media.py                       # make them again (in a release's commit)
+python3 tools/showcase/make_media.py --only social         # the social preview, in build-showcase/ (never committed)
 ```
 
 The hooks: `python -m pre_commit run --files <files>` (see
@@ -90,11 +91,14 @@ The hooks: `python -m pre_commit run --files <files>` (see
   `engine/`. On the board it runs from PSRAM, so per-call cost, not pixels,
   bounds a frame; the hottest files are kept in internal RAM by
   `components/app_rb_play/linker.lf`.
-- **Numbers and pictures.** Every board number in the docs says when and how it
-  was measured (the version, the date, and the CHANGELOG or a commit). A
-  desktop's times are only a first guide. Run `make_media.py --check` when a
-  change alters what the game or the HUD draws; the pictures are made again in
-  a release's commit, not with every change.
+- **Numbers and pictures.** A board number added to the docs, or changed, says
+  when and how it was measured (the version, the date, and the CHANGELOG or a
+  commit), as README.md's do. A desktop's times are only a first guide. Run
+  `make_media.py --check` when a change alters what the game or the HUD draws;
+  the pictures are made again in a release's commit, not with every change.
+  They are made on arm64 macOS with Apple clang, a Release build, where
+  `--check --exact` holds every pixel; elsewhere `--check` lets through the few
+  pixels at edges that another compiler or chip draws differently.
 - **CMake.** Declare each component's dependencies explicitly, and keep `main`
   the device composition root.
 

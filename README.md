@@ -178,6 +178,12 @@ python3 tools/showcase/make_media.py --only hero   # one picture
 python3 tools/showcase/make_media.py --check       # render again; list the pictures whose pixels moved
 ```
 
+The committed pictures were made on arm64 macOS with Apple clang, a Release
+build; there `--check` finds them pixel for pixel. The game is built with fast
+floating-point maths, so another compiler or chip draws a few pixels at edges
+differently. `--check` lets those through (at most 0.2% of a frame's pixels:
+see `make_media.py`), and `--exact` holds every pixel.
+
 ## How it fits together
 
 ```mermaid

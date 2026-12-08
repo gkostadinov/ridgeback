@@ -2,24 +2,31 @@
 # SPDX-License-Identifier: Apache-2.0
 """The README's pictures, made again from their scenes.
 
-It builds rb-showcase (this folder) out of tree, renders each picture's scene into the build folder and encodes it
-into docs/media: the animation as a GIF (ffmpeg, one palette from all of its frames, no dither), the views and the logo
-as 8-bit PNGs (ImageMagick, no metadata), the map as WebP (cwebp -q 80). A committed picture whose decoded pixels come
-out the same is kept as it is, so a newer encoder never churns the history. Pictures are made again in a release's
-commit, not with every change.
+It builds rb-showcase (this folder) out of tree, always as a Release build, renders each picture's scene into the build
+folder and encodes it into docs/media: the animation as a GIF (ffmpeg, one palette from all of its frames, no dither),
+the views and the logo as 8-bit PNGs (ImageMagick, no metadata), the map as WebP (cwebp -q 80). Pictures are made again
+in a release's commit, not with every change.
+
+Where the pictures come from: the committed ones were made on arm64 macOS with Apple clang, a Release build. There a
+run gives them back pixel for pixel. The engine and the game are built with -ffast-math, so another compiler, chip or
+build type draws a few pixels at edges differently, and a newer encoder moves many pixels by a shade or two. So a
+picture counts as the same, and its committed file is kept, when no frame has more than 0.2% of its pixels off by more
+than 32 shades (of 255) in a channel, and no frame is off by more than 2 shades on average; --exact holds every pixel.
+Measured on 2026-12-08 against the committed pictures: an x86_64 build and a Debug build (both Apple clang) were off
+in at most 0.09% of a frame's pixels, and by at most 1.06 shades on average (the map, a lossy WebP).
 
   python3 tools/showcase/make_media.py                  every picture
   python3 tools/showcase/make_media.py --only hero      one picture (or more: --only hero --only logo)
   python3 tools/showcase/make_media.py --sheet hero     a contact sheet of its scene and the others tried (or: all)
   python3 tools/showcase/make_media.py --check          render again, list the pictures whose pixels moved; writes
                                                         nothing in docs/media (exit 1 if any moved)
+  python3 tools/showcase/make_media.py --only social    the repository's social preview, in the build folder only
 
 The build folder is build-showcase/ (ignored by git) unless --build-dir names another. It needs CMake and a C++17
 compiler, ffmpeg, ImageMagick 7 (magick) and cwebp. The whole set takes well under a minute.
 """
 
 import argparse
-import hashlib
 import shutil
 import subprocess
 import sys
@@ -42,6 +49,12 @@ README_CAP = 7 * MiB  # all of the README's pictures together
 VIEW_CROP = "240x192+0+24"
 VIEW_SCALE = 4
 PNG = ["-define", "png:compression-level=9"]
+
+# A picture counts as the same when no frame of it has more than CLOSE of its pixels off by more than SHADE in a
+# channel, and none is off by more than MEAN shades on average (a colour moved all over; see the top).
+SHADE = 32
+CLOSE = 0.002
+MEAN = 2.0
 
 
 class Picture(NamedTuple):
@@ -117,6 +130,13 @@ PICTURES = (
 
 TYPE = {"gif": ".gif", "view": ".png", "logo": ".png", "map": ".webp"}
 
+# The repository's social preview, which the owner uploads once in its Settings (Social preview): 1280 x 640, the logo
+# and three of the views on the store covers' dark green. Made only when asked for (--only social), into the build
+# folder; it never enters git.
+SOCIAL = "social"
+SOCIAL_VIEWS = (("region-pine-ridge", 628, 70), ("region-red-mesa", 948, 70), ("region-frost-pass", 788, 330))
+SOCIAL_LINE = "An off-road expedition game for the ESP-Mosaico board"
+
 
 def run(cmd: List[str], **kwargs) -> subprocess.CompletedProcess:
     try:
@@ -129,11 +149,12 @@ def run(cmd: List[str], **kwargs) -> subprocess.CompletedProcess:
 
 
 def build(build_dir: Path) -> Path:
-    """rb-showcase, built (configured the first time) in build_dir/tool."""
+    """rb-showcase, built in build_dir/tool. Configured on every run, as a Release build: a build folder once
+    configured for Debug would otherwise be built that way again."""
     tool_dir = build_dir / "tool"
-    if not (tool_dir / "CMakeCache.txt").exists():
-        generator = ["-G", "Ninja"] if shutil.which("ninja") else []
-        run(["cmake", "-S", HERE, "-B", tool_dir, "-DCMAKE_BUILD_TYPE=Release", *generator], capture_output=True)
+    first = not (tool_dir / "CMakeCache.txt").exists()
+    generator = ["-G", "Ninja"] if first and shutil.which("ninja") else []
+    run(["cmake", "-S", HERE, "-B", tool_dir, "-DCMAKE_BUILD_TYPE=Release", *generator], capture_output=True)
     run(["cmake", "--build", tool_dir, "--parallel"], capture_output=True)
     return tool_dir / "rb-showcase"
 
@@ -181,19 +202,64 @@ def encode(p: Picture, scene: str, frame: Path, dest: Path) -> None:
         run(["cwebp", "-quiet", "-q", "80", "-metadata", "none", frame, "-o", dest])
 
 
-def pixels(path: Path) -> str:
-    """What a picture shows, as one digest: its frames' sizes and delays and every pixel, decoded (8 bits RGBA)."""
-    info = run(["magick", "identify", "-format", "%w %h %T;", path], capture_output=True).stdout
-    h = hashlib.sha256(info)
-    with subprocess.Popen(["magick", str(path), "-coalesce", "-depth", "8", "RGBA:-"], stdout=subprocess.PIPE) as proc:
-        for chunk in iter(lambda: proc.stdout.read(1 << 20), b""):
-            h.update(chunk)
-    if proc.returncode:
-        sys.exit(f"magick could not decode {path}")
-    return h.hexdigest()
+def frames(path: Path) -> List[Tuple[str, bytes]]:
+    """What a picture shows: each frame's size and delay, and its pixels, decoded (8 bits RGBA)."""
+    specs = run(["magick", path, "-coalesce", "-format", "%w %h %T;", "info:"], capture_output=True).stdout.decode()
+    data = run(["magick", path, "-coalesce", "-depth", "8", "RGBA:-"], capture_output=True).stdout
+    out = []
+    at = 0
+    for spec in filter(None, specs.split(";")):
+        w, h, _ = (int(v) for v in spec.split())
+        out.append((spec, data[at : at + w * h * 4]))
+        at += w * h * 4
+    return out
 
 
-def make(tool: Path, pictures: List[Picture], build_dir: Path, check: bool) -> int:
+def compare(a: Path, b: Path) -> Tuple[bool, float, float]:
+    """Whether b shows every pixel of a; if not, the largest share of a frame's pixels off by more than SHADE in a
+    channel, and the most a frame is off on average, in shades (1.0 and 255 when the number of frames, their sizes or
+    their delays differ)."""
+    fa, fb = frames(a), frames(b)
+    if [spec for spec, _ in fa] != [spec for spec, _ in fb]:
+        return False, 1.0, 255.0
+    exact = True
+    share = mean = 0.0
+    for (_, x), (_, y) in zip(fa, fb):
+        if x == y:
+            continue
+        exact = False
+        off = set()
+        total = 0
+        for at in range(0, len(x), 256):  # (runs of 64 pixels: most are the same, and are passed over whole)
+            u, v = x[at : at + 256], y[at : at + 256]
+            if u != v:
+                d = [abs(s - t) for s, t in zip(u, v)]
+                total += sum(d)
+                off.update((at + i) >> 2 for i, e in enumerate(d) if e > SHADE)
+        share = max(share, len(off) / (len(x) // 4))
+        mean = max(mean, total / len(x))
+    return exact, share, mean
+
+
+def social(tool: Path, build_dir: Path) -> Path:
+    """The social preview, made in the build folder: the logo 4 times larger and the line under it on the left, three
+    views (the game's 240 x 192, made 1.25 times larger) on the right."""
+    work = build_dir / "raw" / SOCIAL
+    logo = render(tool, Picture("logo", "logo", "", 0), "logo --scale 4", work / "logo")
+    words = ["-size", "500x", "-background", "none", "-font", FONT, "-pointsize", "30", "-fill", "#b6b2a6"]
+    cmd = ["magick", "-size", "1280x640", "gradient:#1a2414-#0b0f08", logo, "-geometry", "+56+200", "-composite"]
+    cmd += ["(", *words, f"caption:{SOCIAL_LINE}", ")", "-geometry", "+60+350", "-composite"]
+    views = {p.name: p for p in PICTURES}
+    for name, x, y in SOCIAL_VIEWS:
+        frame = render(tool, views[name], views[name].scene, work / name)
+        look = ["-crop", VIEW_CROP, "+repage", "-sample", f"{VIEW_SCALE * 100}%", "-filter", "box"]
+        cmd += ["(", frame, *look, "-resize", "300x240", ")", "-geometry", f"+{x}+{y}", "-composite"]
+    dest = build_dir / "social-preview.png"
+    run([*cmd, "-strip", *PNG, f"PNG24:{dest}"])
+    return dest
+
+
+def make(tool: Path, pictures: List[Picture], build_dir: Path, check: bool, exact: bool) -> int:
     made = []
     for p in pictures:
         frame = render(tool, p, p.scene, build_dir / "raw" / p.name)
@@ -221,12 +287,18 @@ def make(tool: Path, pictures: List[Picture], build_dir: Path, check: bool) -> i
     moved = []
     for p, dest in made:
         committed = MEDIA / dest.name
-        same = committed.exists() and pixels(committed) == pixels(dest)
+        identical, share, mean = compare(committed, dest) if committed.exists() else (False, 1.0, 255.0)
+        same = identical or (share <= CLOSE and mean <= MEAN and not exact)
         size = (committed if same else dest).stat().st_size
+        note = ""
+        if committed.exists() and not identical:
+            off = "under 0.01%" if share < 0.0001 else f"{share:.2%}"
+            note = f" ({off} of a frame's pixels off, {mean:.2f} shades on average)"
+            note = note if mean < 255 else " (its frames differ in number, size or delay)"
         if check:
-            state = "same" if same else "MOVED" if committed.exists() else "MISSING"
+            state = ("same" if same else "MOVED" if committed.exists() else "MISSING") + note
         else:
-            state = "kept (its pixels are the same)" if same else "written"
+            state = ("kept" if same else "written") + note
             if not same and not over:
                 MEDIA.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(dest, committed)
@@ -303,20 +375,27 @@ def main() -> int:
     ap.add_argument("--sheet", metavar="NAME", help="a contact sheet of NAME's scene and the others tried (all: every)")
     ap.add_argument("--sheet-out", type=Path, metavar="PATH", help="where the contact sheet goes")
     ap.add_argument("--check", action="store_true", help="render again and list what moved; write nothing")
+    ap.add_argument("--exact", action="store_true", help="a picture is the same only when every pixel is")
     ap.add_argument("--build-dir", type=Path, default=ROOT / "build-showcase", help="default: build-showcase/")
     args = ap.parse_args()
-    names = {p.name for p in PICTURES}
+    names = {p.name for p in PICTURES} | {SOCIAL}
     wanted = args.only or ([] if not args.sheet or args.sheet == "all" else [args.sheet])
     for name in wanted:
         if name not in names:
             sys.exit(f"no picture {name!r}; there are: {', '.join(sorted(names))}")
+        if name == SOCIAL and (args.sheet or args.check):
+            sys.exit("the social preview has no contact sheet, and nothing to check: it is never committed")
     pictures = [p for p in PICTURES if not wanted or p.name in wanted]
     build_dir = args.build_dir.resolve()
     tool = build(build_dir)
     if args.sheet:
         out = args.sheet_out or build_dir / f"sheet-{args.sheet}.png"
         return sheet(tool, pictures, build_dir, out.resolve())
-    return make(tool, pictures, build_dir, args.check)
+    rc = make(tool, pictures, build_dir, args.check, args.exact) if pictures else 0
+    if SOCIAL in wanted:
+        dest = social(tool, build_dir)
+        print(f"{dest}: {dest.stat().st_size} bytes, for the repository's Settings (Social preview); never committed")
+    return rc
 
 
 if __name__ == "__main__":
