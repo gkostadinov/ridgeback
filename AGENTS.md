@@ -23,9 +23,10 @@ READMEs say what the code does, and change with it.
 
 ## Commands
 
-On the board, from an esp-mosaico-vibe workspace (this repository in its
-`projects/`, the BSP and utils submodules set up, ESP-IDF at the workspace's
-pinned revision):
+On the board, from an
+[esp-mosaico-vibe](https://github.com/esp-mosaico/esp-mosaico-vibe) workspace
+(cloned with `--recurse-submodules`, this repository in its `projects/`,
+ESP-IDF at the workspace's pinned revision; README.md has the commands):
 
 ```sh
 idf.py build
@@ -117,7 +118,9 @@ Treat a missing key as unconfigured; an explicitly empty Wi-Fi password means
 an open network. Without shared configuration the game still runs (ESP-Iris
 over USB only) and Recovery stays reachable; ask users to configure it in Vibe
 Mode. Use `WIFI_STORAGE_RAM` for credentials from shared information, and clear
-temporary credential buffers after use.
+temporary credential buffers after use. The desktop builds (`engine/host`,
+`tools/showcase`) have no device NVS and no network: a desktop consumer of
+shared configuration takes explicit test values at its platform boundary.
 
 Never erase NVS: it holds Glimdock's settings and every driver's saves. Do not
 erase it to recover from a read failure, write back defaults or create a second

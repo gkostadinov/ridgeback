@@ -58,11 +58,14 @@
   or Hard) and controls. Challenge trails keep everyone's best time and race
   you against the leader's ghost.
 
-Up to 30 frames a second, the panel's limit (CHANGELOG, 0.1.0). Measured on the
-board for 0.4.0 on 2026-12-06 (commit 3a1a4ab): a frame takes 22-24 ms in most
-places, storms included, up to 29 ms in thick forest and up to 38 ms in a
-summit's view over the land. On a long drive that warms the chip, the game eases
-off to 20 frames a second, 15 if it is hot (CHANGELOG, 0.2.0).
+Up to 30 frames a second (CHANGELOG, 0.1.0, 2026-11-30): the most the panel
+shows, every other refresh
+([components/app_rb_display](components/app_rb_display/README.md)). Measured on
+the board for 0.4.0 on 2026-12-06 (commit 3a1a4ab): the game draws a frame in
+22-24 ms in most places, storms included, up to 29 ms in thick forest and up to
+38 ms in a summit's view over the land. On a long drive that warms the chip, the
+game eases off to 20 frames a second, 15 if it is hot (CHANGELOG, 0.2.0,
+2026-12-02).
 
 ## Four regions
 
@@ -104,18 +107,20 @@ Each driver keeps their own, in Settings.
 | Tap the minimap | The whole map; tap a place on it to pin it, and the compass leads there. With two thumbs, only when stopped. |
 | Tap the compass | Turns the view back behind the truck. |
 | The four switches | Low range, lockers, the tyres' air, and the winch. |
-| The AI key, or the pause button | Pauses, and resumes. |
+| The AI key | Pauses, and resumes. |
+| The pause button | Pauses; Resume on the pause card goes on. |
 | Interaction module | Its two keys are pedals: the right drives, the left brakes, then backs up. With Pedals and Tilt on, tilting forward and back does nothing. |
 | Joystick module | The stick steers and drives, once it has learned the stick (circle it, then let it go). Keys 1 to 4 are the four switches; B is the tap. |
 | Bluetooth game controller | Built in, not yet tried with one: the left stick steers, the triggers drive and brake, the right stick turns the view, the face buttons are the switches, R1 is the tap, L1 turns the view back, Select opens the map, Start pauses. |
 
 ## Hardware
 
-- **ESP-Mosaico:** an ESP32-S31 with a 480 x 480 AMOLED touch screen, a motion
-  sensor for the tilt, a speaker (the engine, the land's sounds, the music and
-  the effects), a vibration motor (knocks and rumble), a battery and the AI
-  key. The game draws a 240 x 240 frame, shown doubled. The title and the pause
-  card show the battery; at 5% the game saves and pauses.
+- **[ESP-Mosaico](https://github.com/esp-mosaico):** an ESP32-S31 with a
+  480 x 480 AMOLED touch screen, a motion sensor for the tilt, a speaker (the
+  engine, the land's sounds, the music and the effects), a vibration motor
+  (knocks and rumble), a battery and the AI key. The game draws a 240 x 240
+  frame, shown doubled. The title and the pause card show the battery; at 5%
+  the game saves and pauses.
 - **Interaction module** (optional, either slot): its keys are pedals and its
   lights show the revs. With Room sensors on, the screen dims in a dark room
   (Brightness on Auto), and the title sleeps when nobody is about and wakes as
@@ -127,11 +132,18 @@ Each driver keeps their own, in Settings.
 
 ## Install on the board
 
-These commands need an esp-mosaico-vibe workspace: this repository cloned into
-its `projects/` folder, the workspace's BSP and utils submodules set up, and
-ESP-IDF at the workspace's pinned revision. From this folder:
+Ridgeback builds inside an
+[esp-mosaico-vibe](https://github.com/esp-mosaico/esp-mosaico-vibe) workspace,
+which brings the board support package, the shared app components and the
+`mosaico.py` tool. Set the workspace up as its README describes, with ESP-IDF
+at its pinned revision, then clone this repository into its `projects/` folder,
+and build and install from there:
 
 ```sh
+git clone --recurse-submodules https://github.com/esp-mosaico/esp-mosaico-vibe.git
+cd esp-mosaico-vibe
+git clone https://github.com/gkostadinov/ridgeback.git projects/ridgeback
+cd projects/ridgeback
 idf.py build
 python ../../mosaico.py iris app-update --project . --skip-build --timeout 300
 ```

@@ -2,7 +2,7 @@
 
 What changed in each version. The store page keeps its own copy of the recent
 ones, store/website/changelog.md (the store takes 10,000 characters at most):
-a change goes in both.
+a change goes in both. The date by a version is the day of its release commit.
 
 ## 0.4.0 - 2026-12-07
 
