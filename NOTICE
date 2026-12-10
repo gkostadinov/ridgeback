@@ -8,6 +8,13 @@ own licence:
 engine/
   The games engine and Ridgeback, from Glimdock for ESP-Mosaico's Games app
   (https://github.com/gkostadinov/glimdock-mosaico), by the same authors.
+  Apache License 2.0. The engine (engine/components/games_engine) is also
+  published on its own as the Lampwork 3D Engine
+  (https://github.com/gkostadinov/lampwork), by the same authors, Apache
+  License 2.0.
+
+docs/media/lampwork-example-drive.png
+  A picture drawn by the Lampwork 3D Engine, copied from its docs/media.
   Apache License 2.0.
 
 components/app_rb_display/rb_display.cpp
