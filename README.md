@@ -2,20 +2,21 @@
   <img src="docs/media/logo.png" width="437" alt="Ridgeback: a pixel-art badge of a 4x4 on a ridge at sunset, beside the word RIDGEBACK">
 </p>
 
-<h3 align="center">A 3D open-world off-road game for the ESP32</h3>
+<h3 align="center">Ridgeback: a 3D open-world off-road game for the ESP32</h3>
 
 <p align="center">
-  A 4x4 expedition for the ESP-Mosaico board (ESP32-S31): generated lands, trails
-  and summits, weather and night, a winch and a garage, drawn in 3D by the chip's
-  own CPU on its 480 x 480 AMOLED screen at up to 30 frames a second.
+  Ridgeback is a 4x4 expedition for the ESP-Mosaico board (ESP32-S31):
+  procedurally generated lands, trails and summits, weather and night, a winch
+  and a garage, in flat-shaded, low-poly 3D drawn in software by the chip's own
+  CPU on the board's 480 x 480 AMOLED screen at up to 30 frames a second.
   Its engine grew into the <a href="https://github.com/gkostadinov/lampwork">Lampwork 3D Engine</a>,
   published on its own for making other games.
 </p>
 
 <p align="center">
   <a href="#gallery-moments-from-the-game">Gallery</a> ·
-  <a href="#install-on-the-board">Install</a> ·
-  <a href="#try-it-on-a-desktop">Try it on a desktop</a> ·
+  <a href="#install-on-the-esp-mosaico">Install</a> ·
+  <a href="#build-and-run-on-a-desktop-macos-linux">Build on a desktop</a> ·
   <a href="#the-engine-lampwork">The engine: Lampwork</a> ·
   <a href="#how-it-fits-together">How it fits together</a> ·
   <a href="CHANGELOG.md">Changelog</a>
@@ -26,35 +27,39 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/gkostadinov/ridgeback" alt="Licence: Apache-2.0"></a>
   <a href="https://github.com/gkostadinov/lampwork"><img src="https://img.shields.io/badge/engine-Lampwork_3D_Engine-d9822b" alt="Engine: the Lampwork 3D Engine"></a>
   <a href="#hardware-esp-mosaico-esp32-s31"><img src="https://img.shields.io/badge/ESP32--S31-ESP--Mosaico-e7352c" alt="Runs on the ESP32-S31 of the ESP-Mosaico board"></a>
-  <a href="#try-it-on-a-desktop"><img src="https://img.shields.io/badge/C%2B%2B-17-00599c" alt="Written in C++17"></a>
+  <a href="#build-and-run-on-a-desktop-macos-linux"><img src="https://img.shields.io/badge/C%2B%2B-17-00599c" alt="Written in C++17"></a>
 </p>
 
 <p align="center">
-  <img src="docs/media/hero.gif" width="480" alt="The orange 4x4 drives itself up a dirt trail in Pine Ridge on a sunny morning, past rocks and pines, kicking up dust, as a fire-lookout tower on the left comes closer">
+  <img src="docs/media/hero.gif" width="480" alt="Ridgeback's title demo: the orange 4x4 drives itself up a dirt trail in Pine Ridge on a sunny morning, past rocks and pines, kicking up dust, as a fire-lookout tower on the left comes closer">
   <br>
   <sub>The title screen's demo: the game drives itself. These are the game's own frames, each pixel doubled, drawn on a
   desktop by <code>tools/showcase</code>. On the board the title card sits over them, and the screen shows every other
   row a little darker (scanlines).</sub>
 </p>
 
-<details>
+<details open>
 <summary><b>Contents</b></summary>
 
-- [What it is](#what-it-is)
+- [Features](#features)
 - [Gallery: moments from the game](#gallery-moments-from-the-game)
 - [Four regions](#four-regions) and [the land](#the-land)
-- [ESP32 3D performance on the board](#esp32-3d-performance-on-the-board)
+- [Performance on the ESP32-S31](#performance-on-the-esp32-s31)
 - [Controls](#controls)
 - [Hardware: ESP-Mosaico (ESP32-S31)](#hardware-esp-mosaico-esp32-s31)
-- [Install on the board](#install-on-the-board)
-- [Try it on a desktop](#try-it-on-a-desktop)
+- [Install on the ESP-Mosaico](#install-on-the-esp-mosaico)
+- [Build and run on a desktop (macOS, Linux)](#build-and-run-on-a-desktop-macos-linux)
 - [The engine: Lampwork](#the-engine-lampwork)
 - [How it fits together](#how-it-fits-together)
 - [Docs](#docs) and [licence](#licence)
 
 </details>
 
-## What it is
+## Features
+
+| Regions | Trucks | Parts to fit | Animals to find | Achievements | Drivers |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| 4 | 5 | 10 | 10 | 26 | up to 4 |
 
 - **Four regions.** Pine hills, autumn birches, red mesas and a snowy pass,
   each with its hills, ridges, mesas or peaks to climb. A pass opens with your
@@ -138,17 +143,17 @@ switches, buttons and words go over them.</sub>
 ## The land
 
 <p align="center">
-  <img src="docs/media/land-first.webp" alt="The first land from above, its four regions left to right: green Pine Ridge, golden Birch Hollow, red Red Mesa and white Frost Pass, with rivers, trails, woods and rocks, and ringed badges for places, summits, trailheads and passes; the camps and summits are named">
+  <img src="docs/media/land-first.webp" alt="Ridgeback's first land from above, its four regions left to right: green Pine Ridge, golden Birch Hollow, red Red Mesa and white Frost Pass, with rivers, trails, woods and rocks, and ringed badges for places, summits, trailheads and passes; the camps and summits are named">
   <br>
   <sub>The first land from above, 1440 x 920 m at 1 px a metre, drawn from the game's own data by
   <code>tools/showcase</code>: 40 places (8 of them camps), 11 summits, 16 challenge trails and the 3 passes between
   the regions.</sub>
 </p>
 
-Every land is generated from its seed: its ground, rivers, woods, rocks, places
-and their names, so each new land is different.
+Every land is procedurally generated from its seed: its ground, rivers, woods,
+rocks, places and their names, so each new land is different.
 
-## ESP32 3D performance on the board
+## Performance on the ESP32-S31
 
 The game shows up to 30 frames a second (CHANGELOG, 0.1.0, 2026-11-30): the
 most the panel shows, every other refresh
@@ -207,7 +212,7 @@ Each driver keeps their own, in Settings.
 
 Ridgeback is made for the ESP-Mosaico, and has run on no other board.
 
-## Install on the board
+## Install on the ESP-Mosaico
 
 Ridgeback builds inside an
 [esp-mosaico-vibe](https://github.com/esp-mosaico/esp-mosaico-vibe) workspace,
@@ -243,7 +248,7 @@ that text changes) are in `store/`. Build the system-update bundle with
 `idf.py -D ESP_IRIS_PYTHON=<a Python with the Ideas tools> system-update-bundle`,
 then `python ../../mosaico.py project package --project . --output <zip>`.
 
-## Try it on a desktop
+## Build and run on a desktop (macOS, Linux)
 
 The games engine and the game build on macOS and Linux with CMake and a C++17
 compiler. From this folder:
@@ -278,8 +283,8 @@ makes the repository's social preview, `docs/media/social-preview.png`.
 
 Ridgeback is drawn by its own games engine, the code the
 [Lampwork 3D Engine](https://github.com/gkostadinov/lampwork) was cut from.
-Lampwork is a 3D game engine for the ESP32 in plain C++17 that draws each frame
-on the CPU. It was cut, with its history, from the engine in
+Lampwork is a 3D game engine for the ESP32 in plain C++17, a software renderer
+that draws each frame on the CPU. It was cut, with its history, from the engine in
 [`engine/components/games_engine`](engine/README.md) (namespace `games`) into a
 repository of its own, where it has grown new engine parts, an ESP32 runtime,
 templates for new games, and a command line and an MCP server, for people and
@@ -317,7 +322,7 @@ To make a game of your own on the engine, start from Lampwork: its
 [docs](https://github.com/gkostadinov/lampwork/tree/main/docs), its templates,
 and its command line and MCP server
 ([tools/lampwork](https://github.com/gkostadinov/lampwork/blob/main/tools/lampwork/README.md)),
-which make, build, run and check games for people and for coding agents
+which make, build, run and check games for people and for AI coding agents
 ([making games with a coding agent](https://github.com/gkostadinov/lampwork/blob/main/docs/agents.md)).
 
 ## How it fits together
