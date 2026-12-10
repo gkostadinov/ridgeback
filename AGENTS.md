@@ -18,7 +18,7 @@ READMEs say what the code does, and change with it.
 | `tools/showcase` | `rb-showcase` and `make_media.py`: the README's pictures, drawn from the game |
 | `tools/make_font.py` | Bakes Inter into `components/app_rb_hud/rb_font_data.h` |
 | `tools/quality` | The commit hooks' rules and policy |
-| `docs/media` | The README's pictures (made by `make_media.py`, never by hand) |
+| `docs/media` | The README's pictures and the social preview (made by `make_media.py`, never by hand; `lampwork-example-drive.png` is a copy of Lampwork's own) |
 | `store/`, `mosaico-ideas.json` | The Ideas store package |
 
 ## Commands
@@ -47,7 +47,7 @@ cmake -S engine/host -B build-asan -DRIDGEBACK_SANITIZE=ON && cmake --build buil
 build-asan/ridgeback-check && build-asan/ridgeback-lands   # AddressSanitizer and UndefinedBehaviorSanitizer
 python3 tools/showcase/make_media.py --check               # the README's pictures: list those whose pixels moved
 python3 tools/showcase/make_media.py                       # make them again (in a release's commit)
-python3 tools/showcase/make_media.py --only social         # the social preview, in build-showcase/ (never committed)
+python3 tools/showcase/make_media.py --only social-preview # the social preview, for the repository's Settings
 ```
 
 The hooks: `python -m pre_commit run --files <files>` (see

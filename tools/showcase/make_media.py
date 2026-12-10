@@ -4,8 +4,10 @@
 
 It builds rb-showcase (this folder) out of tree, always as a Release build, renders each picture's scene into the build
 folder and encodes it into docs/media: the animation as a GIF (ffmpeg, one palette from all of its frames, no dither),
-the views and the logo as 8-bit PNGs (ImageMagick, no metadata), the map as WebP (cwebp -q 80). Pictures are made again
-in a release's commit, not with every change.
+the views, the frames, the logo and the social preview as 8-bit PNGs (ImageMagick, no metadata), the map as WebP
+(cwebp -q 80). Pictures are made again in a release's commit, not with every change. One picture in docs/media is not
+made here: lampwork-example-drive.png is a copy of Lampwork's docs/media/example-drive.png (made by Lampwork's own
+tools/media/make_media.py), for the README's section on the engine.
 
 Where the pictures come from: the committed ones were made on arm64 macOS with Apple clang, a Release build. There a
 run gives them back pixel for pixel. The engine and the game are built with -ffast-math, so another compiler, chip or
@@ -20,7 +22,8 @@ in at most 0.09% of a frame's pixels, and by at most 1.06 shades on average (the
   python3 tools/showcase/make_media.py --sheet hero     a contact sheet of its scene and the others tried (or: all)
   python3 tools/showcase/make_media.py --check          render again, list the pictures whose pixels moved; writes
                                                         nothing in docs/media (exit 1 if any moved)
-  python3 tools/showcase/make_media.py --only social    the repository's social preview, in the build folder only
+  python3 tools/showcase/make_media.py --only social-preview   the repository's social preview (docs/media), which the
+                                                        owner uploads in the repository's Settings
 
 The build folder is build-showcase/ (ignored by git) unless --build-dir names another. It needs CMake and a C++17
 compiler, ffmpeg, ImageMagick 7 (magick) and cwebp. The whole set takes well under a minute.
@@ -59,8 +62,9 @@ MEAN = 2.0
 
 class Picture(NamedTuple):
     name: str  # its file in docs/media, without the type
-    kind: str  # "gif" (a clip), "view" (a still with its bars cut off), "logo", "map"
-    scene: str  # rb-showcase's run script (gif, view) or its arguments (logo, map)
+    kind: str  # "gif" (a clip), "view" (a still with its bars cut off), "frame" (a still, whole), "logo", "map",
+    # "social" (the social preview)
+    scene: str  # rb-showcase's run script (gif, view, frame), its arguments (logo, map), or the pictures shown (social)
     budget: int  # bytes
     readme: bool = True  # shown in the README (counted against README_CAP)
     others: Tuple[str, ...] = ()  # other scenes tried for it, for --sheet
@@ -126,16 +130,93 @@ PICTURES = (
         ),
     ),
     Picture("land-first", "map", "atlas --land 0 --marks 1", 640 * KiB, others=("atlas --land 0 --marks 0",)),
+    # The gallery: moments the game has, each set up by the game's debug ops (Ridgeback::debug) and driven on from
+    # there, the frame whole (its minimap and compass too) and each pixel doubled, as the panel shows it.
+    Picture(
+        "thunderstorm-pine-ridge",
+        "frame",
+        # a storm now, raging by 40 s; 342 steps on, a strike's first instant: the bolt, the land lit by its flash
+        "clock none; reset 1 played; debug 3 45; debug 5 30; run 40; steps 342",
+        64 * KiB,
+        others=(
+            "clock none; reset 1 played; debug 3 45; debug 5 30; run 40; steps 729",
+            "clock none; reset 1 played; debug 3 45; debug 5 30; run 40; steps 1124",
+            "clock none; reset 1 played; debug 3 45; debug 5 30; run 70",
+        ),
+    ),
+    Picture(
+        "blizzard-frost-pass",
+        "frame",
+        "clock none; reset 1 played; debug 60 1; debug 64 3; debug 3 45; debug 5 30; run 70",
+        64 * KiB,
+        others=("clock none; reset 1 played; debug 60 1; debug 64 2; debug 3 45; debug 5 30; run 70",),
+    ),
+    Picture(
+        "falling-star-larch-camp",
+        "frame",
+        # midnight at the first camp, the view turned to the cabin; the night's first falling star comes down at 20 s
+        "clock none; reset 1 played; debug 3 2; look 0.75 0; run 19; steps 63",
+        64 * KiB,
+        others=(
+            "clock none; reset 1 played; debug 3 2; look 0.75 0; run 19; steps 55",
+            "clock none; reset 1 played; debug 3 2; look 0.75 0; run 19; steps 59",
+            "clock none; reset 1 played; debug 3 2; look 0.75 0; run 19; steps 66",
+        ),
+    ),
+    Picture(
+        "winch-pine-ridge",
+        "frame",
+        # set down on a 55% grade facing up it, then the winch (the HUD's fourth button) on the pine nearest the view
+        "clock none; reset 1 played; debug 3 40; debug 21 55; steps 2; button 3; run 4",
+        64 * KiB,
+        others=(
+            "clock none; reset 1 played; debug 3 40; debug 21 25; steps 2; button 3; run 4",
+            "clock none; reset 1 played; debug 60 1; debug 64 1; debug 3 40; debug 21 60; steps 2; button 3; run 4",
+            "clock none; reset 1 played; debug 3 40; button 3; run 3",
+        ),
+    ),
+    Picture(
+        "falls-birch-hollow",
+        "frame",
+        "clock none; reset 1 played; debug 60 1; debug 64 1; debug 3 40; debug 40 18; run 3",
+        64 * KiB,
+        others=(
+            "clock none; reset 1 played; debug 3 40; debug 40 18; run 3",
+            "clock none; reset 1 played; debug 3 40; debug 40 25; run 3",
+        ),
+    ),
+    Picture(
+        "trail-devils-backbone",
+        "frame",
+        # a run on Devil's Backbone (trail 14), back at its 9th flag
+        "clock none; reset 1 played; debug 60 1; debug 3 40; debug 8 158; run 1.5",
+        64 * KiB,
+        others=(
+            "clock none; reset 1 played; debug 60 1; debug 3 40; debug 8 78; run 1.5",
+            "clock none; reset 1 played; debug 60 1; debug 3 40; debug 8 204; run 1.5",
+        ),
+    ),
+    # The repository's social preview, which the owner uploads in its Settings (Social preview); not in the README.
+    Picture(
+        "social-preview",
+        "social",
+        "falling-star-larch-camp trail-devils-backbone falls-birch-hollow thunderstorm-pine-ridge",
+        900 * KiB,
+        readme=False,
+    ),
 )
 
-TYPE = {"gif": ".gif", "view": ".png", "logo": ".png", "map": ".webp"}
+TYPE = {"gif": ".gif", "view": ".png", "frame": ".png", "logo": ".png", "map": ".webp", "social": ".png"}
 
-# The repository's social preview, which the owner uploads once in its Settings (Social preview): 1280 x 640, the logo
-# and three of the views on the store covers' dark green. Made only when asked for (--only social), into the build
-# folder; it never enters git.
-SOCIAL = "social"
-SOCIAL_VIEWS = (("region-pine-ridge", 628, 70), ("region-red-mesa", 948, 70), ("region-frost-pass", 788, 330))
-SOCIAL_LINE = "An off-road expedition game for the ESP-Mosaico board"
+# The social preview: 1280 x 640 (GitHub's size for it; under its 1 MB), on the store covers' dark green. The logo 4
+# times larger and two lines under it on the left; the pictures its scene names on the right, two by two, each frame
+# made 280 x 280.
+SOCIAL_SIZE = "1280x640"
+SOCIAL_GROUND = "#141c10"
+SOCIAL_LINE = "A 3D open-world off-road game for the ESP32"
+SOCIAL_SUB = "On the ESP-Mosaico board (ESP32-S31), built with the Lampwork 3D Engine"
+SOCIAL_TILE = 280
+SOCIAL_TILES = ((648, 32), (944, 32), (648, 328), (944, 328))
 
 
 def run(cmd: List[str], **kwargs) -> subprocess.CompletedProcess:
@@ -176,9 +257,11 @@ def render(tool: Path, p: Picture, scene: str, out: Path) -> Path:
     if p.kind == "gif":
         run([tool, "run", "--out", out, scene], capture_output=True)
         return out / f"{clip_of(scene)[0]}-0000.ppm"
-    if p.kind == "view":
+    if p.kind in ("view", "frame"):
         run([tool, "run", "--out", out, f"{scene}; still frame"], capture_output=True)
         return out / "frame.ppm"
+    if p.kind == "social":
+        return social(tool, scene, out)
     frame = out / ("logo.pam" if p.kind == "logo" else "map.ppm")
     run([tool, *scene.split(), "--out", frame], capture_output=True)
     return frame
@@ -196,6 +279,10 @@ def encode(p: Picture, scene: str, frame: Path, dest: Path) -> None:
     elif p.kind == "view":
         scale = f"{VIEW_SCALE * 100}%"
         run(["magick", frame, "-crop", VIEW_CROP, "+repage", "-sample", scale, "-strip", *PNG, f"PNG24:{dest}"])
+    elif p.kind == "frame":
+        run(["magick", frame, "-sample", "200%", "-strip", *PNG, f"PNG24:{dest}"])
+    elif p.kind == "social":
+        shutil.copyfile(frame, dest)
     elif p.kind == "logo":
         run(["magick", frame, "-strip", *PNG, f"PNG32:{dest}"])
     else:
@@ -241,20 +328,23 @@ def compare(a: Path, b: Path) -> Tuple[bool, float, float]:
     return exact, share, mean
 
 
-def social(tool: Path, build_dir: Path) -> Path:
-    """The social preview, made in the build folder: the logo 4 times larger and the line under it on the left, three
-    views (the game's 240 x 192, made 1.25 times larger) on the right."""
-    work = build_dir / "raw" / SOCIAL
+def social(tool: Path, names: str, work: Path) -> Path:
+    """The social preview, made in the folder work (out of the pictures its scene names, each rendered there afresh);
+    returns it."""
     logo = render(tool, Picture("logo", "logo", "", 0), "logo --scale 4", work / "logo")
-    words = ["-size", "500x", "-background", "none", "-font", FONT, "-pointsize", "30", "-fill", "#b6b2a6"]
-    cmd = ["magick", "-size", "1280x640", "gradient:#1a2414-#0b0f08", logo, "-geometry", "+56+200", "-composite"]
-    cmd += ["(", *words, f"caption:{SOCIAL_LINE}", ")", "-geometry", "+60+350", "-composite"]
-    views = {p.name: p for p in PICTURES}
-    for name, x, y in SOCIAL_VIEWS:
-        frame = render(tool, views[name], views[name].scene, work / name)
-        look = ["-crop", VIEW_CROP, "+repage", "-sample", f"{VIEW_SCALE * 100}%", "-filter", "box"]
-        cmd += ["(", frame, *look, "-resize", "300x240", ")", "-geometry", f"+{x}+{y}", "-composite"]
-    dest = build_dir / "social-preview.png"
+    words = ["-background", "none", "-font", FONT]
+    cmd = ["magick", "-size", SOCIAL_SIZE, f"xc:{SOCIAL_GROUND}", logo, "-geometry", "+52+168", "-composite"]
+    cmd += ["(", "-size", "540x", *words, "-pointsize", "36", "-fill", "#e8e2cc", f"caption:{SOCIAL_LINE}", ")"]
+    cmd += ["-geometry", "+60+318", "-composite"]
+    cmd += ["(", "-size", "520x", *words, "-pointsize", "22", "-fill", "#a29e8e", f"caption:{SOCIAL_SUB}", ")"]
+    cmd += ["-geometry", "+60+440", "-composite"]
+    pictures = {p.name: p for p in PICTURES}
+    for name, (x, y) in zip(names.split(), SOCIAL_TILES):
+        p = pictures[name]
+        frame = render(tool, p, p.scene, work / name)
+        look = ["-sample", "200%", "-filter", "box", "-resize", f"{SOCIAL_TILE}x{SOCIAL_TILE}"]
+        cmd += ["(", frame, *look, ")", "-geometry", f"+{x}+{y}", "-composite"]
+    dest = work / "social.png"
     run([*cmd, "-strip", *PNG, f"PNG24:{dest}"])
     return dest
 
@@ -328,6 +418,8 @@ def sheet(tool: Path, pictures: List[Picture], build_dir: Path, out: Path) -> in
     style = ["-font", FONT, "-pointsize", "15", "-fill", "#e8e2cc", "-background", "#14161a"]
     blocks = []
     for p in pictures:
+        if p.kind == "social":  # (made of the others: no scenes of its own)
+            continue
         scenes = (p.scene, *p.others)
         rows = []
         tiles = []
@@ -338,6 +430,8 @@ def sheet(tool: Path, pictures: List[Picture], build_dir: Path, out: Path) -> in
                 tile = frame.with_suffix(".png")
                 if p.kind == "view":
                     look = ["-crop", VIEW_CROP, "+repage", "-sample", "200%"]
+                elif p.kind == "frame":
+                    look = ["-sample", "200%"]
                 else:
                     look = ["-background", "#14161a", "-flatten", *(["-resize", "66.67%"] if p.others else [])]
                 run(["magick", frame, *look, tile])
@@ -363,6 +457,8 @@ def sheet(tool: Path, pictures: List[Picture], build_dir: Path, out: Path) -> in
         top = ["-gravity", "northwest", "-splice", "0x34", "-pointsize", "22"]
         run(["magick", *style, *rows, "-append", *top, "-annotate", "+8+4", name, block])
         blocks.append(block)
+    if not blocks:
+        sys.exit("no contact sheet for the social preview: it is made of the other pictures")
     out.parent.mkdir(parents=True, exist_ok=True)
     run(["magick", *style, *blocks, "-gravity", "northwest", "-append", "-strip", *PNG, f"PNG24:{out}"])
     print(f"{out}: {out.stat().st_size} bytes")
@@ -378,24 +474,18 @@ def main() -> int:
     ap.add_argument("--exact", action="store_true", help="a picture is the same only when every pixel is")
     ap.add_argument("--build-dir", type=Path, default=ROOT / "build-showcase", help="default: build-showcase/")
     args = ap.parse_args()
-    names = {p.name for p in PICTURES} | {SOCIAL}
+    names = {p.name for p in PICTURES}
     wanted = args.only or ([] if not args.sheet or args.sheet == "all" else [args.sheet])
     for name in wanted:
         if name not in names:
             sys.exit(f"no picture {name!r}; there are: {', '.join(sorted(names))}")
-        if name == SOCIAL and (args.sheet or args.check):
-            sys.exit("the social preview has no contact sheet, and nothing to check: it is never committed")
     pictures = [p for p in PICTURES if not wanted or p.name in wanted]
     build_dir = args.build_dir.resolve()
     tool = build(build_dir)
     if args.sheet:
         out = args.sheet_out or build_dir / f"sheet-{args.sheet}.png"
         return sheet(tool, pictures, build_dir, out.resolve())
-    rc = make(tool, pictures, build_dir, args.check, args.exact) if pictures else 0
-    if SOCIAL in wanted:
-        dest = social(tool, build_dir)
-        print(f"{dest}: {dest.stat().st_size} bytes, for the repository's Settings (Social preview); never committed")
-    return rc
+    return make(tool, pictures, build_dir, args.check, args.exact)
 
 
 if __name__ == "__main__":
