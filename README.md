@@ -431,12 +431,17 @@ sound and storage. The game's side of that is the `games::Game` interface: see
 
 ## Licence
 
-Apache License 2.0 ([LICENSE](LICENSE)). [NOTICE](NOTICE) lists the parts that
-come from elsewhere, each under its own licence: Inter, the app's font, and the
-store's Noto Sans SC subset (SIL Open Font License 1.1); ESP-IDF's I2C master
-driver and the files from the ESP-Mosaico utilities' Hello World template
-(Apache License 2.0, Espressif); and the engine and the parts that follow
-Glimdock for ESP-Mosaico (Apache License 2.0, by the same authors), the engine
-being the code the Lampwork 3D Engine was cut from.
+Ridgeback is under the Apache License 2.0 ([LICENSE](LICENSE)). [NOTICE](NOTICE)
+lists the parts that come from elsewhere, each under its own licence:
+
+- **The games engine** (`engine/`), and the panel's sending and the game mixer,
+  which follow Glimdock for ESP-Mosaico: Apache License 2.0, by the same
+  authors. The Lampwork 3D Engine was cut from the engine.
+- **Lampwork's four template pictures** (`docs/media/lampwork-template-*.png`):
+  Apache License 2.0, Lampwork contributors, the same authors.
+- **Inter**, the app's font, and the store's **Noto Sans SC** subset: SIL Open
+  Font License 1.1.
+- **ESP-IDF's I2C master driver**, and the files from the **ESP-Mosaico
+  utilities' Hello World template**: Apache License 2.0, Espressif.
 
 ESP32 is a trademark of Espressif Systems (Shanghai) Co., Ltd.
