@@ -8,8 +8,8 @@
   A 4x4 expedition for the ESP-Mosaico board (ESP32-S31): generated lands, trails
   and summits, weather and night, a winch and a garage, drawn in 3D by the chip's
   own CPU on its 480 x 480 AMOLED screen at up to 30 frames a second.
-  Built with the <a href="https://github.com/gkostadinov/lampwork">Lampwork 3D Engine</a>,
-  which grew out of this game.
+  Its engine grew into the <a href="https://github.com/gkostadinov/lampwork">Lampwork 3D Engine</a>,
+  published on its own for making other games.
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
 <p align="center">
   <a href="https://github.com/gkostadinov/ridgeback/releases"><img src="https://img.shields.io/github/v/release/gkostadinov/ridgeback" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/gkostadinov/ridgeback" alt="Licence: Apache-2.0"></a>
-  <a href="https://github.com/gkostadinov/lampwork"><img src="https://img.shields.io/badge/built_with-Lampwork_3D_Engine-d9822b" alt="Built with the Lampwork 3D Engine"></a>
+  <a href="https://github.com/gkostadinov/lampwork"><img src="https://img.shields.io/badge/engine-Lampwork_3D_Engine-d9822b" alt="Engine: the Lampwork 3D Engine"></a>
   <a href="#hardware-esp-mosaico-esp32-s31"><img src="https://img.shields.io/badge/ESP32--S31-ESP--Mosaico-e7352c" alt="Runs on the ESP32-S31 of the ESP-Mosaico board"></a>
   <a href="#try-it-on-a-desktop"><img src="https://img.shields.io/badge/C%2B%2B-17-00599c" alt="Written in C++17"></a>
 </p>
@@ -276,13 +276,14 @@ makes the repository's social preview, `docs/media/social-preview.png`.
 
 ## The engine: Lampwork
 
-Ridgeback is drawn by the [Lampwork 3D Engine](https://github.com/gkostadinov/lampwork),
-a 3D game engine for the ESP32 in plain C++17 that draws each frame on the CPU.
-Lampwork came out of this game: it was cut, with its history, from the engine
-in [`engine/components/games_engine`](engine/README.md) (namespace `games`)
-into a repository of its own, where it has grown new engine parts, an ESP32
-runtime, templates for new games, and a command line and an MCP server, for
-people and for coding agents. What the engine gives the game:
+Ridgeback is drawn by its own games engine, the code the
+[Lampwork 3D Engine](https://github.com/gkostadinov/lampwork) was cut from.
+Lampwork is a 3D game engine for the ESP32 in plain C++17 that draws each frame
+on the CPU. It was cut, with its history, from the engine in
+[`engine/components/games_engine`](engine/README.md) (namespace `games`) into a
+repository of its own, where it has grown new engine parts, an ESP32 runtime,
+templates for new games, and a command line and an MCP server, for people and
+for coding agents. What the engine gives the game:
 
 - **3D on the CPU:** a camera, clipped flat-shaded polygons, glows; the sun,
   sky light and fog; sky gradients, clouds and a horizon the land covers.
@@ -379,7 +380,7 @@ sound and storage. The game's side of that is the `games::Game` interface: see
 | [components/app_config](components/app_config/README.md) | Vibe Mode's shared settings (from the template) |
 | [components/esp_driver_i2c](components/esp_driver_i2c/MOSAICO_PATCH.md) | ESP-IDF's I2C master with Glimdock's probe fix |
 | [engine/README.md](engine/README.md) | The games engine (Lampwork was cut from it) and the game: what is in each, the game interface, how the game builds against Lampwork |
-| [Lampwork](https://github.com/gkostadinov/lampwork) | The engine as a project of its own: its docs, templates, ESP32 runtime, and the command line and MCP server for coding agents |
+| [Lampwork](https://github.com/gkostadinov/lampwork) | The engine cut from this one, as a project of its own: its docs, templates, ESP32 runtime, and the command line and MCP server for coding agents |
 | [tools/quality/README.md](tools/quality/README.md) | The commit hooks and checks |
 | [AGENTS.md](AGENTS.md) | Layout, commands and rules for changing the code |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each version |

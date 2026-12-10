@@ -221,7 +221,7 @@ TYPE = {"gif": ".gif", "view": ".png", "frame": ".png", "logo": ".png", "map": "
 SOCIAL_SIZE = "1280x640"
 SOCIAL_GROUND = "#141c10"
 SOCIAL_LINE = "A 3D open-world off-road game for the ESP32"
-SOCIAL_SUB = "On the ESP-Mosaico board (ESP32-S31), built with the Lampwork 3D Engine"
+SOCIAL_SUB = "On the ESP-Mosaico board (ESP32-S31).\nIts engine grew into the Lampwork 3D Engine"
 SOCIAL_TILE = 280
 SOCIAL_TILES = ((648, 32), (944, 32), (648, 328), (944, 328))
 
