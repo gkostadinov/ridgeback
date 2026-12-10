@@ -12,8 +12,11 @@ engine/
   (https://github.com/gkostadinov/lampwork), by the same authors, Apache
   License 2.0, was cut from the engine (engine/components/games_engine).
 
-docs/media/lampwork-example-drive.png
-  A picture drawn by the Lampwork 3D Engine, copied from its docs/media.
+docs/media/lampwork-template-minimal.png, docs/media/lampwork-template-drive.png,
+docs/media/lampwork-template-roll.png, docs/media/lampwork-template-explore.png
+  Pictures of the Lampwork 3D Engine's four templates, drawn by the engine and
+  copied from its docs/media (template-*.png). Copyright 2026 Lampwork
+  contributors (https://github.com/gkostadinov/lampwork), the same authors.
   Apache License 2.0.
 
 components/app_rb_display/rb_display.cpp

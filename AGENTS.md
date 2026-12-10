@@ -18,7 +18,7 @@ READMEs say what the code does, and change with it.
 | `tools/showcase` | `rb-showcase` and `make_media.py`: the README's pictures, drawn from the game |
 | `tools/make_font.py` | Bakes Inter into `components/app_rb_hud/rb_font_data.h` |
 | `tools/quality` | The commit hooks' rules and policy |
-| `docs/media` | The README's pictures and the social preview (made by `make_media.py`, never by hand; `lampwork-example-drive.png` is a copy of Lampwork's own) |
+| `docs/media` | The README's pictures and the social preview (made by `make_media.py`, never by hand; `lampwork-template-*.png` are copies of Lampwork's own) |
 | `store/`, `mosaico-ideas.json` | The Ideas store package |
 
 ## Commands

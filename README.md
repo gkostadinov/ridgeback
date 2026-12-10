@@ -300,11 +300,11 @@ makes the repository's social preview, `docs/media/social-preview.png`.
 Ridgeback is drawn by its own games engine, the code the
 [Lampwork 3D Engine](https://github.com/gkostadinov/lampwork) was cut from.
 Lampwork is a 3D game engine for the ESP32 in plain C++17, a software renderer
-that draws each frame on the CPU. It was cut, with its history, from the engine in
-[`engine/components/games_engine`](engine/README.md) (namespace `games`) into a
-repository of its own, where it has grown new engine parts, an ESP32 runtime,
-templates for new games, and a command line and an MCP server, for people and
-for coding agents. What the engine gives the game:
+that draws each frame on the CPU. It was cut, with its history, from the engine
+in [`engine/components/games_engine`](engine/README.md) (namespace `games`)
+into a repository of its own, where it has grown new engine parts, an ESP32
+runtime, templates for new games, and a command line and an MCP server, for
+people and for coding agents. What the engine gives the game:
 
 - **3D on the CPU:** a camera, clipped flat-shaded polygons, glows; the sun,
   sky light and fog; sky gradients, clouds and a horizon the land covers.
@@ -320,12 +320,34 @@ for coding agents. What the engine gives the game:
 The regions, jobs, weather, camps, garage and saves are the game's own
 ([`engine/components/game_ridgeback`](engine/README.md)).
 
-<p align="center">
-  <img src="docs/media/lampwork-example-drive.png" width="240" alt="Lampwork's drive example: an orange four-wheel truck seen from behind on brown ground, dust rising and tyre tracks behind it, under a pale sky">
-  <br>
-  <sub>Lampwork's <code>drive</code> example, drawn by the engine on a desktop: a copy of Lampwork's
-  <code>docs/media/example-drive.png</code>.</sub>
-</p>
+Other games on the engine start from Lampwork's four templates:
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/media/lampwork-template-minimal.png" width="240" alt="Lampwork's minimal template: a small sailing boat on dark water at sunset, glowing lanterns to its right, a Daylight meter and the line Lanterns 1, best 1">
+      <br><sub><code>minimal</code>: a boat gathering lanterns before dark</sub>
+    </td>
+    <td align="center">
+      <img src="docs/media/lampwork-template-drive.png" width="240" alt="Lampwork's drive template: a buggy on green hills, a Time meter and the message Flag 1! +12 s">
+      <br><sub><code>drive</code>: a buggy racing the clock from flag to flag</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/media/lampwork-template-roll.png" width="240" alt="Lampwork's roll template: a blue marble on a green chequered island over the sea, pink gems ahead">
+      <br><sub><code>roll</code>: a marble rolled by tilting, gathering gems</sub>
+    </td>
+    <td align="center">
+      <img src="docs/media/lampwork-template-explore.png" width="240" alt="Lampwork's explore template: pine trees in a grassy valley at dusk, the line 1 of 5 found, Old Tower 63 m ahead left">
+      <br><sub><code>explore</code>: a walk finding five landmarks, with no score</sub>
+    </td>
+  </tr>
+</table>
+<sub>Lampwork's four templates, each made by <code>lampwork new</code> and played on a desktop by
+<code>lampwork run</code>, with Lampwork's own HUD: copies of its <code>docs/media/template-*.png</code>.</sub>
+</div>
 
 | Ridgeback and Lampwork | How it stands |
 | --- | --- |

@@ -5,9 +5,9 @@
 It builds rb-showcase (this folder) out of tree, always as a Release build, renders each picture's scene into the build
 folder and encodes it into docs/media: the animation as a GIF (ffmpeg, one palette from all of its frames, no dither),
 the views, the frames, the logo and the social preview as 8-bit PNGs (ImageMagick, no metadata), the map as WebP
-(cwebp -q 80). Pictures are made again in a release's commit, not with every change. One picture in docs/media is not
-made here: lampwork-example-drive.png is a copy of Lampwork's docs/media/example-drive.png (made by Lampwork's own
-tools/media/make_media.py), for the README's section on the engine.
+(cwebp -q 80). Pictures are made again in a release's commit, not with every change. Four pictures in docs/media are
+not made here: lampwork-template-*.png are copies of Lampwork's docs/media/template-*.png (made by Lampwork's own
+tools/media/make_media.py from its four templates), for the README's section on the engine.
 
 Where the pictures come from: the committed ones were made on arm64 macOS with Apple clang, a Release build. There a
 run gives them back pixel for pixel. The engine and the game are built with -ffast-math, so another compiler, chip or
