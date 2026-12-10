@@ -278,9 +278,9 @@ makes the repository's social preview, `docs/media/social-preview.png`.
 
 Ridgeback is drawn by the [Lampwork 3D Engine](https://github.com/gkostadinov/lampwork),
 a 3D game engine for the ESP32 in plain C++17 that draws each frame on the CPU.
-Lampwork came out of this game: it is the engine in
-[`engine/components/games_engine`](engine/README.md) (namespace `games`), cut
-out with its history into a repository of its own, where it has grown an ESP32
+Lampwork came out of this game: it was cut, with its history, from the engine
+in [`engine/components/games_engine`](engine/README.md) (namespace `games`)
+into a repository of its own, where it has grown new engine parts, an ESP32
 runtime, templates for new games, and a command line and an MCP server, for
 people and for coding agents. What the engine gives the game:
 
@@ -308,9 +308,9 @@ The regions, jobs, weather, camps, garage and saves are the game's own
 | Ridgeback and Lampwork | |
 | --- | --- |
 | Where Lampwork came from | This repository's engine, cut out with `git filter-repo`: Lampwork's history is this engine's |
-| What Ridgeback 0.4.x builds | Its bundled copy, in [`engine/`](engine/README.md) |
+| What Ridgeback 0.4.x builds | Its own engine in [`engine/`](engine/README.md), the code Lampwork was cut from, without what Lampwork has grown since |
 | Built against Lampwork | With include shims and `-Dgames=lampwork`, the demo's 24 frames come out byte for byte the same and the game's 159 checks pass (checked on 2026-12-10) |
-| Next | The plan is for a later version to build against Lampwork as a dependency, in place of the copy |
+| Next | The plan is for a later version to build against Lampwork as a dependency, in place of its own engine |
 
 To make a game of your own on the engine, start from Lampwork: its
 [docs](https://github.com/gkostadinov/lampwork/tree/main/docs), its templates,
@@ -337,7 +337,7 @@ flowchart LR
     end
     subgraph eng["engine/components"]
         game["Ridgeback, a games::Game<br/>(game_ridgeback)"]
-        engine["Lampwork (bundled copy in engine/):<br/>3D, terrain, sky, vehicle,<br/>effects, sound mixer<br/>(games_engine)"]
+        engine["The games engine, which Lampwork<br/>was cut from: 3D, terrain, sky,<br/>vehicle, effects, sound mixer<br/>(games_engine)"]
     end
     panel[["480 x 480 screen"]]
     speaker[["Speaker"]]
@@ -378,7 +378,7 @@ sound and storage. The game's side of that is the `games::Game` interface: see
 | [components/app_rb_hud](components/app_rb_hud/README.md) | Drawing on the HUD layer; the font (Inter, baked by `tools/make_font.py`) |
 | [components/app_config](components/app_config/README.md) | Vibe Mode's shared settings (from the template) |
 | [components/esp_driver_i2c](components/esp_driver_i2c/MOSAICO_PATCH.md) | ESP-IDF's I2C master with Glimdock's probe fix |
-| [engine/README.md](engine/README.md) | The games engine (the copy of Lampwork that 0.4.x builds) and the game: what is in each, the game interface, how the copy matches Lampwork |
+| [engine/README.md](engine/README.md) | The games engine (Lampwork was cut from it) and the game: what is in each, the game interface, how the game builds against Lampwork |
 | [Lampwork](https://github.com/gkostadinov/lampwork) | The engine as a project of its own: its docs, templates, ESP32 runtime, and the command line and MCP server for coding agents |
 | [tools/quality/README.md](tools/quality/README.md) | The commit hooks and checks |
 | [AGENTS.md](AGENTS.md) | Layout, commands and rules for changing the code |
@@ -393,6 +393,6 @@ store's Noto Sans SC subset (SIL Open Font License 1.1); ESP-IDF's I2C master
 driver and the files from the ESP-Mosaico utilities' Hello World template
 (Apache License 2.0, Espressif); and the engine and the parts that follow
 Glimdock for ESP-Mosaico (Apache License 2.0, by the same authors), the engine
-also published as the Lampwork 3D Engine.
+being the code the Lampwork 3D Engine was cut from.
 
 ESP32 is a trademark of Espressif Systems (Shanghai) Co., Ltd.

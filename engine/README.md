@@ -1,13 +1,12 @@
-# The games engine (Lampwork) and Ridgeback
+# The games engine and Ridgeback
 
 A small 3D software engine for retro games on microcontrollers, and the games
-on it; the engine is published on its own as the
-[Lampwork 3D Engine](https://github.com/gkostadinov/lampwork) (see
-[Lampwork](#lampwork) below). It draws a 240 x 240 RGB565 frame on the CPU
-(shown doubled on a 480 x 480 screen) and was built for the ESP-Mosaico board
-(ESP32-S31), where it runs from PSRAM: per-call cost, not pixels, bounds a
-frame, so the engine favours fewer calls (tables over trig, cached cells, one
-sorted scene).
+on it; the [Lampwork 3D Engine](https://github.com/gkostadinov/lampwork) was
+cut from this engine and has grown since (see [Lampwork](#lampwork) below). It
+draws a 240 x 240 RGB565 frame on the CPU (shown doubled on a 480 x 480
+screen) and was built for the ESP-Mosaico board (ESP32-S31), where it runs
+from PSRAM: per-call cost, not pixels, bounds a frame, so the engine favours
+fewer calls (tables over trig, cached cells, one sorted scene).
 
 Plain C++17 with no ESP-IDF or RTOS calls: the same code builds as ESP-IDF
 components and on a desktop (tests, screenshots).
@@ -62,27 +61,29 @@ build-host/ridgeback-demo 60 10 frames   # the demo drives itself; frames-NN.ppm
 
 ## Lampwork
 
-[Lampwork](https://github.com/gkostadinov/lampwork) is this engine, cut out of
-this repository with its history (`git filter-repo`), so its history is
+[Lampwork](https://github.com/gkostadinov/lampwork) was cut from this engine,
+with its history (`git filter-repo`), so its history is
 `components/games_engine`'s. There it is plain C++17 still, in namespace
-`lampwork`, and has grown an ESP32 runtime, board glue, four game templates,
-and a command line and MCP server that make, build, run and check games for
-people and for coding agents
+`lampwork`, and has grown since: engine parts this one lacks (a lit ball, a
+default HUD drawn in its own bitmap font, default sounds for a game's events),
+an ESP32 runtime, board glue, four game templates, and a command line and MCP
+server that make, build, run and check games for people and for coding agents
 ([its docs](https://github.com/gkostadinov/lampwork/tree/main/docs)).
 
-Ridgeback 0.4.x builds the copy here, `components/games_engine` in namespace
-`games`. Built against Lampwork instead (include shims, `-Dgames=lampwork`),
-the demo's 24 frames come out byte for byte the same and the game's 159
-checks pass (checked on 2026-12-10). The plan is for a later version to build
-against Lampwork as a dependency, in place of this copy.
+Ridgeback 0.4.x builds the engine here, `components/games_engine` in
+namespace `games`, not Lampwork. Built against Lampwork instead (include shims,
+`-Dgames=lampwork`), the demo's 24 frames come out byte for byte the same and
+the game's 159 checks pass (checked on 2026-12-10). The plan is for a later
+version to build against Lampwork as a dependency, in place of the engine
+here.
 
 ## History
 
 The engine and Ridgeback began in the Games app of
 [Glimdock for ESP-Mosaico](https://github.com/gkostadinov/glimdock-mosaico),
 which keeps its own copy of the engine for its other games. Ridgeback now lives
-here, as an app of its own (the repository's root), and the engine also as
-Lampwork.
+here, as an app of its own (the repository's root), and Lampwork was cut from
+the engine here.
 
 ## Licence
 

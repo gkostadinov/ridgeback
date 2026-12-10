@@ -12,7 +12,7 @@ READMEs say what the code does, and change with it.
 | `components/app_rb_*` | The board app: the game's task and controls (`app_rb_play`), the panel (`app_rb_display`), HUD drawing (`app_rb_hud`), touch, motion and modules (`app_rb_input`), the speaker (`app_rb_audio`), a Bluetooth controller (`app_rb_pad`), the camera (`app_rb_camera`), Wi-Fi (`app_rb_net`) |
 | `components/app_config` | Vibe Mode's shared settings (from the template) |
 | `components/esp_driver_i2c` | ESP-IDF's I2C master with Glimdock's probe fix (`MOSAICO_PATCH.md`) |
-| `engine/components/games_engine` | The games engine: plain C++17, no ESP-IDF, RTOS or LVGL calls. The copy 0.4.x builds of the engine published as the [Lampwork 3D Engine](https://github.com/gkostadinov/lampwork) (namespace `lampwork` there, `games` here); engine/README.md says how the two match |
+| `engine/components/games_engine` | The games engine: plain C++17, no ESP-IDF, RTOS or LVGL calls. The [Lampwork 3D Engine](https://github.com/gkostadinov/lampwork) was cut from it (namespace `games` here, `lampwork` there) and has grown since; engine/README.md says how the two match |
 | `engine/components/game_ridgeback` | The game, on the engine, as portable as it |
 | `engine/host` | The desktop build: `ridgeback-check`, `ridgeback-demo`, `ridgeback-lands` |
 | `tools/showcase` | `rb-showcase` and `make_media.py`: the README's pictures, drawn from the game |
