@@ -180,10 +180,15 @@ PICTURES = (
     Picture(
         "falls-birch-hollow",
         "frame",
-        "clock none; reset 1 played; debug 60 1; debug 64 1; debug 3 40; debug 40 18; run 3",
+        # set down 14 m down the stream from Birch Hollow's nearest falls, facing it, and the view turned a little so
+        # that the falls, its water streaking down the rock, stands clear of the truck (head on, the truck hides the
+        # stream and the compass's mark sits on the rock)
+        "clock none; reset 1 played; debug 60 1; debug 64 1; debug 3 40; debug 40 14; look 0.12 0.05; run 3",
         64 * KiB,
         others=(
-            "clock none; reset 1 played; debug 3 40; debug 40 18; run 3",
+            "clock none; reset 1 played; debug 60 1; debug 64 1; debug 3 40; debug 40 18; run 3",
+            "clock none; reset 1 played; debug 60 1; debug 64 1; debug 3 40; debug 40 12; run 3",
+            "clock none; reset 1 played; debug 60 1; debug 64 1; debug 3 40; debug 40 14; look 0.15 0.1; run 3",
             "clock none; reset 1 played; debug 3 40; debug 40 25; run 3",
         ),
     ),

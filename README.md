@@ -107,7 +107,7 @@
       <br><sub>Up a steep slope on the winch, strapped to a pine</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/media/falls-birch-hollow.png" width="270" alt="Birch Hollow in autumn: the truck stands in a stream below a waterfall pouring off a dark rock, with golden hills and orange trees around">
+      <img src="docs/media/falls-birch-hollow.png" width="270" alt="Birch Hollow in autumn: the truck stands in a stream below a waterfall, its water streaking down a dark rock, with golden hills, orange trees and a flag on the hilltop beyond">
       <br><sub>In a stream below a falls in Birch Hollow</sub>
     </td>
     <td align="center" width="33%">
