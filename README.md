@@ -42,7 +42,7 @@
 <summary><b>Contents</b></summary>
 
 - [Features](#features)
-- [Gallery: moments from the game](#gallery-moments-from-the-game)
+- [Gallery: moments from the game](#gallery-moments-from-the-game) and [on the board, with its HUD](#on-the-board-with-its-hud)
 - [Four regions](#four-regions) and [the land](#the-land)
 - [Performance on the ESP32-S31](#performance-on-the-esp32-s31)
 - [Controls](#controls)
@@ -125,7 +125,20 @@
 <sub>The game's own frames, whole (its minimap and compass too) and each pixel doubled as the panel shows them, drawn
 on a desktop by <code>tools/showcase</code> from scenes set up with the game's debug ops, shown at half size so each
 game pixel is one screen pixel (two on a high-density screen). On the board the HUD's switches, buttons and words go
-over them.</sub>
+over them, as below.</sub>
+
+### On the board, with its HUD
+
+<p align="center">
+  <img src="store/covers/03-storm.png" width="400" alt="Ridgeback on the ESP-Mosaico in a storm: rain over a muddy trail and the truck from behind, a falls in the distance, with the HUD's two meters, 271 Marks, the job line Stuck truck: Kestrel Tower 439 m, the minimap and the Low, Lock, Air and Winch switches; beside it the headline Weather that changes the trail">
+  <img src="store/covers/04-night.png" width="400" alt="Ridgeback on the ESP-Mosaico at night: the truck's headlamps light the grass and the pines under a dark, cloudy sky, with the HUD's meters, 659 Marks and switches; beside it the headline Drive by headlamp">
+  <br>
+  <img src="store/covers/05-winch.png" width="400" alt="Ridgeback on the ESP-Mosaico at dusk: the truck on a forest trail, its winch chain round a fallen trunk, the message A chain round the fallen trunk: reel it in to swing it off the trail, and the winch switch lit as Pull; beside it the headline Crawl, winch, haul">
+  <img src="store/covers/06-garage.png" width="400" alt="Ridgeback's garage card on the ESP-Mosaico: 659 Marks and the parts to fit next, an engine, tyres, suspension, lockers and a winch, each with its price and pips for what is fitted; beside it the headline Build your truck">
+  <br>
+  <sub>Four of the Ideas store's covers (<code>store/covers</code>): screenshots taken on the board, on a build on the
+  way to 0.4.0 (2026-12-06), each beside a short headline. The HUD is drawn in Inter over the game's frame.</sub>
+</p>
 
 ## Four regions
 
