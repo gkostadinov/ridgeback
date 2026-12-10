@@ -99,7 +99,10 @@ The hooks: `python -m pre_commit run --files <files>` (see
   the pictures are made again in a release's commit, not with every change.
   They are made on arm64 macOS with Apple clang, a Release build, where
   `--check --exact` holds every pixel; elsewhere `--check` lets through the few
-  pixels at edges that another compiler or chip draws differently.
+  pixels at edges that another compiler or chip draws differently. The social
+  preview's words are drawn by ImageMagick and FreeType, so another version of
+  either may move them and `--check` report the preview moved with the game
+  unchanged: look at it, and make it again if only the words moved.
 - **CMake.** Declare each component's dependencies explicitly, and keep `main`
   the device composition root.
 

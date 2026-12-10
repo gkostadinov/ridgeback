@@ -15,7 +15,10 @@ build type draws a few pixels at edges differently, and a newer encoder moves ma
 picture counts as the same, and its committed file is kept, when no frame has more than 0.2% of its pixels off by more
 than 32 shades (of 255) in a channel, and no frame is off by more than 2 shades on average; --exact holds every pixel.
 Measured on 2026-12-08 against the committed pictures: an x86_64 build and a Debug build (both Apple clang) were off
-in at most 0.09% of a frame's pixels, and by at most 1.06 shades on average (the map, a lossy WebP).
+in at most 0.09% of a frame's pixels, and by at most 1.06 shades on average (the map, a lossy WebP). The social
+preview's two lines of words are drawn from Inter by ImageMagick and FreeType, and that tolerance was measured on the
+game's pixels only: another ImageMagick or FreeType may smooth the words' edges differently and --check call the
+preview moved with the game unchanged. Look at it then, and make it again if only its words moved.
 
   python3 tools/showcase/make_media.py                  every picture
   python3 tools/showcase/make_media.py --only hero      one picture (or more: --only hero --only logo)
