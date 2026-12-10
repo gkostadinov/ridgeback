@@ -2,15 +2,21 @@
   <img src="docs/media/logo.png" width="437" alt="Ridgeback: a pixel-art badge of a 4x4 on a ridge at sunset, beside the word RIDGEBACK">
 </p>
 
+<h3 align="center">A 3D open-world off-road game for the ESP32</h3>
+
 <p align="center">
-  An off-road expedition game for the ESP-Mosaico board: generated lands, trails
-  and summits, weather and night, a winch and a garage, drawn by the board's own
-  CPU at up to 30 frames a second.
+  A 4x4 expedition for the ESP-Mosaico board (ESP32-S31): generated lands, trails
+  and summits, weather and night, a winch and a garage, drawn in 3D by the chip's
+  own CPU on its 480 x 480 AMOLED screen at up to 30 frames a second.
+  Built with the <a href="https://github.com/gkostadinov/lampwork">Lampwork 3D Engine</a>,
+  which grew out of this game.
 </p>
 
 <p align="center">
+  <a href="#gallery-moments-from-the-game">Gallery</a> ·
   <a href="#install-on-the-board">Install</a> ·
   <a href="#try-it-on-a-desktop">Try it on a desktop</a> ·
+  <a href="#the-engine-lampwork">The engine: Lampwork</a> ·
   <a href="#how-it-fits-together">How it fits together</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
@@ -18,6 +24,9 @@
 <p align="center">
   <a href="https://github.com/gkostadinov/ridgeback/releases"><img src="https://img.shields.io/github/v/release/gkostadinov/ridgeback" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/gkostadinov/ridgeback" alt="Licence: Apache-2.0"></a>
+  <a href="https://github.com/gkostadinov/lampwork"><img src="https://img.shields.io/badge/built_with-Lampwork_3D_Engine-d9822b" alt="Built with the Lampwork 3D Engine"></a>
+  <a href="#hardware-esp-mosaico-esp32-s31"><img src="https://img.shields.io/badge/ESP32--S31-ESP--Mosaico-e7352c" alt="Runs on the ESP32-S31 of the ESP-Mosaico board"></a>
+  <a href="#try-it-on-a-desktop"><img src="https://img.shields.io/badge/C%2B%2B-17-00599c" alt="Written in C++17"></a>
 </p>
 
 <p align="center">
@@ -27,6 +36,23 @@
   desktop by <code>tools/showcase</code>. On the board the title card sits over them, and the screen shows every other
   row a little darker (scanlines).</sub>
 </p>
+
+<details>
+<summary><b>Contents</b></summary>
+
+- [What it is](#what-it-is)
+- [Gallery: moments from the game](#gallery-moments-from-the-game)
+- [Four regions](#four-regions) and [the land](#the-land)
+- [ESP32 3D performance on the board](#esp32-3d-performance-on-the-board)
+- [Controls](#controls)
+- [Hardware: ESP-Mosaico (ESP32-S31)](#hardware-esp-mosaico-esp32-s31)
+- [Install on the board](#install-on-the-board)
+- [Try it on a desktop](#try-it-on-a-desktop)
+- [The engine: Lampwork](#the-engine-lampwork)
+- [How it fits together](#how-it-fits-together)
+- [Docs](#docs) and [licence](#licence)
+
+</details>
 
 ## What it is
 
@@ -58,14 +84,42 @@
   or Hard) and controls. Challenge trails keep everyone's best time and race
   you against the leader's ghost.
 
-Up to 30 frames a second (CHANGELOG, 0.1.0, 2026-11-30): the most the panel
-shows, every other refresh
-([components/app_rb_display](components/app_rb_display/README.md)). Measured on
-the board for 0.4.0 on 2026-12-06 (commit 3a1a4ab): the game draws a frame in
-22-24 ms in most places, storms included, up to 29 ms in thick forest and up to
-38 ms in a summit's view over the land. On a long drive that warms the chip, the
-game eases off to 20 frames a second, 15 if it is hot (CHANGELOG, 0.2.0,
-2026-12-02).
+## Gallery: moments from the game
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/media/thunderstorm-pine-ridge.png" width="270" alt="A thunderstorm in Pine Ridge: a lightning bolt forks down behind the pines from a grey sky streaked with rain, and its flash lights the grass as the orange 4x4 drives a trail past a trail lamp">
+      <br><sub>A thunderstorm in Pine Ridge: a strike's first instant</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/media/blizzard-frost-pass.png" width="270" alt="A blizzard on Frost Pass: a white-out hides the land and the sky, snow settles on the truck's roof and spare wheel, and only the nearest rocks and grass stalks show">
+      <br><sub>A blizzard on Frost Pass: a white-out</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/media/falling-star-larch-camp.png" width="270" alt="Midnight at Larch Camp: a falling star streaks down over the pines beyond the camp's log cabin, whose lamp and campfire glow, as the truck stands by with its headlights on">
+      <br><sub>Midnight at Larch Camp: a falling star comes down</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/media/winch-pine-ridge.png" width="270" alt="The truck on a steep grassy slope in Pine Ridge, its winch cable running taut up the hill to a strap round a pine, a flag on the hilltop beyond">
+      <br><sub>Up a steep slope on the winch, strapped to a pine</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/media/falls-birch-hollow.png" width="270" alt="Birch Hollow in autumn: the truck stands in a stream below a waterfall pouring off a dark rock, with golden hills and orange trees around">
+      <br><sub>In a stream below a falls in Birch Hollow</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/media/trail-devils-backbone.png" width="270" alt="Devil's Backbone, a ridge-crawl challenge trail on Red Mesa: the truck on a red ridge above a cliff, the next flags ahead and flat-topped mesas on the horizon under a pink sky">
+      <br><sub>Devil's Backbone, a ridge crawl on Red Mesa</sub>
+    </td>
+  </tr>
+</table>
+
+<sub>The game's own frames, whole (its minimap and compass too) and each pixel doubled as the panel shows them, drawn
+on a desktop by <code>tools/showcase</code> from scenes set up with the game's debug ops. On the board the HUD's
+switches, buttons and words go over them.</sub>
 
 ## Four regions
 
@@ -94,6 +148,27 @@ game eases off to 20 frames a second, 15 if it is hot (CHANGELOG, 0.2.0,
 Every land is generated from its seed: its ground, rivers, woods, rocks, places
 and their names, so each new land is different.
 
+## ESP32 3D performance on the board
+
+The game shows up to 30 frames a second (CHANGELOG, 0.1.0, 2026-11-30): the
+most the panel shows, every other refresh
+([components/app_rb_display](components/app_rb_display/README.md)). Measured on
+one ESP-Mosaico (ESP32-S31) on 2026-12-06, on a build on the way to 0.4.0
+(the frame times are in commit 3a1a4ab), from the log line the game's task
+writes every 10 s (`rb_play: game: N fps, ...`):
+
+| Where | Frames a second | Drawing a frame |
+| --- | --- | --- |
+| Red Mesa's desert, and by a falls | 29.4 to 29.8 | 22 to 23 ms |
+| In a storm | 29.7 | 23 to 24 ms |
+| Pines, with a gale's trunk across the trail | 28.6 | 29 ms |
+| A summit's view over the land (306 items in the scene) | 24.4 | 38 ms |
+| The title's demo | 26 to 29 | not noted |
+
+On a long drive that warms the chip, the game eases off to 20 frames a second,
+15 if it is hot (CHANGELOG, 0.2.0, 2026-12-02). A desktop's frame times are
+only a first guide to the board's.
+
 ## Controls
 
 Each driver keeps their own, in Settings.
@@ -113,7 +188,7 @@ Each driver keeps their own, in Settings.
 | Joystick module | The stick steers and drives, once it has learned the stick (circle it, then let it go). Keys 1 to 4 are the four switches; B is the tap. |
 | Bluetooth game controller | Built in, not yet tried with one: the left stick steers, the triggers drive and brake, the right stick turns the view, the face buttons are the switches, R1 is the tap, L1 turns the view back, Select opens the map, Start pauses. |
 
-## Hardware
+## Hardware: ESP-Mosaico (ESP32-S31)
 
 - **[ESP-Mosaico](https://github.com/esp-mosaico):** an ESP32-S31 with a
   480 x 480 AMOLED touch screen, a motion sensor for the tilt, a speaker (the
@@ -129,6 +204,8 @@ Each driver keeps their own, in Settings.
   Interaction module it needs the right slot.
 - **Camera module** (optional, left slot): a photo for each driver's badge, and
   any colour for the paint shop.
+
+Ridgeback is made for the ESP-Mosaico, and has run on no other board.
 
 ## Install on the board
 
@@ -194,7 +271,53 @@ The committed pictures were made on arm64 macOS with Apple clang, a Release
 build; there `--check` finds them pixel for pixel. The game is built with fast
 floating-point maths, so another compiler or chip draws a few pixels at edges
 differently. `--check` lets those through (at most 0.2% of a frame's pixels:
-see `make_media.py`), and `--exact` holds every pixel.
+see `make_media.py`), and `--exact` holds every pixel. `make_media.py` also
+makes the repository's social preview, `docs/media/social-preview.png`.
+
+## The engine: Lampwork
+
+Ridgeback is drawn by the [Lampwork 3D Engine](https://github.com/gkostadinov/lampwork),
+a 3D game engine for the ESP32 in plain C++17 that draws each frame on the CPU.
+Lampwork came out of this game: it is the engine in
+[`engine/components/games_engine`](engine/README.md) (namespace `games`), cut
+out with its history into a repository of its own, where it has grown an ESP32
+runtime, templates for new games, and a command line and an MCP server, for
+people and for coding agents. What the engine gives the game:
+
+- **3D on the CPU:** a camera, clipped flat-shaded polygons, glows; the sun,
+  sky light and fog; sky gradients, clouds and a horizon the land covers.
+- **The land:** a cached height field, drawn far to near as one sorted scene.
+- **Models and effects:** models built from convex parts with decals (the
+  trucks, for one); dust, spray, chunks, splats, tyre tracks, ripples and
+  weather.
+- **The 4x4:** springs, dampers and anti-roll bars, open or locked diffs, low
+  range, aired-down tyres that dig into soft ground, and a winch.
+- **Sound:** a 48 kHz mixer for the engine, the tyres on each surface, water,
+  the winch, wind, rain, birds, crickets and generative music.
+
+The regions, jobs, weather, camps, garage and saves are the game's own
+([`engine/components/game_ridgeback`](engine/README.md)).
+
+<p align="center">
+  <img src="docs/media/lampwork-example-drive.png" width="240" alt="Lampwork's drive example: an orange four-wheel truck seen from behind on brown ground, dust rising and tyre tracks behind it, under a pale sky">
+  <br>
+  <sub>Lampwork's <code>drive</code> example, drawn by the engine on a desktop: a copy of Lampwork's
+  <code>docs/media/example-drive.png</code>.</sub>
+</p>
+
+| Ridgeback and Lampwork | |
+| --- | --- |
+| Where Lampwork came from | This repository's engine, cut out with `git filter-repo`: Lampwork's history is this engine's |
+| What Ridgeback 0.4.x builds | Its bundled copy, in [`engine/`](engine/README.md) |
+| Built against Lampwork | With include shims and `-Dgames=lampwork`, the demo's 24 frames come out byte for byte the same and the game's 159 checks pass (checked on 2026-12-10) |
+| Next | The plan is for a later version to build against Lampwork as a dependency, in place of the copy |
+
+To make a game of your own on the engine, start from Lampwork: its
+[docs](https://github.com/gkostadinov/lampwork/tree/main/docs), its templates,
+and its command line and MCP server
+([tools/lampwork](https://github.com/gkostadinov/lampwork/blob/main/tools/lampwork/README.md)),
+which make, build, run and check games for people and for coding agents
+([making games with a coding agent](https://github.com/gkostadinov/lampwork/blob/main/docs/agents.md)).
 
 ## How it fits together
 
@@ -214,7 +337,7 @@ flowchart LR
     end
     subgraph eng["engine/components"]
         game["Ridgeback, a games::Game<br/>(game_ridgeback)"]
-        engine["The games engine: 3D, terrain, sky,<br/>vehicle, effects, sound mixer<br/>(games_engine)"]
+        engine["Lampwork (bundled copy in engine/):<br/>3D, terrain, sky, vehicle,<br/>effects, sound mixer<br/>(games_engine)"]
     end
     panel[["480 x 480 screen"]]
     speaker[["Speaker"]]
@@ -255,7 +378,8 @@ sound and storage. The game's side of that is the `games::Game` interface: see
 | [components/app_rb_hud](components/app_rb_hud/README.md) | Drawing on the HUD layer; the font (Inter, baked by `tools/make_font.py`) |
 | [components/app_config](components/app_config/README.md) | Vibe Mode's shared settings (from the template) |
 | [components/esp_driver_i2c](components/esp_driver_i2c/MOSAICO_PATCH.md) | ESP-IDF's I2C master with Glimdock's probe fix |
-| [engine/README.md](engine/README.md) | The games engine and the game: what is in each, the game interface |
+| [engine/README.md](engine/README.md) | The games engine (the copy of Lampwork that 0.4.x builds) and the game: what is in each, the game interface, how the copy matches Lampwork |
+| [Lampwork](https://github.com/gkostadinov/lampwork) | The engine as a project of its own: its docs, templates, ESP32 runtime, and the command line and MCP server for coding agents |
 | [tools/quality/README.md](tools/quality/README.md) | The commit hooks and checks |
 | [AGENTS.md](AGENTS.md) | Layout, commands and rules for changing the code |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
@@ -263,6 +387,12 @@ sound and storage. The game's side of that is the `games::Game` interface: see
 
 ## Licence
 
-Apache License 2.0 ([LICENSE](LICENSE)). Inter, the app's font, and the store's
-Noto Sans SC subset are under the SIL Open Font License 1.1. Third-party parts
-are listed in [NOTICE](NOTICE).
+Apache License 2.0 ([LICENSE](LICENSE)). [NOTICE](NOTICE) lists the parts that
+come from elsewhere, each under its own licence: Inter, the app's font, and the
+store's Noto Sans SC subset (SIL Open Font License 1.1); ESP-IDF's I2C master
+driver and the files from the ESP-Mosaico utilities' Hello World template
+(Apache License 2.0, Espressif); and the engine and the parts that follow
+Glimdock for ESP-Mosaico (Apache License 2.0, by the same authors), the engine
+also published as the Lampwork 3D Engine.
+
+ESP32 is a trademark of Espressif Systems (Shanghai) Co., Ltd.
