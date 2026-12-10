@@ -356,12 +356,15 @@ Other games on the engine start from Lampwork's four templates:
 | Built against Lampwork | With include shims and `-Dgames=lampwork`, the demo's 24 frames (`ridgeback-demo 12 0.5`: 12 s, a frame every half second) come out byte for byte as with its own engine, and the game's 159 checks pass (checked on 2026-12-10; the check, with its include shims, is kept outside this repository) |
 | Next | The plan is for a later version to build against Lampwork as a dependency, in place of its own engine |
 
-To make a game of your own on the engine, start from Lampwork: its
-[docs](https://github.com/gkostadinov/lampwork/tree/main/docs), its templates,
-and its command line and MCP server
-([tools/lampwork](https://github.com/gkostadinov/lampwork/blob/main/tools/lampwork/README.md)),
-which make, build, run and check games for people and for AI coding agents
-([making games with a coding agent](https://github.com/gkostadinov/lampwork/blob/main/docs/agents.md)).
+To make a game of your own on the engine, start from Lampwork:
+[getting started](https://github.com/gkostadinov/lampwork/blob/main/docs/getting-started.md)
+goes from installing to a first game, its
+[docs](https://github.com/gkostadinov/lampwork/blob/main/docs/README.md) cover the
+templates and the engine, and its command line and MCP server make, build, run
+and check games for people and for AI coding agents
+([setting up the MCP server](https://github.com/gkostadinov/lampwork/blob/main/docs/mcp.md)
+in each client, and
+[making games with a coding agent](https://github.com/gkostadinov/lampwork/blob/main/docs/agents.md)).
 
 ## How it fits together
 
