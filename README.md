@@ -168,7 +168,9 @@ writes every 10 s (`rb_play: game: N fps, ...`):
 | In a storm | 29.7 | 23 to 24 ms |
 | Pines, with a gale's trunk across the trail | 28.6 | 29 ms |
 | A summit's view over the land (306 items in the scene) | 24.4 | 38 ms |
-| The title's demo | 26 to 29 | not noted |
+
+The title's demo, which drives itself, showed 26 to 29 frames a second; its
+frame times were not logged.
 
 On a long drive that warms the chip, the game eases off to 20 frames a second,
 15 if it is hot (CHANGELOG, 0.2.0, 2026-12-02). A desktop's frame times are
@@ -294,8 +296,8 @@ for coding agents. What the engine gives the game:
   sky light and fog; sky gradients, clouds and a horizon the land covers.
 - **The land:** a cached height field, drawn far to near as one sorted scene.
 - **Models and effects:** models built from convex parts with decals (the
-  trucks, for one); dust, spray, chunks, splats, tyre tracks, ripples and
-  weather.
+  trucks, for one); dust, spray, chunks, splats, tyre tracks, ripples, and
+  rain, snow, leaves or dust in the air round the camera.
 - **The 4x4:** springs, dampers and anti-roll bars, open or locked diffs, low
   range, aired-down tyres that dig into soft ground, and a winch.
 - **Sound:** a 48 kHz mixer for the engine, the tyres on each surface, water,
@@ -311,11 +313,11 @@ The regions, jobs, weather, camps, garage and saves are the game's own
   <code>docs/media/example-drive.png</code>.</sub>
 </p>
 
-| Ridgeback and Lampwork | |
+| Ridgeback and Lampwork | How it stands |
 | --- | --- |
 | Where Lampwork came from | This repository's engine, cut out with `git filter-repo`: Lampwork's history is this engine's |
 | What Ridgeback 0.4.x builds | Its own engine in [`engine/`](engine/README.md), the code Lampwork was cut from, without what Lampwork has grown since |
-| Built against Lampwork | With include shims and `-Dgames=lampwork`, the demo's 24 frames come out byte for byte the same and the game's 159 checks pass (checked on 2026-12-10) |
+| Built against Lampwork | With include shims and `-Dgames=lampwork`, the demo's 24 frames (`ridgeback-demo 12 0.5`: 12 s, a frame every half second) come out byte for byte as with its own engine, and the game's 159 checks pass (checked on 2026-12-10; the check, with its include shims, is kept outside this repository) |
 | Next | The plan is for a later version to build against Lampwork as a dependency, in place of its own engine |
 
 To make a game of your own on the engine, start from Lampwork: its

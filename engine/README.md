@@ -72,10 +72,11 @@ server that make, build, run and check games for people and for coding agents
 
 Ridgeback 0.4.x builds the engine here, `components/games_engine` in
 namespace `games`, not Lampwork. Built against Lampwork instead (include shims,
-`-Dgames=lampwork`), the demo's 24 frames come out byte for byte the same and
-the game's 159 checks pass (checked on 2026-12-10). The plan is for a later
-version to build against Lampwork as a dependency, in place of the engine
-here.
+`-Dgames=lampwork`), the demo's 24 frames (`ridgeback-demo 12 0.5`: 12 s, a
+frame every half second) come out byte for byte as with the engine here, and
+the game's 159 checks pass (checked on 2026-12-10; the check, with its include
+shims, is kept outside this repository). The plan is for a later version to
+build against Lampwork as a dependency, in place of the engine here.
 
 ## History
 
