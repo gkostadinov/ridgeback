@@ -135,7 +135,8 @@ PICTURES = (
     Picture(
         "thunderstorm-pine-ridge",
         "frame",
-        # a storm now, raging by 40 s; 342 steps on, a strike's first instant: the bolt, the land lit by its flash
+        # a storm now (it builds for a minute, its lightning from half way); 342 steps after its 40th second, a
+        # strike's first instant: the bolt, and the land lit by its flash
         "clock none; reset 1 played; debug 3 45; debug 5 30; run 40; steps 342",
         64 * KiB,
         others=(
@@ -166,7 +167,8 @@ PICTURES = (
     Picture(
         "winch-pine-ridge",
         "frame",
-        # set down on a 55% grade facing up it, then the winch (the HUD's fourth button) on the pine nearest the view
+        # set down on a 55% grade facing up it, then the winch (the HUD's fourth button) on the pine nearest the
+        # middle of the view
         "clock none; reset 1 played; debug 3 40; debug 21 55; steps 2; button 3; run 4",
         64 * KiB,
         others=(
