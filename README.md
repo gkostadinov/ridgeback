@@ -94,37 +94,38 @@
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/media/thunderstorm-pine-ridge.png" width="270" alt="A thunderstorm in Pine Ridge: a lightning bolt forks down behind the pines from a grey sky streaked with rain, and its flash lights the grass as the orange 4x4 drives a trail past a trail lamp">
+      <img src="docs/media/thunderstorm-pine-ridge.png" width="240" alt="A thunderstorm in Pine Ridge: a lightning bolt forks down behind the pines from a grey sky streaked with rain, and its flash lights the grass as the orange 4x4 drives a trail past a trail lamp">
       <br><sub>A thunderstorm in Pine Ridge: a strike's first instant</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/media/blizzard-frost-pass.png" width="270" alt="A blizzard on Frost Pass: a white-out hides the land and the sky, snow settles on the truck's roof and spare wheel, and only the nearest rocks and grass stalks show">
+      <img src="docs/media/blizzard-frost-pass.png" width="240" alt="A blizzard on Frost Pass: a white-out hides the land and the sky, snow settles on the truck's roof and spare wheel, and only the nearest rocks and grass stalks show">
       <br><sub>A blizzard on Frost Pass: a white-out</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/media/falling-star-larch-camp.png" width="270" alt="Midnight at Larch Camp: a falling star streaks down over the pines beyond the camp's log cabin, whose lamp and campfire glow, as the truck stands by with its headlights on">
+      <img src="docs/media/falling-star-larch-camp.png" width="240" alt="Midnight at Larch Camp: a falling star streaks down over the pines beyond the camp's log cabin, whose lamp and campfire glow, as the truck stands by with its headlights on">
       <br><sub>Midnight at Larch Camp: a falling star comes down</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/media/winch-pine-ridge.png" width="270" alt="The truck on a steep grassy slope in Pine Ridge, its winch cable running taut up the hill to a strap round a pine, a flag on the hilltop beyond">
+      <img src="docs/media/winch-pine-ridge.png" width="240" alt="The truck on a steep grassy slope in Pine Ridge, its winch cable running taut up the hill to a strap round a pine, a flag on the hilltop beyond">
       <br><sub>Up a steep slope on the winch, strapped to a pine</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/media/falls-birch-hollow.png" width="270" alt="Birch Hollow in autumn: the truck stands in a stream below a waterfall, its water streaking down a dark rock, with golden hills, orange trees and a flag on the hilltop beyond">
+      <img src="docs/media/falls-birch-hollow.png" width="240" alt="Birch Hollow in autumn: the truck stands in a stream below a waterfall, its water streaking down a dark rock, with golden hills, orange trees and a flag on the hilltop beyond">
       <br><sub>In a stream below a falls in Birch Hollow</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/media/trail-devils-backbone.png" width="270" alt="Devil's Backbone, a ridge-crawl challenge trail on Red Mesa: the truck on a red ridge above a cliff, the next flags ahead and flat-topped mesas on the horizon under a pink sky">
+      <img src="docs/media/trail-devils-backbone.png" width="240" alt="Devil's Backbone, a ridge-crawl challenge trail on Red Mesa: the truck on a red ridge above a cliff, the next flags ahead and flat-topped mesas on the horizon under a pink sky">
       <br><sub>Devil's Backbone, a ridge crawl on Red Mesa</sub>
     </td>
   </tr>
 </table>
 
 <sub>The game's own frames, whole (its minimap and compass too) and each pixel doubled as the panel shows them, drawn
-on a desktop by <code>tools/showcase</code> from scenes set up with the game's debug ops. On the board the HUD's
-switches, buttons and words go over them.</sub>
+on a desktop by <code>tools/showcase</code> from scenes set up with the game's debug ops, shown at half size so each
+game pixel is one screen pixel (two on a high-density screen). On the board the HUD's switches, buttons and words go
+over them.</sub>
 
 ## Four regions
 
